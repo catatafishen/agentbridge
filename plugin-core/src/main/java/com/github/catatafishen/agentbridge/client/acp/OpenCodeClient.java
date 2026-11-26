@@ -28,6 +28,8 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -467,6 +469,11 @@ public final class OpenCodeClient extends AcpClient {
     @Override
     protected boolean hasOpenBackgroundWork() {
         return childSessions.anyWorking();
+    }
+
+    @Override
+    protected @Nullable String describePromptError(@NotNull JsonRpcException error) {
+        return OpenCodePromptError.describe(error.getAgentMessage(), error.getData(), Instant.now(), ZoneId.systemDefault());
     }
 
     /**
