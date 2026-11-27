@@ -1,0 +1,338 @@
+package com.github.catatafishen.agentbridge.session;
+
+import com.github.catatafishen.agentbridge.acp.protocol.PromptRequest;
+import com.github.catatafishen.agentbridge.bridge.SessionOption;
+import com.github.catatafishen.agentbridge.client.AbstractClient;
+import com.github.catatafishen.agentbridge.model.Model;
+import com.github.catatafishen.agentbridge.model.PromptResponse;
+import com.github.catatafishen.agentbridge.model.SessionUpdate;
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@DisplayName("SessionSettingsRestorer")
+class SessionSettingsRestorerTest {
+
+    private static final SessionOption EFFORT = new SessionOption("effort", "Effort", List.of("default", "high"));
+    private static final SessionOption MODE = new SessionOption("mode", "Mode", List.of("build", "plan"));
+
+    private final SessionSettingsRestorer restorer = new SessionSettingsRestorer();
+    private final AtomicInteger newSessions = new AtomicInteger();
+
+    private static SessionSettingsRestorer.Saved saved(String model, Map<String, String> options) {
+        return new SessionSettingsRestorer.Saved(model, key -> options.getOrDefault(key, ""));
+    }
+
+    private boolean restore(FakeClient client, String sessionId, SessionSettingsRestorer.Saved saved) {
+        return restorer.restoreOnce(client, sessionId, () -> saved, newSessions::incrementAndGet);
+    }
+
+    @Test
+    @DisplayName("the first call for a session sends the saved model, then each saved option")
+    void firstCallSendsModelThenOptions() {
+        FakeClient client = new FakeClient(List.of("p/m1", "p/m2"), List.of(EFFORT, MODE));
+
+        boolean applied = restore(client, "s1", saved("p/m2", Map.of("effort", "high", "mode", "plan")));
+
+        assertTrue(applied);
+        assertEquals(List.of("model s1 p/m2", "option s1 effort=high", "option s1 mode=plan"), client.calls);
+        assertEquals(1, newSessions.get());
+    }
+
+    @Test
+    @DisplayName("a second call for the same session sends nothing: the first prompt does not repeat it")
+    void sameSessionIsRestoredOnce() {
+        FakeClient client = new FakeClient(List.of("p/m1"), List.of(EFFORT));
+        SessionSettingsRestorer.Saved saved = saved("p/m1", Map.of("effort", "high"));
+        restore(client, "s1", saved);
+        client.calls.clear();
+
+        boolean applied = restore(client, "s1", saved);
+
+        assertFalse(applied);
+        assertEquals(List.of(), client.calls);
+        assertEquals(1, newSessions.get());
+    }
+
+    @Test
+    @DisplayName("a new session id gets the settings again")
+    void newSessionIdIsRestored() {
+        FakeClient client = new FakeClient(List.of(), List.of(EFFORT));
+        SessionSettingsRestorer.Saved saved = saved(null, Map.of("effort", "high"));
+        restore(client, "s1", saved);
+        client.calls.clear();
+
+        assertTrue(restore(client, "s2", saved));
+        assertEquals(List.of("option s2 effort=high"), client.calls);
+        assertEquals(2, newSessions.get());
+    }
+
+    @Test
+    @DisplayName("after forget, the same session id gets the settings again")
+    void forgetAllowsRestoringTheSameIdAgain() {
+        FakeClient client = new FakeClient(List.of(), List.of(EFFORT));
+        SessionSettingsRestorer.Saved saved = saved(null, Map.of("effort", "high"));
+        restore(client, "s1", saved);
+        client.calls.clear();
+
+        restorer.forget();
+
+        assertTrue(restore(client, "s1", saved));
+        assertEquals(List.of("option s1 effort=high"), client.calls);
+    }
+
+    @Test
+    @DisplayName("a saved model the agent does not list is not sent, but the options still are")
+    void unknownSavedModelIsSkipped() {
+        FakeClient client = new FakeClient(List.of("p/m1"), List.of(EFFORT));
+
+        restore(client, "s1", saved("p/gone", Map.of("effort", "high")));
+
+        assertEquals(List.of("option s1 effort=high"), client.calls);
+    }
+
+    @Test
+    @DisplayName("a saved model is sent as is when the agent lists no models to check it against")
+    void savedModelIsSentWhenNoModelsAreListed() {
+        FakeClient client = new FakeClient(List.of(), List.of());
+
+        restore(client, "s1", saved("p/m1", Map.of()));
+
+        assertEquals(List.of("model s1 p/m1"), client.calls);
+    }
+
+    @Test
+    @DisplayName("options with no saved value and an empty saved model send nothing")
+    void emptySavedValuesSendNothing() {
+        FakeClient client = new FakeClient(List.of("p/m1"), List.of(EFFORT, MODE));
+
+        boolean applied = restore(client, "s1", saved("", Map.of()));
+
+        assertTrue(applied);
+        assertEquals(List.of(), client.calls);
+    }
+
+    @Test
+    @DisplayName("a failing model switch does not stop the options from being restored")
+    void failingSetModelStillRestoresOptions() {
+        FakeClient client = new FakeClient(List.of("p/m1"), List.of(EFFORT, MODE));
+        client.failSetModel = true;
+
+        restore(client, "s1", saved("p/m1", Map.of("effort", "high", "mode", "plan")));
+
+        assertEquals(List.of("option s1 effort=high", "option s1 mode=plan"), client.calls);
+    }
+
+    @Test
+    @DisplayName("one failing option does not stop the next one")
+    void failingOptionDoesNotStopTheNext() {
+        FakeClient client = new FakeClient(List.of(), List.of(EFFORT, MODE));
+        client.failingOption = "effort";
+
+        restore(client, "s1", saved(null, Map.of("effort", "high", "mode", "plan")));
+
+        assertEquals(List.of("option s1 mode=plan"), client.calls);
+    }
+
+    @Test
+    @DisplayName("a restore that fails part-way leaves the session unapplied, so the next call retries it")
+    void failedRestoreIsRetried() {
+        FakeClient client = new FakeClient(List.of(), List.of(EFFORT));
+        SessionSettingsRestorer.Saved saved = saved(null, Map.of("effort", "high"));
+
+        assertThrows(IllegalStateException.class, () -> restorer.restoreOnce(client, "s1", () -> saved, () -> {
+            throw new IllegalStateException("session setup failed");
+        }));
+
+        assertTrue(restore(client, "s1", saved));
+        assertEquals(List.of("option s1 effort=high"), client.calls);
+    }
+
+    @Test
+    @DisplayName("an agent that cannot list its options still gets the saved model")
+    void failingOptionListStillRestoresTheModel() {
+        FakeClient client = new FakeClient(List.of("p/m1"), List.of(EFFORT));
+        client.failListOptions = true;
+
+        assertTrue(restore(client, "s1", saved("p/m1", Map.of("effort", "high"))));
+        assertEquals(List.of("model s1 p/m1"), client.calls);
+    }
+
+    @Test
+    @DisplayName("the saved values are read only when the call applies them, not for a session already done")
+    void savedValuesAreReadOnlyWhenApplied() {
+        FakeClient client = new FakeClient(List.of(), List.of(EFFORT));
+        AtomicInteger reads = new AtomicInteger();
+        Supplier<SessionSettingsRestorer.Saved> counted = () -> {
+            reads.incrementAndGet();
+            return saved(null, Map.of("effort", "high"));
+        };
+
+        restorer.restoreOnce(client, "s1", counted, newSessions::incrementAndGet);
+        restorer.restoreOnce(client, "s1", counted, newSessions::incrementAndGet);
+
+        assertEquals(1, reads.get());
+    }
+
+    @Test
+    @DisplayName("forget does not wait for a restore that is still talking to the agent")
+    void forgetDoesNotWaitForARunningRestore() throws Exception {
+        FakeClient client = new FakeClient(List.of("p/m1"), List.of());
+        client.blockSetModel();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> running = pool.submit(() -> restore(client, "s1", saved("p/m1", Map.of())));
+            assertTrue(client.modelEntered.await(5, TimeUnit.SECONDS));
+
+            assertTimeoutPreemptively(Duration.ofSeconds(5), restorer::forget);
+
+            client.releaseModel.countDown();
+            assertTrue(running.get(5, TimeUnit.SECONDS));
+        } finally {
+            client.releaseModel.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("a second call for a session still being restored waits for it, then sends nothing")
+    void secondCallWaitsForTheRunningRestore() throws Exception {
+        FakeClient client = new FakeClient(List.of("p/m1"), List.of(EFFORT));
+        client.blockSetModel();
+        SessionSettingsRestorer.Saved saved = saved("p/m1", Map.of("effort", "high"));
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> first = pool.submit(() -> restore(client, "s1", saved));
+            assertTrue(client.modelEntered.await(5, TimeUnit.SECONDS));
+            Future<Boolean> second = pool.submit(() -> restore(client, "s1", saved));
+
+            assertThrows(TimeoutException.class, () -> second.get(200, TimeUnit.MILLISECONDS));
+            client.releaseModel.countDown();
+
+            assertTrue(first.get(5, TimeUnit.SECONDS));
+            assertFalse(second.get(5, TimeUnit.SECONDS));
+            assertEquals(List.of("model s1 p/m1", "option s1 effort=high"), client.calls);
+            assertEquals(1, newSessions.get());
+        } finally {
+            client.releaseModel.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    private static final class FakeClient extends AbstractClient {
+        final List<String> calls = Collections.synchronizedList(new ArrayList<>());
+        final CountDownLatch modelEntered = new CountDownLatch(1);
+        final CountDownLatch releaseModel = new CountDownLatch(1);
+        private boolean blockSetModel;
+        boolean failListOptions;
+        private final List<Model> models;
+        private final List<SessionOption> options;
+        boolean failSetModel;
+        String failingOption;
+
+        FakeClient(List<String> modelIds, List<SessionOption> options) {
+            this.models = modelIds.stream().map(id -> new Model(id, id, null, null)).toList();
+            this.options = options;
+        }
+
+        @Override
+        public String agentId() {
+            return "fake";
+        }
+
+        @Override
+        public String displayName() {
+            return "Fake";
+        }
+
+        @Override
+        public void start() {
+            // nothing to start
+        }
+
+        @Override
+        public void stop() {
+            // nothing to stop
+        }
+
+        @Override
+        public boolean isConnected() {
+            return true;
+        }
+
+        @Override
+        public String createSession(String cwd) {
+            return "s1";
+        }
+
+        @Override
+        public void cancelSession(String sessionId) {
+            // no turn to cancel
+        }
+
+        @Override
+        public PromptResponse sendPrompt(PromptRequest request, Consumer<SessionUpdate> onUpdate) {
+            throw new UnsupportedOperationException("not used by the restorer");
+        }
+
+        @Override
+        public List<Model> getAvailableModels() {
+            return models;
+        }
+
+        @Override
+        public void setModel(String sessionId, String modelId) {
+            if (failSetModel) throw new IllegalStateException("model switch failed");
+            if (blockSetModel) awaitRelease();
+            calls.add("model " + sessionId + " " + modelId);
+        }
+
+        @Override
+        public @NotNull List<SessionOption> listSessionOptions() {
+            if (failListOptions) throw new IllegalStateException("options unavailable");
+            return options;
+        }
+
+        /** Makes setModel wait for {@link #releaseModel}, counting down {@link #modelEntered} when it starts. */
+        void blockSetModel() {
+            blockSetModel = true;
+        }
+
+        private void awaitRelease() {
+            modelEntered.countDown();
+            try {
+                if (!releaseModel.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("never released");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted", e);
+            }
+        }
+
+        @Override
+        public void setSessionOption(@NotNull String sessionId, @NotNull String key, @NotNull String value) {
+            if (key.equals(failingOption)) throw new IllegalStateException("option rejected");
+            calls.add("option " + sessionId + " " + key + "=" + value);
+        }
+    }
+}
