@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.psi.tools.quality;
 
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
+import com.github.catatafishen.agentbridge.psi.FollowAgentScope;
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
 import com.github.catatafishen.agentbridge.psi.ToolLayerSettings;
 import com.google.gson.JsonObject;
@@ -170,7 +171,7 @@ public final class GetCompilationErrorsTool extends QualityTool {
 
         ToolLayerSettings settings = ToolLayerSettings.getInstance(project);
         AnalysisOpenState openState = new AnalysisOpenState(
-            settings.getFollowAgentFiles(), settings.getAllowTransientFileOpens());
+            settings.followsFiles(FollowAgentScope.Operation.READ), settings.getAllowTransientFileOpens());
         try {
             return refreshErrorAnalysis(files, explicitFile, daemonFinished, openState);
         } finally {
@@ -335,9 +336,10 @@ public final class GetCompilationErrorsTool extends QualityTool {
 
     static String formatTransientOpenDisabledResult() {
         return "Compilation diagnostics unavailable for the requested file: it is not open in the IDE editor, "
-            + "and temporary file opens are disabled while Follow Agent Files is off. Cached diagnostics were "
-            + "not read. Enable 'Open files temporarily for code quality data' in AgentBridge → UI/UX settings, "
-            + "enable Follow Agent Files, or run build_project.";
+            + "and temporary file opens are disabled while Follow Agent Files does not follow reads (it is off, "
+            + "or its 'Open files for' scope is 'Edits only'). Cached diagnostics were not read. Enable "
+            + "'Open files temporarily for code quality data' in AgentBridge → UI/UX settings, let Follow Agent "
+            + "Files follow reads, or run build_project.";
     }
 
     static String formatEditorOpenFailedResult() {
