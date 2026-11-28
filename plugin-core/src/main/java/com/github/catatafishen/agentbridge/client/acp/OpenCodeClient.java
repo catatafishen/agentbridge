@@ -230,6 +230,11 @@ public final class OpenCodeClient extends AcpClient {
         }
         String slug = getCurrentAgentSlug();
         if (!isSelectableOpenCodeMode(slug)) {
+            if (slug != null && !slug.isBlank()) {
+                // The slug is the user's choice or, when there is none, defaultAgentSlug().
+                LOG.warn(displayName() + ": ignoring agent '" + slug
+                    + "' (chosen or default): not a mode this session advertises; it runs the agent's own mode");
+            }
             return;
         }
         String currentMode = findConfigOption(ConfigOptionLookup.MODE)

@@ -2,24 +2,47 @@ package com.github.catatafishen.agentbridge.client.acp;
 
 import com.github.catatafishen.agentbridge.acp.protocol.NewSessionResponse;
 import com.github.catatafishen.agentbridge.client.AbstractClient;
+import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcTransport;
 import com.github.catatafishen.agentbridge.model.ContentBlock;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
 import com.github.catatafishen.agentbridge.settings.AcpClientBinaryResolver;
+import com.github.catatafishen.agentbridge.settings.BinaryDetector;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.util.SystemProperties;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 public final class KiroClient extends AcpClient {
 
@@ -41,7 +64,7 @@ public final class KiroClient extends AcpClient {
     /**
      * Rolling buffer of the last few stderr lines for crash diagnostics.
      */
-    private final java.util.Deque<String> recentStderr = new java.util.ArrayDeque<>();
+    private final Deque<String> recentStderr = new ArrayDeque<>();
     private static final int STDERR_BUFFER_SIZE = 30;
 
     /**
@@ -50,7 +73,7 @@ public final class KiroClient extends AcpClient {
      * {@link #recentStderr} before {@link #tryRecoverPromptException} runs. Storing it eagerly
      * ensures the actual crash reason is always surfaced in the UI.
      */
-    private volatile @org.jetbrains.annotations.Nullable String capturedPanicLine = null;
+    private volatile @Nullable String capturedPanicLine = null;
 
     /**
      * Test-only injection point for {@link #createKiroBinaryResolver()}.
@@ -58,8 +81,8 @@ public final class KiroClient extends AcpClient {
      * constructing a real {@link AcpClientBinaryResolver} (which requires the IntelliJ Application).
      * Package-private so only same-package tests can set it.
      */
-    @org.jetbrains.annotations.VisibleForTesting
-    @org.jetbrains.annotations.Nullable
+    @VisibleForTesting
+    @Nullable
     AcpClientBinaryResolver binaryResolverOverride = null;
 
     public KiroClient(Project project) {
@@ -71,7 +94,7 @@ public final class KiroClient extends AcpClient {
      * Package-private so only same-package tests can use it.
      * Mirrors the equivalent constructor in {@link AcpClient}.
      */
-    KiroClient(Project project, com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcTransport transport) {
+    KiroClient(Project project, JsonRpcTransport transport) {
         super(project, transport);
     }
 
@@ -141,8 +164,8 @@ public final class KiroClient extends AcpClient {
      * All other requests are delegated to the parent {@link AcpClient#handleAgentRequest}.
      */
     @Override
-    protected void handleAgentRequest(com.google.gson.JsonElement id,
-                                      com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcTransport.IncomingRequest request) {
+    protected void handleAgentRequest(JsonElement id,
+                                      JsonRpcTransport.IncomingRequest request) {
         switch (request.method()) {
             case "_kiro/auth/getAccessToken" -> handleGetAccessToken(id);
             case "_kiro/terminal/shell_type" -> handleShellType(id);
@@ -156,7 +179,7 @@ public final class KiroClient extends AcpClient {
      * Reads {@code $SHELL} env var and returns its basename; falls back to {@code "cmd"}
      * on Windows and {@code "bash"} elsewhere.
      */
-    private void handleShellType(com.google.gson.JsonElement id) {
+    private void handleShellType(JsonElement id) {
         String shellType = resolveShellType();
         JsonObject result = new JsonObject();
         result.addProperty("shellType", shellType);
@@ -168,16 +191,16 @@ public final class KiroClient extends AcpClient {
         String shell = System.getenv("SHELL");
         if (shell != null && !shell.isBlank()) {
             // /bin/zsh → "zsh", /usr/bin/fish → "fish", etc.
-            return java.nio.file.Path.of(shell).getFileName().toString();
+            return Path.of(shell).getFileName().toString();
         }
         // Windows: SHELL is not set; COMSPEC points to cmd or powershell
         String comspec = System.getenv("COMSPEC");
         if (comspec != null && !comspec.isBlank()) {
-            String name = java.nio.file.Path.of(comspec).getFileName().toString().toLowerCase();
+            String name = Path.of(comspec).getFileName().toString().toLowerCase();
             if (name.endsWith(".exe")) name = name.substring(0, name.length() - 4);
             return name; // "cmd" or "powershell"
         }
-        return com.intellij.openapi.util.SystemInfo.isWindows ? "cmd" : "bash";
+        return SystemInfo.isWindows ? "cmd" : "bash";
     }
 
     /**
@@ -195,9 +218,9 @@ public final class KiroClient extends AcpClient {
      * real SQLite DB. Package-private so tests in the same package can inject a controlled
      * supplier without subclassing (the class is {@code final}).
      */
-    java.util.concurrent.Callable<KiroTokenRecord> tokenSupplier = this::defaultTokenSupplier;
+    Callable<KiroTokenRecord> tokenSupplier = this::defaultTokenSupplier;
 
-    private void handleGetAccessToken(com.google.gson.JsonElement id) {
+    private void handleGetAccessToken(JsonElement id) {
         try {
             KiroTokenRecord token = tokenSupplier.call();
             if (token == null) {
@@ -211,7 +234,7 @@ public final class KiroClient extends AcpClient {
             // Returning it anyway makes KAS reject the turn with the confusing "token already inside
             // 180000ms refresh buffer" error. Surface an actionable error instead of handing back a
             // token we know KAS will reject (no silent fallback that hides the real problem).
-            if (!isTokenFresh(token.expiresAt(), java.time.Instant.now(), REFRESH_BUFFER_MILLIS)) {
+            if (!isTokenFresh(token.expiresAt(), Instant.now(), REFRESH_BUFFER_MILLIS)) {
                 LOG.warn("Kiro v3: _kiro/auth/getAccessToken — token is still expired or within the "
                     + "refresh buffer after a CLI refresh attempt (expires " + token.expiresAt()
                     + "). Run 'kiro login' to re-authenticate.");
@@ -244,7 +267,7 @@ public final class KiroClient extends AcpClient {
      * or within the refresh buffer. Returns the token after the optional refresh, or {@code null}
      * if no token exists in the local DB. Used as the default {@link #tokenSupplier}.
      */
-    @org.jetbrains.annotations.Nullable
+    @Nullable
     private KiroTokenRecord defaultTokenSupplier() throws Exception {
         KiroTokenRecord token = readKiroToken();
         // In ACP host-callback auth the CLI delegates token refresh to us. If the cached token
@@ -252,7 +275,7 @@ public final class KiroClient extends AcpClient {
         // prompt with "Authentication token is invalid" and silently kills the turn (the
         // "Kiro loses the session mid-conversation" symptom). Ask the CLI to refresh its own
         // token first (see refreshKiroTokenViaCli), then re-read the DB.
-        if (token != null && !isTokenFresh(token.expiresAt(), java.time.Instant.now(), REFRESH_BUFFER_MILLIS)) {
+        if (token != null && !isTokenFresh(token.expiresAt(), Instant.now(), REFRESH_BUFFER_MILLIS)) {
             LOG.info("Kiro v3: cached access token is expired or within the refresh buffer (expires "
                 + token.expiresAt() + ") — asking the Kiro CLI to refresh before returning it");
             refreshKiroTokenViaCli(resolveKiroCliBinary());
@@ -267,15 +290,15 @@ public final class KiroClient extends AcpClient {
      * or unparseable timestamp is treated as NOT fresh so the caller refreshes rather than handing
      * back a token Kiro will reject. Pure and side-effect free for unit testing.
      */
-    static boolean isTokenFresh(@org.jetbrains.annotations.Nullable String expiresAt,
-                                java.time.Instant now, long bufferMillis) {
+    static boolean isTokenFresh(@Nullable String expiresAt,
+                                Instant now, long bufferMillis) {
         if (expiresAt == null || expiresAt.isBlank()) {
             return false;
         }
         try {
-            java.time.Instant exp = java.time.Instant.parse(expiresAt.trim());
+            Instant exp = Instant.parse(expiresAt.trim());
             return exp.toEpochMilli() - now.toEpochMilli() > bufferMillis;
-        } catch (java.time.format.DateTimeParseException e) {
+        } catch (DateTimeParseException e) {
             return false;
         }
     }
@@ -331,7 +354,7 @@ public final class KiroClient extends AcpClient {
      *   <li>The bare name {@code "kiro-cli"} as a last resort (relies on {@code execvp}).</li>
      * </ol>
      * The previous implementation only did a {@code PATH} lookup via
-     * {@link com.github.catatafishen.agentbridge.settings.BinaryDetector#findBinaryPath},
+     * {@link BinaryDetector#findBinaryPath},
      * which silently returned {@code null} whenever the login-shell environment capture failed
      * (e.g. GoLand 2026.2 launched from the Dock), producing the misleading
      * "access token is expired and could not be refreshed" error.
@@ -358,7 +381,7 @@ public final class KiroClient extends AcpClient {
      * so tests can override it to inject a resolver that does not require the IntelliJ Application
      * service to be running.
      */
-    @org.jetbrains.annotations.NotNull
+    @NotNull
     protected AcpClientBinaryResolver createKiroBinaryResolver() {
         if (binaryResolverOverride != null) {
             return binaryResolverOverride;
@@ -373,10 +396,10 @@ public final class KiroClient extends AcpClient {
     /**
      * Returns {@code null} if the DB or token row does not exist.
      */
-    @org.jetbrains.annotations.Nullable
+    @Nullable
     static KiroTokenRecord readKiroToken() throws Exception {
-        java.nio.file.Path dbPath = resolveKiroDbPath();
-        if (!java.nio.file.Files.exists(dbPath)) {
+        Path dbPath = resolveKiroDbPath();
+        if (!Files.exists(dbPath)) {
             return null;
         }
         // Use sqlite3 subprocess to avoid a JDBC dependency. The DB is small and
@@ -391,9 +414,9 @@ public final class KiroClient extends AcpClient {
         pb.redirectErrorStream(true);
         Process proc = pb.start();
         String output;
-        try (java.io.BufferedReader reader = new java.io.BufferedReader(
-            new java.io.InputStreamReader(proc.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
-            output = reader.lines().collect(java.util.stream.Collectors.joining()).trim();
+        try (BufferedReader reader = new BufferedReader(
+            new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+            output = reader.lines().collect(Collectors.joining()).trim();
         }
         proc.waitFor(5, TimeUnit.SECONDS);
         if (output.isBlank()) return null;
@@ -414,8 +437,8 @@ public final class KiroClient extends AcpClient {
      * Returns {@code null} if the row is absent (e.g. Builder ID / free-tier accounts that
      * don't use a profile), in which case the callback omits {@code profileArn}.
      */
-    @org.jetbrains.annotations.Nullable
-    static String readKiroProfileArn(java.nio.file.Path dbPath) throws java.io.IOException, InterruptedException {
+    @Nullable
+    static String readKiroProfileArn(Path dbPath) throws IOException, InterruptedException {
         // The state table stores value as a BLOB, so CAST to TEXT before json_extract.
         ProcessBuilder pb = new ProcessBuilder(
             "sqlite3", dbPath.toString(),
@@ -425,9 +448,9 @@ public final class KiroClient extends AcpClient {
         pb.redirectErrorStream(true);
         Process proc = pb.start();
         String output;
-        try (java.io.BufferedReader reader = new java.io.BufferedReader(
-            new java.io.InputStreamReader(proc.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
-            output = reader.lines().collect(java.util.stream.Collectors.joining()).trim();
+        try (BufferedReader reader = new BufferedReader(
+            new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+            output = reader.lines().collect(Collectors.joining()).trim();
         }
         proc.waitFor(5, TimeUnit.SECONDS);
         return output.isBlank() ? null : output;
@@ -441,23 +464,23 @@ public final class KiroClient extends AcpClient {
      *   <li>Windows: {@code %APPDATA%\kiro-cli\data.sqlite3}</li>
      * </ul>
      */
-    static java.nio.file.Path resolveKiroDbPath() {
+    static Path resolveKiroDbPath() {
         String home = SystemProperties.getUserHome();
-        if (com.intellij.openapi.util.SystemInfo.isMac) {
-            return java.nio.file.Path.of(home, "Library", "Application Support", KIRO_CLI, KIRO_DB_FILE);
-        } else if (com.intellij.openapi.util.SystemInfo.isWindows) {
+        if (SystemInfo.isMac) {
+            return Path.of(home, "Library", "Application Support", KIRO_CLI, KIRO_DB_FILE);
+        } else if (SystemInfo.isWindows) {
             String appData = System.getenv("APPDATA");
             if (appData != null && !appData.isBlank()) {
-                return java.nio.file.Path.of(appData, KIRO_CLI, KIRO_DB_FILE);
+                return Path.of(appData, KIRO_CLI, KIRO_DB_FILE);
             }
-            return java.nio.file.Path.of(home, "AppData", "Roaming", KIRO_CLI, KIRO_DB_FILE);
+            return Path.of(home, "AppData", "Roaming", KIRO_CLI, KIRO_DB_FILE);
         } else {
             // Linux: XDG_DATA_HOME or ~/.local/share
             String xdgData = System.getenv("XDG_DATA_HOME");
             if (xdgData != null && !xdgData.isBlank()) {
-                return java.nio.file.Path.of(xdgData, KIRO_CLI, KIRO_DB_FILE);
+                return Path.of(xdgData, KIRO_CLI, KIRO_DB_FILE);
             }
-            return java.nio.file.Path.of(home, ".local", "share", KIRO_CLI, KIRO_DB_FILE);
+            return Path.of(home, ".local", "share", KIRO_CLI, KIRO_DB_FILE);
         }
     }
 
@@ -489,7 +512,7 @@ public final class KiroClient extends AcpClient {
      * {@code name} are skipped. Pure and side-effect free for unit testing.
      */
     static List<NewSessionResponse.AvailableCommand> parseCommandsAvailable(JsonObject params) {
-        List<NewSessionResponse.AvailableCommand> result = new java.util.ArrayList<>();
+        List<NewSessionResponse.AvailableCommand> result = new ArrayList<>();
         if (params == null || !params.has(KEY_COMMANDS)) {
             return result;
         }
@@ -502,7 +525,7 @@ public final class KiroClient extends AcpClient {
     }
 
     /** One command entry, or null when it is not an object or has no name. */
-    private static @org.jetbrains.annotations.Nullable NewSessionResponse.AvailableCommand parseCommand(JsonElement el) {
+    private static @Nullable NewSessionResponse.AvailableCommand parseCommand(JsonElement el) {
         if (!el.isJsonObject()) return null;
         JsonObject cmd = el.getAsJsonObject();
         if (!cmd.has("name") || cmd.get("name").isJsonNull()) return null;
@@ -514,7 +537,7 @@ public final class KiroClient extends AcpClient {
         return new NewSessionResponse.AvailableCommand(name, description, null);
     }
 
-    public void executeSlashCommand(String command, java.util.function.Consumer<Boolean> callback) {
+    public void executeSlashCommand(String command, Consumer<Boolean> callback) {
         JsonObject params = new JsonObject();
         params.addProperty("command", command);
         transport.sendRequest("_kiro.dev/commands/execute", params).thenAccept(response -> {
@@ -594,7 +617,7 @@ public final class KiroClient extends AcpClient {
     }
 
     @Override
-    protected boolean isMcpToolTitle(@org.jetbrains.annotations.NotNull String protocolTitle) {
+    protected boolean isMcpToolTitle(@NotNull String protocolTitle) {
         return isMcpToolTitleStatic(protocolTitle);
     }
 
@@ -611,7 +634,7 @@ public final class KiroClient extends AcpClient {
         AgentProfile profile = AgentProfileManager
             .getInstance().getProfile(AgentProfileManager.KIRO_PROFILE_ID);
         String engine = profile != null ? profile.getKiroAgentEngine() : "v2";
-        List<String> cmd = new java.util.ArrayList<>(buildCommandStatic(engine));
+        List<String> cmd = new ArrayList<>(buildCommandStatic(engine));
         if (profile != null) {
             cmd.addAll(profile.parsedExtraCliArgs());
         }
@@ -642,10 +665,10 @@ public final class KiroClient extends AcpClient {
     }
 
     @Override
-    protected void beforeLaunch(String cwd, int mcpPort) throws java.io.IOException {
-        java.nio.file.Path kiroDir = java.nio.file.Path.of(SystemProperties.getUserHome(), ".kiro", "agents");
-        java.nio.file.Files.createDirectories(kiroDir);
-        java.nio.file.Path agentPath = kiroDir.resolve("intellij-task.json");
+    protected void beforeLaunch(String cwd, int mcpPort) throws IOException {
+        Path kiroDir = Path.of(SystemProperties.getUserHome(), ".kiro", "agents");
+        Files.createDirectories(kiroDir);
+        Path agentPath = kiroDir.resolve("intellij-task.json");
 
         JsonObject agent = new JsonObject();
         agent.addProperty("name", "intellij-task");
@@ -661,9 +684,9 @@ public final class KiroClient extends AcpClient {
         allowedTools.add("@agentbridge/*");
         agent.add("allowedTools", allowedTools);
 
-        try (java.io.Writer writer = java.nio.file.Files.newBufferedWriter(agentPath)) {
+        try (Writer writer = Files.newBufferedWriter(agentPath)) {
             gson.toJson(agent, writer);
-            com.intellij.openapi.diagnostic.Logger.getInstance(KiroClient.class)
+            Logger.getInstance(KiroClient.class)
                 .info("Kiro: wrote agent definition to " + agentPath + " to restrict built-in tools");
         }
     }
@@ -765,7 +788,7 @@ public final class KiroClient extends AcpClient {
      * modes Kiro advertises.</p>
      */
     @Override
-    public @org.jetbrains.annotations.Nullable String defaultAgentSlug() {
+    public @Nullable String defaultAgentSlug() {
         return isV3Engine() ? getCurrentModeSlug() : null;
     }
 
@@ -793,7 +816,7 @@ public final class KiroClient extends AcpClient {
      * advertised (guards against sending an invalid mode that Kiro would reject).
      */
     @Override
-    protected void onAgentSlugChanged(@org.jetbrains.annotations.Nullable String slug) {
+    protected void onAgentSlugChanged(@Nullable String slug) {
         if (!isV3Engine() || !isSelectableMode(slug)) {
             return;
         }
@@ -807,7 +830,7 @@ public final class KiroClient extends AcpClient {
      * Whether {@code slug} is a non-blank mode that Kiro actually advertised in {@code session/new}.
      * Only advertised modes are valid arguments to {@code session/set_mode}.
      */
-    private boolean isSelectableMode(@org.jetbrains.annotations.Nullable String slug) {
+    private boolean isSelectableMode(@Nullable String slug) {
         if (slug == null || slug.isBlank()) {
             return false;
         }
@@ -856,7 +879,7 @@ public final class KiroClient extends AcpClient {
      * The Kiro CLI version reported in the ACP {@code initialize} response, or {@code null}
      * if the agent hasn't initialized yet or didn't report a version.
      */
-    private @org.jetbrains.annotations.Nullable String kiroVersion() {
+    private @Nullable String kiroVersion() {
         var caps = getCapabilities();
         return caps != null && caps.agentInfo() != null ? caps.agentInfo().version() : null;
     }
@@ -875,7 +898,7 @@ public final class KiroClient extends AcpClient {
      * {@link #MIN_HTTP_MCP_VERSION}. Unparseable or {@code null} versions return {@code false}
      * so we conservatively fall back to STDIO.
      */
-    static boolean supportsHttpMcp(@org.jetbrains.annotations.Nullable String version) {
+    static boolean supportsHttpMcp(@Nullable String version) {
         int[] parsed = parseVersion(version);
         if (parsed == null) {
             return false;
@@ -894,17 +917,17 @@ public final class KiroClient extends AcpClient {
      * Trailing pre-release/build suffixes (e.g. {@code "-beta"}, {@code "+build"}) on the last
      * numeric segment are ignored. Returns {@code null} if no leading numeric component is present.
      */
-    static int @org.jetbrains.annotations.Nullable [] parseVersion(
-        @org.jetbrains.annotations.Nullable String version) {
+    static int @Nullable [] parseVersion(
+        @Nullable String version) {
         if (version == null || version.isBlank()) {
             return null;
         }
         String[] segments = version.trim().split("\\.");
         int[] parts = new int[segments.length];
         for (int i = 0; i < segments.length; i++) {
-            java.util.regex.Matcher m = LEADING_DIGITS.matcher(segments[i]);
+            Matcher m = LEADING_DIGITS.matcher(segments[i]);
             if (!m.find()) {
-                return i == 0 ? null : java.util.Arrays.copyOf(parts, i);
+                return i == 0 ? null : Arrays.copyOf(parts, i);
             }
             parts[i] = Integer.parseInt(m.group());
         }
@@ -986,7 +1009,7 @@ public final class KiroClient extends AcpClient {
      * lost regardless of backtrace length.</p>
      */
     @Override
-    protected @org.jetbrains.annotations.Nullable PromptResponse
+    protected @Nullable PromptResponse
     tryRecoverPromptException(Exception cause) {
         // Prefer the eagerly-captured panic line; fall back to a scan of the rolling buffer.
         String panicLine = capturedPanicLine;
@@ -1001,8 +1024,8 @@ public final class KiroClient extends AcpClient {
         }
         if (panicLine == null) return null;
         // Throw an unchecked exception whose message surfaces in the UI via handlePromptError.
-        throw new java.io.UncheckedIOException(
-            new java.io.IOException("Kiro crashed: " + panicLine.trim(), cause));
+        throw new UncheckedIOException(
+            new IOException("Kiro crashed: " + panicLine.trim(), cause));
     }
 
     private SessionUpdate.ToolCall extractPurpose(SessionUpdate.ToolCall tc) {
@@ -1024,8 +1047,8 @@ public final class KiroClient extends AcpClient {
      * @param args raw tool arguments JSON string
      * @return the purpose string, or {@code null} if not found
      */
-    @org.jetbrains.annotations.Nullable
-    static String extractPurposeFromArgs(@org.jetbrains.annotations.Nullable String args) {
+    @Nullable
+    static String extractPurposeFromArgs(@Nullable String args) {
         if (args == null || !args.contains("__tool_use_purpose")) {
             return null;
         }
