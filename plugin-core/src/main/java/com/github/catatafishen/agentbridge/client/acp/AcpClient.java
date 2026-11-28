@@ -177,6 +177,14 @@ public abstract class AcpClient extends AbstractClient {
     private @Nullable String currentModelId = null;
     private @Nullable String currentAgentSlug = null;
     /**
+     * The mode and agent the user chose ({@link #setCurrentModeSlug}, {@link #setCurrentAgentSlug}),
+     * or null for none. The current slugs also follow the agent once a session runs, since it may
+     * change mode itself; every new or loaded session starts again from these (see
+     * {@link #beginSessionModeSetup}), so the agent's change lasts only for its session.
+     */
+    private @Nullable String selectedModeSlug = null;
+    private @Nullable String selectedAgentSlug = null;
+    /**
      * False while a session is created or loaded, until its response has been processed and
      * {@link #onSessionCreated} is about to apply the mode or agent the user chose beforehand. Until
      * then a config-option update (one sent during {@code session/new}, or replayed by
@@ -495,9 +503,11 @@ public abstract class AcpClient extends AbstractClient {
             availableModes.clear();
             availableCommandNames.clear();
             currentModeSlug = null;
+            selectedModeSlug = null;
             agentReportedModeSlug = null;
             currentModelId = null;
             currentAgentSlug = null;
+            selectedAgentSlug = null;
             availableConfigOptions.clear();
             pendingPermissionRequests.clear();
             terminalHandler.releaseAll();
@@ -576,7 +586,7 @@ public abstract class AcpClient extends AbstractClient {
             // Snapshot the current session before it starts so the user can revert to it.
             tryBranchSessionAtStartup();
             beforeCreateSession();
-            sessionModeSettled = false;
+            beginSessionModeSetup();
             requestedResumeId = loadResumeSessionId();
 
             String resumedSessionId = tryResumeRequestedSession(cwd);
@@ -816,6 +826,17 @@ public abstract class AcpClient extends AbstractClient {
     }
 
     /**
+     * Starts session setup for mode tracking (see {@link #sessionModeSettled}): the session starts
+     * from the mode and agent the user chose, not from a mode the agent switched to in an earlier
+     * session.
+     */
+    final void beginSessionModeSetup() {
+        sessionModeSettled = false;
+        currentModeSlug = selectedModeSlug;
+        currentAgentSlug = selectedAgentSlug;
+    }
+
+    /**
      * Ends session setup for mode tracking (see {@link #sessionModeSettled}): from now on the mode an
      * update reports is followed.
      */
@@ -1050,7 +1071,7 @@ public abstract class AcpClient extends AbstractClient {
         List<SessionUpdate> loadBuffer = new ArrayList<>();
         updateConsumer.set(loadBuffer::add);
         restoringHistory = true;
-        sessionModeSettled = false;
+        beginSessionModeSetup();
         LOG.info(displayName() + ": attempting " + method + " for " + sessionId);
         try {
             CompletableFuture<JsonElement> future = transport.sendRequest(method, params);
@@ -1526,6 +1547,7 @@ public abstract class AcpClient extends AbstractClient {
 
     @Override
     public final void setCurrentModeSlug(@Nullable String slug) {
+        selectedModeSlug = slug;
         currentModeSlug = slug;
         onModeSlugChanged(slug);
     }
@@ -1549,6 +1571,7 @@ public abstract class AcpClient extends AbstractClient {
 
     @Override
     public final void setCurrentAgentSlug(@Nullable String slug) {
+        selectedAgentSlug = slug;
         currentAgentSlug = slug;
         onAgentSlugChanged(slug);
     }
@@ -1556,7 +1579,8 @@ public abstract class AcpClient extends AbstractClient {
     /**
      * Records the agent slug the agent itself reports, without calling {@link #onAgentSlugChanged}:
      * that hook pushes a user's selection to the agent, and echoing the agent's own state back
-     * would send a redundant request for every update.
+     * would send a redundant request for every update. The user's choice is kept for the next
+     * session.
      */
     protected final void adoptAgentSlug(@NotNull String slug) {
         currentAgentSlug = slug;
