@@ -142,7 +142,7 @@ class AcpProtocolRecordTest {
             var command = new NewSessionResponse.AvailableCommand("run", "Run code", commandInput);
             var optionValue = new NewSessionResponse.SessionConfigOptionValue("v1", "Value 1");
             var configOption = new NewSessionResponse.SessionConfigOption(
-                    "opt1", "Option 1", "desc", List.of(optionValue), "v1");
+                    "opt1", "Option 1", "desc", List.of(optionValue), "v1", null);
 
             var response = new NewSessionResponse(
                     "sess-123", "gpt-4", "code",
@@ -180,9 +180,10 @@ class AcpProtocolRecordTest {
         void sessionConfigOptionFields() {
             var val = new NewSessionResponse.SessionConfigOptionValue("dark", "Dark");
             var option = new NewSessionResponse.SessionConfigOption(
-                    "theme", "Theme", "Color theme", List.of(val), "dark");
+                    "theme", "Theme", "Color theme", List.of(val), "dark", "_theme");
 
             assertEquals("theme", option.id());
+            assertEquals("_theme", option.category());
             assertEquals("Theme", option.label());
             assertEquals("Color theme", option.description());
             assertEquals(1, option.values().size());

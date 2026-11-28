@@ -510,12 +510,19 @@ public abstract class AbstractClient {
     public record AgentMode(@NotNull String slug, @NotNull String name, @Nullable String description) {
     }
 
+    /**
+     * A session config option the agent advertised.
+     *
+     * @param category the ACP category ({@code mode}, {@code model}, {@code thought_level}, ...), or null
+     *                 when the agent sent none. A UX hint only: never required for correctness.
+     */
     public record AgentConfigOption(
         @NotNull String id,
         @NotNull String label,
         @Nullable String description,
         @NotNull List<AgentConfigOptionValue> values,
-        @Nullable String selectedValueId
+        @Nullable String selectedValueId,
+        @Nullable String category
     ) {
     }
 

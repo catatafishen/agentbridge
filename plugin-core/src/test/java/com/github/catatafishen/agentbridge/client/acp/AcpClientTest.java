@@ -635,7 +635,7 @@ class AcpClientTest {
         void optionWithValues() {
             var v1 = new NewSessionResponse.SessionConfigOptionValue("v1", "Value 1");
             var v2 = new NewSessionResponse.SessionConfigOptionValue("v2", "Value 2");
-            var opt = new NewSessionResponse.SessionConfigOption("opt1", "Option 1", "desc", List.of(v1, v2), "v1");
+            var opt = new NewSessionResponse.SessionConfigOption("opt1", "Option 1", "desc", List.of(v1, v2), "v1", "model");
 
             List<AbstractClient.AgentConfigOption> result = AcpClient.mapConfigOptionsStatic(List.of(opt));
 
@@ -648,11 +648,12 @@ class AcpClientTest {
             assertEquals("v1", mapped.values().getFirst().id());
             assertEquals("Value 1", mapped.values().getFirst().label());
             assertEquals("v1", mapped.selectedValueId());
+            assertEquals("model", mapped.category());
         }
 
         @Test
         void optionWithNullIdAndLabelUseFallbacks() {
-            var opt = new NewSessionResponse.SessionConfigOption(null, null, "desc", List.of(), null);
+            var opt = new NewSessionResponse.SessionConfigOption(null, null, "desc", List.of(), null, null);
 
             List<AbstractClient.AgentConfigOption> result = AcpClient.mapConfigOptionsStatic(List.of(opt));
 
@@ -663,7 +664,7 @@ class AcpClientTest {
 
         @Test
         void optionWithNullValuesListReturnsEmptyValues() {
-            var opt = new NewSessionResponse.SessionConfigOption("x", "X", null, null, null);
+            var opt = new NewSessionResponse.SessionConfigOption("x", "X", null, null, null, null);
 
             List<AbstractClient.AgentConfigOption> result = AcpClient.mapConfigOptionsStatic(List.of(opt));
 
@@ -683,7 +684,7 @@ class AcpClientTest {
             for (String vid : valueIds) {
                 vals.add(new AbstractClient.AgentConfigOptionValue(vid, "Label-" + vid));
             }
-            return new AbstractClient.AgentConfigOption(id, label, null, vals, null);
+            return new AbstractClient.AgentConfigOption(id, label, null, vals, null, null);
         }
 
         @Test

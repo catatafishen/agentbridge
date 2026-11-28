@@ -836,13 +836,13 @@ public final class KiroClient extends AcpClient {
     /**
      * Model selection routing. Kiro v3 has no {@code session/set_model} method — it returns
      * {@code -32601 "Method not found"} — and instead exposes models as a {@code model} session
-     * config option. Route v3 model changes through {@code session/set_config_option(configId=model)}
+     * config option. Route v3 model changes through {@code session/set_config_option} with that option's id
      * (via {@link #setConfigOption}). On v2, fall back to the standard {@code session/set_model}.
      */
     @Override
     protected void sendSetModel(String sessionId, String modelId) {
         if (isV3Engine()) {
-            setConfigOption(sessionId, "model", modelId);
+            setConfigOption(sessionId, configOptionId(ConfigOptionLookup.MODEL), modelId);
         } else {
             super.sendSetModel(sessionId, modelId);
         }
