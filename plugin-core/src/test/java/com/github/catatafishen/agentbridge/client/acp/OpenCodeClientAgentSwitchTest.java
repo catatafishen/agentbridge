@@ -203,6 +203,58 @@ class OpenCodeClientAgentSwitchTest {
     }
 
     @Test
+    void newSessionStartsFromTheUsersChoiceAfterTheAgentChangedMode() throws Exception {
+        StubTransport transport = new StubTransport();
+        OpenCodeClient client = client(transport, "2.0.27");
+        seedModeState(client, transport);
+        client.setCurrentAgentSlug("plan"); // the user's choice, before the session
+        setActiveSession(client, "ses-1");
+        settleSession(client);
+        client.deliverUpdate(modeUpdate("mode", "mode", "build", "build", "plan")); // the agent leaves plan
+        assertEquals("build", client.getCurrentAgentSlug());
+        transport.calls.clear();
+
+        client.beginSessionModeSetup(); // as createSession does for the next session
+        assertEquals("plan", client.getCurrentAgentSlug());
+        client.deliverUpdate(modeUpdate("mode", "mode", "build", "build", "plan")); // the new session's default
+        client.onSessionCreated("ses-5");
+
+        StubTransport.Call call = transport.calls.stream()
+            .filter(c -> c.method.equals("session/set_config_option")).findFirst().orElseThrow();
+        assertEquals("ses-5", call.params.get("sessionId").getAsString());
+        assertEquals("plan", call.params.get("value").getAsString());
+    }
+
+    @Test
+    void newSessionWithoutAChoiceStartsFromTheDefaultAgent() throws Exception {
+        StubTransport transport = new StubTransport();
+        OpenCodeClient client = client(transport, "2.0.27");
+        seedModeState(client, transport);
+        setActiveSession(client, "ses-1");
+        settleSession(client);
+        client.deliverUpdate(modeUpdate("mode", "mode", "plan", "build", "plan")); // the agent enters plan
+
+        client.beginSessionModeSetup();
+
+        assertEquals("build", client.getCurrentAgentSlug(), "the agent's switch must not outlive its session");
+    }
+
+    @Test
+    void newSessionStartsFromTheUsersModeAfterTheAgentChangedIt() throws Exception {
+        StubTransport transport = new StubTransport();
+        OpenCodeClient client = client(transport, "2.0.27");
+        seedModeState(client, transport);
+        client.setCurrentModeSlug("plan");
+        settleSession(client);
+        client.deliverUpdate(modeUpdate("mode", "mode", "build", "build", "plan"));
+        assertEquals("build", client.getCurrentModeSlug());
+
+        client.beginSessionModeSetup();
+
+        assertEquals("plan", client.getCurrentModeSlug());
+    }
+
+    @Test
     void updateDuringSessionSetupKeepsTheStoredSelection() throws Exception {
         StubTransport transport = new StubTransport();
         OpenCodeClient client = client(transport, "2.0.27");
