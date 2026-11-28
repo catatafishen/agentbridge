@@ -53,12 +53,7 @@ public class NewSessionResponseDeserializer implements JsonDeserializer<NewSessi
 
         List<NewSessionResponse.SessionConfigOption> configOptions = null;
         if (obj.has(CONFIG_OPTIONS_KEY) && obj.get(CONFIG_OPTIONS_KEY).isJsonArray()) {
-            configOptions = new ArrayList<>();
-            for (JsonElement e : obj.getAsJsonArray(CONFIG_OPTIONS_KEY)) {
-                if (e.isJsonObject()) {
-                    configOptions.add(parseConfigOption(e.getAsJsonObject()));
-                }
-            }
+            configOptions = SessionConfigOptionParser.parseAll(obj.getAsJsonArray(CONFIG_OPTIONS_KEY));
         }
 
         return new NewSessionResponse(
@@ -197,52 +192,5 @@ public class NewSessionResponseDeserializer implements JsonDeserializer<NewSessi
         if (!obj.has(key) || obj.get(key).isJsonNull()) return null;
         JsonElement el = obj.get(key);
         return el.isJsonPrimitive() ? el.getAsString() : null;
-    }
-
-    private static NewSessionResponse.SessionConfigOption parseConfigOption(JsonObject obj) {
-        String id = getString(obj, "id");
-        String label = resolveConfigLabel(obj, id);
-        String description = getString(obj, DESCRIPTION_KEY);
-        String selectedValueId = getString(obj, "selectedValueId");
-        if (selectedValueId == null) selectedValueId = getString(obj, "currentValue");
-
-        List<NewSessionResponse.SessionConfigOptionValue> values = parseConfigOptionValues(obj);
-        return new NewSessionResponse.SessionConfigOption(id, label, description, values, selectedValueId);
-    }
-
-    private static String resolveConfigLabel(JsonObject obj, String id) {
-        String label = getString(obj, "label");
-        if (label == null) label = getString(obj, "name");
-        if (label == null) label = id != null ? id : "";
-        return label;
-    }
-
-    private static List<NewSessionResponse.SessionConfigOptionValue> parseConfigOptionValues(JsonObject obj) {
-        List<NewSessionResponse.SessionConfigOptionValue> values = new ArrayList<>();
-        JsonElement valuesEl = null;
-        if (obj.has("values")) {
-            valuesEl = obj.get("values");
-        } else if (obj.has("options")) {
-            valuesEl = obj.get("options");
-        }
-        if (valuesEl != null && valuesEl.isJsonArray()) {
-            for (JsonElement e : valuesEl.getAsJsonArray()) {
-                if (!e.isJsonObject()) continue;
-                NewSessionResponse.SessionConfigOptionValue parsed = parseSingleOptionValue(e.getAsJsonObject());
-                if (parsed != null) values.add(parsed);
-            }
-        }
-        return values;
-    }
-
-    @Nullable
-    private static NewSessionResponse.SessionConfigOptionValue parseSingleOptionValue(JsonObject vo) {
-        String valueId = getString(vo, "id");
-        if (valueId == null) valueId = getString(vo, "value");
-        if (valueId == null) return null;
-        String valueLabel = getString(vo, "label");
-        if (valueLabel == null) valueLabel = getString(vo, "name");
-        if (valueLabel == null) valueLabel = valueId;
-        return new NewSessionResponse.SessionConfigOptionValue(valueId, valueLabel);
     }
 }

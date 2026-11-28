@@ -29,7 +29,6 @@ class AbstractClientTest {
 
     private static class TestAgentClient extends AbstractClient {
         private boolean connected = false;
-        private List<Model> models = List.of();
         private String currentModeSlug = null;
         private String currentAgentSlug = null;
 
@@ -74,15 +73,11 @@ class AbstractClientTest {
 
         @Override
         public List<Model> getAvailableModels() {
-            return models;
+            return List.of();
         }
 
         @Override
         public void setModel(String sessionId, String modelId) { /* No-op test stub. */ }
-
-        void setModels(List<Model> m) {
-            models = m;
-        }
 
         @Override
         public String getCurrentModeSlug() {
@@ -319,13 +314,14 @@ class AbstractClientTest {
             var value2 = new AbstractClient.AgentConfigOptionValue("high", "High");
             var option = new AbstractClient.AgentConfigOption(
                 "effort", "Effort Level", "Controls thinking effort",
-                List.of(value1, value2), "low"
+                List.of(value1, value2), "low", "thought_level"
             );
             assertEquals("effort", option.id());
             assertEquals("Effort Level", option.label());
             assertEquals("Controls thinking effort", option.description());
             assertEquals(2, option.values().size());
             assertEquals("low", option.selectedValueId());
+            assertEquals("thought_level", option.category());
         }
 
         @Test

@@ -5,6 +5,7 @@ import com.github.catatafishen.agentbridge.acp.protocol.InitializeResponse;
 import com.github.catatafishen.agentbridge.acp.protocol.NewSessionResponse;
 import com.github.catatafishen.agentbridge.acp.protocol.NewSessionResponseDeserializer;
 import com.github.catatafishen.agentbridge.acp.protocol.PromptRequest;
+import com.github.catatafishen.agentbridge.acp.protocol.SessionConfigOptionParser;
 import com.github.catatafishen.agentbridge.bridge.AgentConfig;
 import com.github.catatafishen.agentbridge.bridge.AuthMethod;
 import com.github.catatafishen.agentbridge.bridge.McpStdioLaunch;
@@ -175,6 +176,14 @@ public abstract class AcpClient extends AbstractClient {
     private @Nullable String currentModeSlug = null;
     private @Nullable String currentModelId = null;
     private @Nullable String currentAgentSlug = null;
+    /**
+     * False while a session is created or loaded, until its response has been processed and
+     * {@link #onSessionCreated} is about to apply the mode or agent the user chose beforehand. Until
+     * then a config-option update (one sent during {@code session/new}, or replayed by
+     * {@code session/load}) must not replace that choice with the agent's starting mode; from then
+     * on, including the echo of the choice being applied, the agent's reported mode is followed.
+     */
+    private volatile boolean sessionModeSettled = false;
     private final List<AbstractClient.AgentConfigOption> availableConfigOptions = new CopyOnWriteArrayList<>();
     private final AtomicReference<Consumer<SessionUpdate>> updateConsumer = new AtomicReference<>();
 
@@ -567,6 +576,7 @@ public abstract class AcpClient extends AbstractClient {
             // Snapshot the current session before it starts so the user can revert to it.
             tryBranchSessionAtStartup();
             beforeCreateSession();
+            sessionModeSettled = false;
             requestedResumeId = loadResumeSessionId();
 
             String resumedSessionId = tryResumeRequestedSession(cwd);
@@ -587,6 +597,7 @@ public abstract class AcpClient extends AbstractClient {
             currentSessionId = response.sessionId();
             processSessionResponse(response);
 
+            markSessionModeSettled();
             onSessionCreated(currentSessionId);
             persistResumeSessionId(currentSessionId);
             return currentSessionId;
@@ -723,20 +734,13 @@ public abstract class AcpClient extends AbstractClient {
 
         Optional.ofNullable(response.configOptions()).ifPresent(configOptions -> {
             extractModelsFromConfigOptions(configOptions, response);
-            extractModesFromConfigOptions(configOptions);
+            extractModesFromConfigOptions(configOptions, false);
             updateConfigOptions(response);
         });
 
         if (response.commands() != null) {
             updateCommands(response.commands());
         }
-    }
-
-    private Optional<NewSessionResponse.SessionConfigOption> findOptionWithValues(List<NewSessionResponse.SessionConfigOption> configOptions, String id) {
-        return configOptions.stream()
-            .filter(opt -> id.equals(opt.id()))
-            .filter(opt -> opt.values() != null && !opt.values().isEmpty())
-            .findFirst();
     }
 
     private void extractModelsFromConfigOptions(List<NewSessionResponse.SessionConfigOption> configOptions, NewSessionResponse response) {
@@ -762,7 +766,7 @@ public abstract class AcpClient extends AbstractClient {
      */
     private void extractModelsFromConfigOptions(
         List<NewSessionResponse.SessionConfigOption> configOptions, @Nullable String currentModelIdOverride) {
-        findOptionWithValues(configOptions, "model").ifPresent(option -> {
+        ConfigOptionLookup.findSessionOption(configOptions, ConfigOptionLookup.MODEL).ifPresent(option -> {
             availableModels.clear();
             option.values().forEach(optionValue -> availableModels.add(new Model(optionValue.id(), optionValue.label(), null, null)));
             if (currentModelIdOverride == null && option.selectedValueId() != null) {
@@ -771,17 +775,52 @@ public abstract class AcpClient extends AbstractClient {
         });
     }
 
-    private void extractModesFromConfigOptions(List<NewSessionResponse.SessionConfigOption> configOptions) {
-        findOptionWithValues(configOptions, "mode").ifPresent(option -> {
+    /**
+     * Re-extracts the mode list and current mode from the session-mode config option (category
+     * {@code mode}, see {@link ConfigOptionLookup}).
+     *
+     * <p>While a session is being set up ({@code followAgent} false: a {@code session/new} or
+     * {@code session/resume} response, or an update that arrives before it is processed), the
+     * agent's value is adopted only when no mode is chosen yet, or the default is: a mode the
+     * user chose before the session existed is applied afterwards by {@link #onSessionCreated}.
+     * Once the session is set up ({@code followAgent} true: a {@code config_option_update} or a
+     * {@code session/set_config_option} response), the value is the mode the session now runs,
+     * which the agent may have changed itself (ACP allows it, e.g. leaving a planning mode), so
+     * it is always adopted and {@link #onModeReportedByAgent} is told.</p>
+     */
+    private void extractModesFromConfigOptions(List<NewSessionResponse.SessionConfigOption> configOptions,
+                                               boolean followAgent) {
+        ConfigOptionLookup.findSessionOption(configOptions, ConfigOptionLookup.MODE).ifPresent(option -> {
             availableModes.clear();
             option.values().forEach(v -> availableModes.add(new AbstractClient.AgentMode(v.id(), v.label(), null)));
-            // Honor selectedValueId when the current slug is null or still the default —
-            // updateModes() may have set it to defaultModeSlug() when currentModeId was absent.
-            if ((currentModeSlug == null || currentModeSlug.equals(defaultModeSlug()))
-                && option.selectedValueId() != null) {
-                currentModeSlug = option.selectedValueId();
+            String reported = option.selectedValueId();
+            if (reported == null || reported.isBlank()) return;
+            if (followAgent) {
+                currentModeSlug = reported;
+                onModeReportedByAgent(reported);
+            } else if (currentModeSlug == null || currentModeSlug.equals(defaultModeSlug())) {
+                // updateModes() may have set the default when currentModeId was absent.
+                currentModeSlug = reported;
             }
         });
+    }
+
+    /**
+     * Hook invoked when a config-option update reports the session's current mode, whether it
+     * confirms the user's own switch or the agent changed mode by itself. Default is a no-op.
+     * Clients that show the session mode as their agent selection (OpenCode v2) override it to
+     * follow the agent, using {@link #adoptAgentSlug} so the change is not sent back.
+     */
+    protected void onModeReportedByAgent(@NotNull String modeSlug) {
+        // no-op by default
+    }
+
+    /**
+     * Ends session setup for mode tracking (see {@link #sessionModeSettled}): from now on the mode an
+     * update reports is followed.
+     */
+    final void markSessionModeSettled() {
+        sessionModeSettled = true;
     }
 
     /**
@@ -871,15 +910,20 @@ public abstract class AcpClient extends AbstractClient {
         if (options == null) return List.of();
         List<AbstractClient.AgentConfigOption> result = new ArrayList<>();
         for (NewSessionResponse.SessionConfigOption opt : options) {
-            List<AbstractClient.AgentConfigOptionValue> vals = opt.values() == null ? List.of()
-                : opt.values().stream()
-                .map(v -> new AbstractClient.AgentConfigOptionValue(v.id(), v.label()))
-                .toList();
-            String optId = opt.id() != null ? opt.id() : "";
-            String label = opt.label() != null ? opt.label() : optId;
-            result.add(new AbstractClient.AgentConfigOption(optId, label, opt.description(), vals, opt.selectedValueId()));
+            result.add(toAgentConfigOption(opt));
         }
         return result;
+    }
+
+    private static AbstractClient.AgentConfigOption toAgentConfigOption(NewSessionResponse.SessionConfigOption opt) {
+        List<AbstractClient.AgentConfigOptionValue> vals = opt.values() == null ? List.of()
+            : opt.values().stream()
+            .map(v -> new AbstractClient.AgentConfigOptionValue(v.id(), v.label()))
+            .toList();
+        String optId = opt.id() != null ? opt.id() : "";
+        String label = opt.label() != null ? opt.label() : optId;
+        return new AbstractClient.AgentConfigOption(
+            optId, label, opt.description(), vals, opt.selectedValueId(), opt.category());
     }
 
     private void updateConfigOptions(NewSessionResponse response) {
@@ -898,18 +942,11 @@ public abstract class AcpClient extends AbstractClient {
     private void updateConfigOptionsFromNotification(
         @NotNull List<NewSessionResponse.SessionConfigOption> incoming) {
         for (NewSessionResponse.SessionConfigOption opt : incoming) {
-            List<AbstractClient.AgentConfigOptionValue> vals = opt.values() == null ? List.of()
-                : opt.values().stream()
-                .map(v -> new AbstractClient.AgentConfigOptionValue(v.id(), v.label()))
-                .toList();
-            String optId = opt.id() != null ? opt.id() : "";
-            String optLabel = opt.label() != null ? opt.label() : optId;
-            AbstractClient.AgentConfigOption updated =
-                new AbstractClient.AgentConfigOption(optId, optLabel, opt.description(), vals, opt.selectedValueId());
+            AbstractClient.AgentConfigOption updated = toAgentConfigOption(opt);
 
             boolean replaced = false;
             for (int i = 0; i < availableConfigOptions.size(); i++) {
-                if (availableConfigOptions.get(i).id().equals(optId)) {
+                if (availableConfigOptions.get(i).id().equals(updated.id())) {
                     availableConfigOptions.set(i, updated);
                     replaced = true;
                     break;
@@ -927,10 +964,10 @@ public abstract class AcpClient extends AbstractClient {
         // updates via config_option_update notifications rather than in the session/new response —
         // notably after /session-clear. Without re-extracting here, availableModels would fall out
         // of sync with availableConfigOptions, causing the model option to leak into the session
-        // options (gear) menu and the primary model dropdown to appear empty. Only "model"/"mode"
+        // options (gear) menu and the primary model dropdown to appear empty. Only model/mode
         // options with values trigger a re-extract, so unrelated partial updates are harmless.
         extractModelsFromConfigOptions(incoming, (String) null);
-        extractModesFromConfigOptions(incoming);
+        extractModesFromConfigOptions(incoming, sessionModeSettled);
     }
 
     /**
@@ -1013,6 +1050,7 @@ public abstract class AcpClient extends AbstractClient {
         List<SessionUpdate> loadBuffer = new ArrayList<>();
         updateConsumer.set(loadBuffer::add);
         restoringHistory = true;
+        sessionModeSettled = false;
         LOG.info(displayName() + ": attempting " + method + " for " + sessionId);
         try {
             CompletableFuture<JsonElement> future = transport.sendRequest(method, params);
@@ -1036,6 +1074,7 @@ public abstract class AcpClient extends AbstractClient {
             + " (" + loadBuffer.size() + " history update(s) replayed)");
 
         currentSessionId = sessionId;
+        markSessionModeSettled();
         onSessionCreated(sessionId);
         persistResumeSessionId(sessionId);
         return sessionId;
@@ -1496,8 +1535,8 @@ public abstract class AcpClient extends AbstractClient {
      * agent applies mode changes to a live session (e.g. Hermes via {@code session/set_mode})
      * override this to push the change to the running agent process. {@code #setCurrentModeSlug}
      * is {@code final}, so this hook is the extension point for reacting to selection changes.
-     * Not invoked when the slug is initialized from a {@code session/new} response (that sets the
-     * field directly), only on explicit user selection.
+     * Not invoked when the slug is initialized from a {@code session/new} response or follows a
+     * config-option update (both set the field directly), only on explicit user selection.
      */
     protected void onModeSlugChanged(@Nullable String slug) {
         // no-op by default
@@ -1512,6 +1551,37 @@ public abstract class AcpClient extends AbstractClient {
     public final void setCurrentAgentSlug(@Nullable String slug) {
         currentAgentSlug = slug;
         onAgentSlugChanged(slug);
+    }
+
+    /**
+     * Records the agent slug the agent itself reports, without calling {@link #onAgentSlugChanged}:
+     * that hook pushes a user's selection to the agent, and echoing the agent's own state back
+     * would send a redundant request for every update.
+     */
+    protected final void adoptAgentSlug(@NotNull String slug) {
+        currentAgentSlug = slug;
+    }
+
+    /**
+     * The advertised config option playing the role {@code category} (e.g.
+     * {@link ConfigOptionLookup#MODE}), matched by category and then by id.
+     */
+    protected final Optional<AbstractClient.AgentConfigOption> findConfigOption(@NotNull String category) {
+        return ConfigOptionLookup.findAgentOption(getAvailableConfigOptions(), category);
+    }
+
+    /**
+     * The {@code configId} to send in {@code session/set_config_option} for the option playing
+     * the role {@code category}. The agent chooses option ids, so this is the advertised option's
+     * id. Before the agent has advertised one, it is the category name itself, which is the id
+     * every agent seen so far uses; that guess is logged, and the agent rejects it if it is wrong.
+     */
+    protected final @NotNull String configOptionId(@NotNull String category) {
+        return findConfigOption(category).map(AbstractClient.AgentConfigOption::id).orElseGet(() -> {
+            LOG.warn(displayName() + ": no '" + category + "' config option advertised yet; sending configId '"
+                + category + "'");
+            return category;
+        });
     }
 
     /**
@@ -1659,14 +1729,8 @@ public abstract class AcpClient extends AbstractClient {
         try {
             JsonObject res = result.getAsJsonObject();
             if (!res.has(KEY_CONFIG_OPTIONS) || !res.get(KEY_CONFIG_OPTIONS).isJsonArray()) return;
-            List<NewSessionResponse.SessionConfigOption> parsed = new ArrayList<>();
-            for (JsonElement e : res.getAsJsonArray(KEY_CONFIG_OPTIONS)) {
-                if (e.isJsonObject()) {
-                    NewSessionResponse.SessionConfigOption opt =
-                        AcpMessageParser.parseConfigOption(e.getAsJsonObject());
-                    if (opt != null) parsed.add(opt);
-                }
-            }
+            List<NewSessionResponse.SessionConfigOption> parsed =
+                SessionConfigOptionParser.parseAll(res.getAsJsonArray(KEY_CONFIG_OPTIONS));
             if (!parsed.isEmpty()) {
                 updateConfigOptionsFromNotification(parsed);
             }

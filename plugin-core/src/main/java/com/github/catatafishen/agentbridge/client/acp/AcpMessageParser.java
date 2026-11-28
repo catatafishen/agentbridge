@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.client.acp;
 
 import com.github.catatafishen.agentbridge.acp.protocol.NewSessionResponse;
+import com.github.catatafishen.agentbridge.acp.protocol.SessionConfigOptionParser;
 import com.github.catatafishen.agentbridge.model.ContentBlock;
 import com.github.catatafishen.agentbridge.model.Location;
 import com.github.catatafishen.agentbridge.model.PlanEntry;
@@ -458,77 +459,25 @@ class AcpMessageParser {
      * Parses a {@code config_option_update} session/update notification.
      * Handles two formats:
      * <ul>
-     *   <li>Full replacement: {@code {"configOptions": [{id, label/name, values/options, selectedValueId/currentValue}, ...]}}
-     *   <li>Single option: the notification object itself is the option descriptor
+     *   <li>Full replacement, the shape ACP defines: {@code {"configOptions": [{id, name, category, currentValue,
+     *   options}, ...]}}, read by {@link SessionConfigOptionParser}
+     *   <li>Single option: the notification object itself is the option descriptor, kept for agents that send
+     *   only the option that changed
      * </ul>
-     * The format is not officially documented; both shapes are handled defensively.
      */
     private SessionUpdate.ConfigOptionsChanged parseConfigOptionUpdate(JsonObject params) {
         List<NewSessionResponse.SessionConfigOption> options = new ArrayList<>();
         if (params.has(KEY_CONFIG_OPTIONS) && params.get(KEY_CONFIG_OPTIONS).isJsonArray()) {
-            for (JsonElement e : params.getAsJsonArray(KEY_CONFIG_OPTIONS)) {
-                if (e.isJsonObject()) {
-                    options.add(parseConfigOption(e.getAsJsonObject()));
-                }
-            }
+            options.addAll(SessionConfigOptionParser.parseAll(params.getAsJsonArray(KEY_CONFIG_OPTIONS)));
         } else if (params.has("id")
             && params.get("id").isJsonPrimitive()
             && !params.get("id").getAsString().isBlank()) {
             // Single-option update: the notification IS the option descriptor.
-            NewSessionResponse.SessionConfigOption opt = parseConfigOption(params);
-            options.add(opt);
+            options.add(SessionConfigOptionParser.parse(params));
         } else {
             LOG.warn(displayName.get() + ": config_option_update has unrecognised structure: " + params);
         }
         LOG.debug(displayName.get() + ": config_option_update — " + options.size() + " option(s)");
         return new SessionUpdate.ConfigOptionsChanged(options);
-    }
-
-    static NewSessionResponse.SessionConfigOption parseConfigOption(JsonObject obj) {
-        String id = getStringOrNull(obj, "id");
-        String label = resolveLabel(obj, id);
-        String selectedValueId = getStringOrNull(obj, "selectedValueId");
-        if (selectedValueId == null) selectedValueId = getStringOrNull(obj, "currentValue");
-
-        List<NewSessionResponse.SessionConfigOptionValue> values = parseConfigOptionValues(obj);
-        return new NewSessionResponse.SessionConfigOption(id, label, null, values, selectedValueId);
-    }
-
-    private static String resolveLabel(JsonObject obj, String id) {
-        String label = getStringOrNull(obj, "label");
-        if (label == null) label = getStringOrNull(obj, "name");
-        if (label == null) label = id != null ? id : "";
-        return label;
-    }
-
-    private static List<NewSessionResponse.SessionConfigOptionValue> parseConfigOptionValues(JsonObject obj) {
-        List<NewSessionResponse.SessionConfigOptionValue> values = new ArrayList<>();
-        JsonElement valuesEl;
-        if (obj.has("values")) {
-            valuesEl = obj.get("values");
-        } else if (obj.has("options")) {
-            valuesEl = obj.get("options");
-        } else {
-            valuesEl = null;
-        }
-        if (valuesEl != null && valuesEl.isJsonArray()) {
-            for (JsonElement e : valuesEl.getAsJsonArray()) {
-                if (!e.isJsonObject()) continue;
-                NewSessionResponse.SessionConfigOptionValue parsed = parseSingleOptionValue(e.getAsJsonObject());
-                if (parsed != null) values.add(parsed);
-            }
-        }
-        return values;
-    }
-
-    @Nullable
-    private static NewSessionResponse.SessionConfigOptionValue parseSingleOptionValue(JsonObject vo) {
-        String valueId = getStringOrNull(vo, "id");
-        if (valueId == null) valueId = getStringOrNull(vo, "value");
-        if (valueId == null) return null;
-        String valueLabel = getStringOrNull(vo, "label");
-        if (valueLabel == null) valueLabel = getStringOrNull(vo, "name");
-        if (valueLabel == null) valueLabel = valueId;
-        return new NewSessionResponse.SessionConfigOptionValue(valueId, valueLabel);
     }
 }

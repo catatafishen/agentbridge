@@ -3,6 +3,8 @@ package com.github.catatafishen.agentbridge.client.acp;
 import com.github.catatafishen.agentbridge.acp.protocol.InitializeRequest;
 import com.github.catatafishen.agentbridge.bridge.EntryData;
 import com.github.catatafishen.agentbridge.client.AbstractClient;
+import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcErrorCodes;
+import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcException;
 import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcTransport;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
@@ -34,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -163,7 +166,7 @@ public final class OpenCodeClient extends AcpClient {
     }
 
     /**
-     * Whether {@code slug} is one of the mode values OpenCode advertised in its {@code mode}
+     * Whether {@code slug} is one of the mode values OpenCode advertised in its session-mode
      * config option (kept fresh by the set_config_option echo). Only advertised values are
      * valid arguments to a mode switch.
      */
@@ -171,14 +174,13 @@ public final class OpenCodeClient extends AcpClient {
         if (slug == null || slug.isBlank()) {
             return false;
         }
-        return getAvailableConfigOptions().stream()
-            .filter(o -> "mode".equals(o.id()))
+        return findConfigOption(ConfigOptionLookup.MODE).stream()
             .flatMap(o -> o.values().stream())
             .anyMatch(v -> slug.equals(v.id()));
     }
 
     /**
-     * Pushes an agent selection made while a session is live to OpenCode v2 via the {@code mode}
+     * Pushes an agent selection made while a session is live to OpenCode v2 via the session-mode
      * config option (the echo application keeps local option state in sync). No-op on v1 or when
      * there is no active session (the selection is then applied by {@link #onSessionCreated}).
      */
@@ -189,8 +191,30 @@ public final class OpenCodeClient extends AcpClient {
         }
         String sessionId = getCurrentSessionId();
         if (sessionId != null && !sessionId.isBlank()) {
-            setConfigOption(sessionId, "mode", slug);
+            setConfigOption(sessionId, configOptionId(ConfigOptionLookup.MODE), slug);
         }
+    }
+
+    /**
+     * On v2 the Agent menu is OpenCode's session mode, so when OpenCode reports a mode (after the
+     * user's switch, or one it made itself) the menu follows it. The persisted selection is left
+     * alone: it is what the user picked, and new sessions still start with it.
+     */
+    @Override
+    protected void onModeReportedByAgent(@NotNull String modeSlug) {
+        if (isOpenCodeV2OrLater() && !modeSlug.equals(getCurrentAgentSlug())) {
+            adoptAgentSlug(modeSlug);
+        }
+    }
+
+    /**
+     * On v2 the agent is applied through the session-mode config option, so {@code session/prompt}
+     * carries no {@code modeSlug}, a field ACP's prompt request does not have. v1 has no config-option
+     * channel and nothing else carries the selection, so it keeps receiving the slug there as before.
+     */
+    @Override
+    public @Nullable String getEffectiveModeSlug() {
+        return isOpenCodeV2OrLater() ? null : super.getEffectiveModeSlug();
     }
 
     /**
@@ -208,18 +232,54 @@ public final class OpenCodeClient extends AcpClient {
         if (!isSelectableOpenCodeMode(slug)) {
             return;
         }
-        String currentMode = getAvailableConfigOptions().stream()
-            .filter(o -> "mode".equals(o.id()))
-            .map(o -> o.selectedValueId())
-            .filter(v -> v != null && !v.isBlank())
-            .findFirst().orElse(null);
+        String currentMode = findConfigOption(ConfigOptionLookup.MODE)
+            .map(AbstractClient.AgentConfigOption::selectedValueId)
+            .filter(v -> !v.isBlank())
+            .orElse(null);
         if (!slug.equals(currentMode)) {
-            setConfigOption(sessionId, "mode", slug);
+            setConfigOption(sessionId, configOptionId(ConfigOptionLookup.MODE), slug);
         }
     }
 
+    /**
+     * On v2 with a live session, the modes OpenCode advertises in its session-mode config option,
+     * in its order: only those can be selected, and they include the user's custom primary agents.
+     * Before a session exists, on v1, or when no mode option was advertised, the locally known
+     * agents (built-ins plus the scanned agent files) instead.
+     */
     @Override
     public List<AbstractClient.AgentMode> getAvailableAgents() {
+        List<AbstractClient.AgentMode> known = getKnownAgents();
+        if (!isOpenCodeV2OrLater()) {
+            return known;
+        }
+        return findConfigOption(ConfigOptionLookup.MODE)
+            .map(option -> agentsFromModeOption(option.values(), known))
+            .orElse(known);
+    }
+
+    /**
+     * Turns the advertised mode values into menu entries. The agent's own label is used; when it
+     * sent none (the label then equals the value), the locally known name is used if there is one.
+     * Descriptions come from the locally known agents, since config option values carry none.
+     */
+    static List<AbstractClient.AgentMode> agentsFromModeOption(List<AbstractClient.AgentConfigOptionValue> values,
+                                                               List<AbstractClient.AgentMode> known) {
+        Map<String, AbstractClient.AgentMode> bySlug = new LinkedHashMap<>();
+        for (AbstractClient.AgentMode agent : known) bySlug.putIfAbsent(agent.slug(), agent);
+        List<AbstractClient.AgentMode> agents = new ArrayList<>();
+        for (AbstractClient.AgentConfigOptionValue value : values) {
+            AbstractClient.AgentMode local = bySlug.get(value.id());
+            String name = value.label();
+            if (local != null && (name.isBlank() || name.equals(value.id()))) {
+                name = local.name();
+            }
+            agents.add(new AbstractClient.AgentMode(value.id(), name, local != null ? local.description() : null));
+        }
+        return agents;
+    }
+
+    private List<AbstractClient.AgentMode> getKnownAgents() {
         // The exclusion set always covers all five built-in slugs, including the three
         // dropped from the v2 menu: on v2+ this client injects its own inline explore,
         // so a user's explore.md on disk is deliberately NOT listed (the plugin owns
@@ -253,7 +313,7 @@ public final class OpenCodeClient extends AcpClient {
      */
     static List<Path> globalOpenCodeAgentDirs() {
         Path home = Path.of(System.getProperty("user.home"));
-        return List.of(home.resolve(".opencode/agents"), home.resolve(".config/opencode/agents"));
+        return List.of(home.resolve(PROJECT_AGENTS_DIR), home.resolve(".config/opencode/agents"));
     }
 
     /**
@@ -944,23 +1004,25 @@ public final class OpenCodeClient extends AcpClient {
             try {
                 JsonObject params = new JsonObject();
                 params.addProperty("sessionId", sessionId);
-                params.addProperty("configId", "model");
+                params.addProperty("configId", configOptionId(ConfigOptionLookup.MODEL));
                 params.addProperty("value", modelId);
                 transport.sendRequest("session/set_config_option", params)
                     .whenComplete(this::applyConfigOptionEcho)
-                    .get(SET_CONFIG_OPTION_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
-            } catch (java.util.concurrent.ExecutionException e) {
-                if (e.getCause() instanceof com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcException jre
-                    && jre.getCode() == com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcErrorCodes.METHOD_NOT_FOUND) {
+                    .get(SET_CONFIG_OPTION_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof JsonRpcException jre && jre.getCode() == JsonRpcErrorCodes.METHOD_NOT_FOUND) {
                     // Version misdetection or unexpected build: retry the legacy method.
-                    com.intellij.openapi.diagnostic.Logger.getInstance(OpenCodeClient.class).warn(displayName() + ": session/set_config_option(model) not found (OpenCode " + openCodeVersion() + "), retrying via session/set_model");
+                    LOG.warn(displayName() + ": session/set_config_option(model) not found (OpenCode "
+                        + openCodeVersion() + "), retrying via session/set_model");
                     super.sendSetModel(sessionId, modelId);
                 } else {
-                    throw new RuntimeException(displayName() + ": failed to set model " + modelId + " via session/set_config_option", e);
+                    throw new RuntimeException(setModelFailure(modelId), e);
                 }
-            } catch (java.util.concurrent.TimeoutException | InterruptedException e) {
-                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-                throw new RuntimeException(displayName() + ": failed to set model " + modelId + " via session/set_config_option", e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException(setModelFailure(modelId), e);
+            } catch (TimeoutException e) {
+                throw new RuntimeException(setModelFailure(modelId), e);
             }
         } else {
             super.sendSetModel(sessionId, modelId);
@@ -968,6 +1030,10 @@ public final class OpenCodeClient extends AcpClient {
     }
 
     private static final long SET_CONFIG_OPTION_TIMEOUT_SECONDS = 10;
+
+    private String setModelFailure(String modelId) {
+        return displayName() + ": failed to set model " + modelId + " via session/set_config_option";
+    }
 
     /**
      * The OpenCode version reported in the ACP {@code initialize} response, or {@code null}
@@ -1001,7 +1067,7 @@ public final class OpenCodeClient extends AcpClient {
 
     static void addMcpServerConfig(int mcpPort, String endpointPath, JsonObject params) {
         JsonObject server = new JsonObject();
-        server.addProperty("name", "agentbridge");
+        server.addProperty("name", MCP_SERVER_NAME);
         server.addProperty("type", "http");
         server.addProperty("url", "http://127.0.0.1:" + mcpPort + endpointPath);
         server.add("headers", new JsonArray());

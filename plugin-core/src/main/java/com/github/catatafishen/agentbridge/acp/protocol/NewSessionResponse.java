@@ -44,12 +44,18 @@ public record NewSessionResponse(
     ) {
     }
 
+    /**
+     * A session config option. {@code category} is the spec's semantic hint ({@code mode},
+     * {@code model}, {@code thought_level}, ...; {@code _}-prefixed for custom ones), or null when
+     * the agent sent none.
+     */
     public record SessionConfigOption(
         String id,
         String label,
         @Nullable String description,
         List<SessionConfigOptionValue> values,
-        @Nullable String selectedValueId
+        @Nullable String selectedValueId,
+        @Nullable String category
     ) {
     }
 
