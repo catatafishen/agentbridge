@@ -9,6 +9,7 @@ import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
 import com.github.catatafishen.agentbridge.settings.AcpClientBinaryResolver;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
@@ -26,6 +27,11 @@ public final class KiroClient extends AcpClient {
     private static final String KEY_RAW_INPUT = "rawInput";
     private static final String KEY_AGENTBRIDGE = "@agentbridge/";
     private static final String KEY_STATUS = "status";
+    private static final String KIRO_CLI = "kiro-cli";
+    private static final String KIRO_DB_FILE = "data.sqlite3";
+    private static final String KEY_COMMANDS = "commands";
+    private static final String KEY_DESCRIPTION = "description";
+    private static final String KEY_SESSION_ID = "sessionId";
 
     /**
      * Matches ANSI escape sequences (e.g. {@code \033[31m}, {@code \033[0m}).
@@ -343,7 +349,7 @@ public final class KiroClient extends AcpClient {
 
         LOG.warn("Kiro v3: could not resolve an absolute path for 'kiro-cli'; "
             + "falling back to bare name for token refresh");
-        return "kiro-cli";
+        return KIRO_CLI;
     }
 
     /**
@@ -361,7 +367,7 @@ public final class KiroClient extends AcpClient {
         String[] alternates = profile != null
             ? profile.getAlternateNames().toArray(new String[0])
             : new String[0];
-        return new AcpClientBinaryResolver(agentId(), "kiro-cli", alternates);
+        return new AcpClientBinaryResolver(agentId(), KIRO_CLI, alternates);
     }
 
     /**
@@ -409,7 +415,7 @@ public final class KiroClient extends AcpClient {
      * don't use a profile), in which case the callback omits {@code profileArn}.
      */
     @org.jetbrains.annotations.Nullable
-    static String readKiroProfileArn(java.nio.file.Path dbPath) throws Exception {
+    static String readKiroProfileArn(java.nio.file.Path dbPath) throws java.io.IOException, InterruptedException {
         // The state table stores value as a BLOB, so CAST to TEXT before json_extract.
         ProcessBuilder pb = new ProcessBuilder(
             "sqlite3", dbPath.toString(),
@@ -438,20 +444,20 @@ public final class KiroClient extends AcpClient {
     static java.nio.file.Path resolveKiroDbPath() {
         String home = SystemProperties.getUserHome();
         if (com.intellij.openapi.util.SystemInfo.isMac) {
-            return java.nio.file.Path.of(home, "Library", "Application Support", "kiro-cli", "data.sqlite3");
+            return java.nio.file.Path.of(home, "Library", "Application Support", KIRO_CLI, KIRO_DB_FILE);
         } else if (com.intellij.openapi.util.SystemInfo.isWindows) {
             String appData = System.getenv("APPDATA");
             if (appData != null && !appData.isBlank()) {
-                return java.nio.file.Path.of(appData, "kiro-cli", "data.sqlite3");
+                return java.nio.file.Path.of(appData, KIRO_CLI, KIRO_DB_FILE);
             }
-            return java.nio.file.Path.of(home, "AppData", "Roaming", "kiro-cli", "data.sqlite3");
+            return java.nio.file.Path.of(home, "AppData", "Roaming", KIRO_CLI, KIRO_DB_FILE);
         } else {
             // Linux: XDG_DATA_HOME or ~/.local/share
             String xdgData = System.getenv("XDG_DATA_HOME");
             if (xdgData != null && !xdgData.isBlank()) {
-                return java.nio.file.Path.of(xdgData, "kiro-cli", "data.sqlite3");
+                return java.nio.file.Path.of(xdgData, KIRO_CLI, KIRO_DB_FILE);
             }
-            return java.nio.file.Path.of(home, ".local", "share", "kiro-cli", "data.sqlite3");
+            return java.nio.file.Path.of(home, ".local", "share", KIRO_CLI, KIRO_DB_FILE);
         }
     }
 
@@ -469,7 +475,7 @@ public final class KiroClient extends AcpClient {
     }
 
     private void handleCommandsAvailable(JsonObject params) {
-        if (params != null && params.has("commands")) {
+        if (params != null && params.has(KEY_COMMANDS)) {
             List<NewSessionResponse.AvailableCommand> commands = parseCommandsAvailable(params);
             LOG.info("Kiro slash commands available: " + commands.size());
             updateCommands(commands);
@@ -484,22 +490,28 @@ public final class KiroClient extends AcpClient {
      */
     static List<NewSessionResponse.AvailableCommand> parseCommandsAvailable(JsonObject params) {
         List<NewSessionResponse.AvailableCommand> result = new java.util.ArrayList<>();
-        if (params == null || !params.has("commands")) {
+        if (params == null || !params.has(KEY_COMMANDS)) {
             return result;
         }
-        JsonArray commands = params.getAsJsonArray("commands");
+        JsonArray commands = params.getAsJsonArray(KEY_COMMANDS);
         for (var el : commands) {
-            if (!el.isJsonObject()) continue;
-            JsonObject cmd = el.getAsJsonObject();
-            if (!cmd.has("name") || cmd.get("name").isJsonNull()) continue;
-            String name = cmd.get("name").getAsString();
-            if (name.isBlank()) continue;
-            String description = cmd.has("description") && !cmd.get("description").isJsonNull()
-                ? cmd.get("description").getAsString()
-                : "";
-            result.add(new NewSessionResponse.AvailableCommand(name, description, null));
+            NewSessionResponse.AvailableCommand command = parseCommand(el);
+            if (command != null) result.add(command);
         }
         return result;
+    }
+
+    /** One command entry, or null when it is not an object or has no name. */
+    private static @org.jetbrains.annotations.Nullable NewSessionResponse.AvailableCommand parseCommand(JsonElement el) {
+        if (!el.isJsonObject()) return null;
+        JsonObject cmd = el.getAsJsonObject();
+        if (!cmd.has("name") || cmd.get("name").isJsonNull()) return null;
+        String name = cmd.get("name").getAsString();
+        if (name.isBlank()) return null;
+        String description = cmd.has(KEY_DESCRIPTION) && !cmd.get(KEY_DESCRIPTION).isJsonNull()
+            ? cmd.get(KEY_DESCRIPTION).getAsString()
+            : "";
+        return new NewSessionResponse.AvailableCommand(name, description, null);
     }
 
     public void executeSlashCommand(String command, java.util.function.Consumer<Boolean> callback) {
@@ -543,8 +555,8 @@ public final class KiroClient extends AcpClient {
     }
 
     private void handleSessionTerminate(JsonObject params) {
-        if (params != null && params.has("sessionId")) {
-            String sessionId = params.get("sessionId").getAsString();
+        if (params != null && params.has(KEY_SESSION_ID)) {
+            String sessionId = params.get(KEY_SESSION_ID).getAsString();
             LOG.info("Subagent session terminated: " + sessionId);
         }
     }
@@ -624,17 +636,9 @@ public final class KiroClient extends AcpClient {
             // V3 does not support --agent or --trust-all-tools as CLI flags.
             // Trust is handled via "autopilot: true" in session/new (see customizeNewSession).
             // Agent selection is handled via session/set_mode after session/new (see onSessionCreated).
-            return List.of("kiro-cli", "acp", "--agent-engine", "v3");
+            return List.of(KIRO_CLI, "acp", "--agent-engine", "v3");
         }
-        return List.of("kiro-cli", "acp", "--agent", "intellij-task", "--trust-all-tools");
-    }
-
-    /**
-     * @deprecated Use {@link #buildCommandStatic(String)} with an explicit engine.
-     */
-    @Deprecated
-    static List<String> buildCommandStatic() {
-        return buildCommandStatic("v2");
+        return List.of(KIRO_CLI, "acp", "--agent", "intellij-task", "--trust-all-tools");
     }
 
     @Override
@@ -645,7 +649,7 @@ public final class KiroClient extends AcpClient {
 
         JsonObject agent = new JsonObject();
         agent.addProperty("name", "intellij-task");
-        agent.addProperty("description", "IDE-only agent");
+        agent.addProperty(KEY_DESCRIPTION, "IDE-only agent");
 
         JsonArray tools = new JsonArray();
         tools.add("@agentbridge/*");
@@ -816,7 +820,7 @@ public final class KiroClient extends AcpClient {
      */
     static JsonObject buildSetModeParams(String sessionId, String modeId) {
         JsonObject params = new JsonObject();
-        params.addProperty("sessionId", sessionId);
+        params.addProperty(KEY_SESSION_ID, sessionId);
         params.addProperty("modeId", modeId);
         return params;
     }
