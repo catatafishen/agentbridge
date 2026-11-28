@@ -101,14 +101,6 @@ class KiroClientTest {
             "--trust-all-tools not supported in v3; trust is set via autopilot:true in session/new");
     }
 
-    @Test
-    void buildCommand_defaultFallback_isV2() {
-        // The deprecated no-arg overload must still return the v2 command.
-        @SuppressWarnings("deprecation")
-        List<String> cmd = KiroClient.buildCommandStatic();
-        assertEquals(KiroClient.buildCommandStatic("v2"), cmd);
-    }
-
     // ── supportsHttpMcp (version gating) ────────────────────────────────
 
     @ParameterizedTest
