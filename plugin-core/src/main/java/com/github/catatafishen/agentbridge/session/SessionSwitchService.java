@@ -45,6 +45,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Project service that orchestrates cross-client session migration when the active
@@ -95,7 +96,8 @@ public final class SessionSwitchService implements Disposable {
     private static final String CLAUDE_RESUME_ID_FILE = "claude-resume-id.txt";
 
     private final Project project;
-    private volatile CompletableFuture<Void> pendingExport = CompletableFuture.completedFuture(null);
+    private final AtomicReference<CompletableFuture<Void>> pendingExport =
+        new AtomicReference<>(CompletableFuture.completedFuture(null));
 
     public SessionSwitchService(@NotNull Project project) {
         this.project = project;
@@ -123,9 +125,9 @@ public final class SessionSwitchService implements Disposable {
      */
     public void onAgentSwitch(@NotNull String fromProfileId, @NotNull String toProfileId) {
         if (fromProfileId.equals(toProfileId)) return;
-        pendingExport = CompletableFuture.runAsync(
+        pendingExport.set(CompletableFuture.runAsync(
             () -> doExport(fromProfileId, toProfileId),
-            AppExecutorUtil.getAppExecutorService());
+            AppExecutorUtil.getAppExecutorService()));
     }
 
     /**
@@ -143,9 +145,9 @@ public final class SessionSwitchService implements Disposable {
      * @param profileId profile ID of the agent being restarted
      */
     public void exportForRestart(@NotNull String profileId) {
-        pendingExport = CompletableFuture.runAsync(
+        pendingExport.set(CompletableFuture.runAsync(
             () -> doExport(profileId, profileId),
-            AppExecutorUtil.getAppExecutorService());
+            AppExecutorUtil.getAppExecutorService()));
     }
 
     /**
@@ -158,7 +160,7 @@ public final class SessionSwitchService implements Disposable {
      * @param timeoutMs maximum wait in milliseconds
      */
     public void awaitPendingExport(long timeoutMs) {
-        CompletableFuture<Void> future = pendingExport;
+        CompletableFuture<Void> future = pendingExport.get();
         if (future.isDone()) return;
         try {
             future.get(timeoutMs, TimeUnit.MILLISECONDS);
