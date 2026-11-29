@@ -63,14 +63,14 @@ class SessionSwitchServiceStaticMethodsTest {
     // ── claudeProjectDir ───────────────────────────────────
 
     @Test
-    void claudeProjectDirNormalPathContainsExpectedComponents() throws Exception {
+    void claudeProjectDirNormalPathContainsExpectedComponents() {
         Path result = invokeClaudeProjectDir("/home/user/projects/myapp");
         assertTrue(result.endsWith(Path.of(".claude", "projects", "-home-user-projects-myapp")),
             "Expected path ending with .claude/projects/-home-user-projects-myapp but was: " + result);
     }
 
     @Test
-    void claudeProjectDirNullBasePathUsesEmptyDirName() throws Exception {
+    void claudeProjectDirNullBasePathUsesEmptyDirName() {
         Path result = invokeClaudeProjectDir(null);
         // null basePath → projectPath="" → dirName="" → Path.of ignores empty trailing component
         String lastComponent = result.getFileName().toString();
@@ -79,21 +79,21 @@ class SessionSwitchServiceStaticMethodsTest {
     }
 
     @Test
-    void claudeProjectDirMultipleSegmentsAllSlashesReplaced() throws Exception {
+    void claudeProjectDirMultipleSegmentsAllSlashesReplaced() {
         Path result = invokeClaudeProjectDir("/a/b/c/d");
         assertTrue(result.endsWith(Path.of(".claude", "projects", "-a-b-c-d")),
             "All forward slashes should be replaced by dashes: " + result);
     }
 
     @Test
-    void claudeProjectDirRootPathDirNameIsDash() throws Exception {
+    void claudeProjectDirRootPathDirNameIsDash() {
         Path result = invokeClaudeProjectDir("/");
         assertTrue(result.endsWith(Path.of(".claude", "projects", "-")),
             "Root path '/' should produce dirName '-': " + result);
     }
 
     @Test
-    void claudeProjectDirEmptyStringSameAsNull() throws Exception {
+    void claudeProjectDirEmptyStringSameAsNull() {
         Path result = invokeClaudeProjectDir("");
         String lastComponent = result.getFileName().toString();
         assertEquals("projects", lastComponent,
@@ -101,7 +101,7 @@ class SessionSwitchServiceStaticMethodsTest {
     }
 
     @Test
-    void claudeProjectDirTrailingSlashPreservedAsDash() throws Exception {
+    void claudeProjectDirTrailingSlashPreservedAsDash() {
         Path result = invokeClaudeProjectDir("/home/user/");
         // "/home/user/" → "-home-user-"
         assertEquals("-home-user-", result.getFileName().toString(),
@@ -109,7 +109,7 @@ class SessionSwitchServiceStaticMethodsTest {
     }
 
     @Test
-    void claudeProjectDirStartsWithUserHome() throws Exception {
+    void claudeProjectDirStartsWithUserHome() {
         Path result = invokeClaudeProjectDir("/any/path");
         String userHome = System.getProperty("user.home", "");
         assertTrue(result.startsWith(userHome),
@@ -117,14 +117,14 @@ class SessionSwitchServiceStaticMethodsTest {
     }
 
     @Test
-    void claudeProjectDirConsecutiveSlashesProducesDoubleDashes() throws Exception {
+    void claudeProjectDirConsecutiveSlashesProducesDoubleDashes() {
         Path result = invokeClaudeProjectDir("/home//user");
         assertEquals("-home--user", result.getFileName().toString(),
             "Consecutive slashes should produce consecutive dashes");
     }
 
     @Test
-    void claudeProjectDirRelativePathNoDashPrefix() throws Exception {
+    void claudeProjectDirRelativePathNoDashPrefix() {
         Path result = invokeClaudeProjectDir("relative/path");
         assertEquals("relative-path", result.getFileName().toString(),
             "Relative path without leading slash should not have dash prefix");
@@ -194,7 +194,7 @@ class SessionSwitchServiceStaticMethodsTest {
     class CollectPlanFilesTest {
 
         @Test
-        void emptyDirectoryReturnsEmptyList(@TempDir Path tempDir) throws Exception {
+        void emptyDirectoryReturnsEmptyList(@TempDir Path tempDir) {
             List<Path> result = new ArrayList<>();
             invokeCollectPlanFiles(tempDir, result);
 
@@ -294,7 +294,7 @@ class SessionSwitchServiceStaticMethodsTest {
         }
 
         @Test
-        void createsParentDirectories(@TempDir Path tempDir) throws Exception {
+        void createsParentDirectories(@TempDir Path tempDir) {
             Path sessionsDir = tempDir.resolve("sessions");
             assertFalse(Files.exists(sessionsDir), "Precondition: sessions dir should not exist");
 
