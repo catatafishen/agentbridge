@@ -145,12 +145,21 @@ erDiagram
         TEXT timestamp
     }
 
+    agent_sessions {
+        TEXT conversation_id PK "FK to sessions"
+        TEXT profile_id PK
+        TEXT agent_session_id
+        TEXT last_turn_id "last turn sent to that agent session"
+        TEXT updated_at
+    }
+
     schema_version {
         INTEGER version PK
         TEXT applied_at
     }
 
     sessions ||--o{ turns: "has"
+    sessions ||--o{ agent_sessions: "continued by"
     turns ||--o{ turn_context_files: "references"
     turns ||--o{ events: "contains"
     turns ||--o{ commits: "produces"
@@ -203,6 +212,17 @@ session gets rows of its own, and re-recording is idempotent.
 
 ---
 
+## Agent Sessions
+
+`agent_sessions` records, per conversation and agent profile, the agent's own session for that
+conversation (`AgentSessionStore`). `last_turn_id` is the last turn sent to that session, set only
+while the session holds every turn before it: a session started mid-conversation keeps NULL until an
+exported copy brings it up to date. When `last_turn_id` equals the conversation's last turn, the
+session holds the whole conversation and is resumed as it is; otherwise the agent gets an exported
+copy instead (`SessionResumePlan`).
+
+---
+
 ## Nudge Source Values
 
 The `nudge_events.source` column stores the serialized `NudgeSource` enum value:
@@ -230,7 +250,7 @@ or direct MCP calls without an active agent).
 
 `ConversationSchema.createOrMigrate()` is idempotent. It reads the current version from
 `schema_version`, then applies each missing migration in order. The version constant lives
-in `ConversationDatabase.SCHEMA_VERSION` (currently **9**).
+in `ConversationDatabase.SCHEMA_VERSION` (currently **12**).
 
 | Version | Changes                                                                   |
 |---------|---------------------------------------------------------------------------|
@@ -243,6 +263,9 @@ in `ConversationDatabase.SCHEMA_VERSION` (currently **9**).
 | 7       | Git commit history tables (`graph_commits`, `graph_commit_files`)         |
 | 8       | Add `graph_file_index.root_type`                                          |
 | 9       | Add `sub_agent_children` — the conversation inside a sub-agent            |
+| 10      | `turns.git_info_inferred`, prompt search index, `line_attribution`        |
+| 11      | Add `line_attribution.file_hash`                                          |
+| 12      | Add `agent_sessions` — each agent's own session for a conversation        |
 
 ---
 

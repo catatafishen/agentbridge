@@ -165,8 +165,7 @@ public final class ActiveAgentManager implements Disposable {
             }
         }
 
-        // Kick off the session export. onAgentSwitch dispatches work to a pooled thread
-        // and stores a CompletableFuture so the new agent can wait before createSession().
+        // Prepares the new agent's session on a pooled thread; start() waits for it before createSession().
         try {
             sessionSwitchService
                 .onAgentSwitch(previousId, profileId);
@@ -444,19 +443,12 @@ public final class ActiveAgentManager implements Disposable {
     }
 
     /**
-     * Restart the agent process.
-     *
-     * <p>Before stopping the CLI, exports the current v2 session to the agent's native
-     * format. This ensures the native session directory has a valid {@code events.jsonl}
-     * (or equivalent) so the CLI can resume on restart — even if the previous CLI process
-     * was killed before flushing its event log to disk.</p>
+     * Restart the agent process on the same conversation. The session it resumes is prepared first (see
+     * {@link SessionSwitchService#prepareSession}); {@link #start()} waits for that.
      */
     public synchronized void restart() {
         LOG.info("Restarting ACP client");
-
-        // Export the v2 session to native format before stopping the CLI.
-        // start() calls awaitPendingExport() to wait for completion.
-        sessionSwitchService.exportForRestart(getActiveProfileId());
+        sessionSwitchService.prepareSession(getActiveProfileId());
 
         stop();
         clearCachedConfig();
@@ -467,14 +459,12 @@ public final class ActiveAgentManager implements Disposable {
     public void dispose() {
         LOG.info("ActiveAgentManager disposed");
 
-        // Export the v2 session before shutting down, so that the next IDE startup
-        // can resume via --resume. This must be synchronous (best-effort with timeout)
-        // because async tasks may not complete during IDE shutdown.
+        // Prepares the session the next IDE start resumes. Waited for, since async work may not finish during shutdown.
         try {
-            sessionSwitchService.exportForRestart(getActiveProfileId());
+            sessionSwitchService.prepareSession(getActiveProfileId());
             sessionSwitchService.awaitPendingExport(3000);
         } catch (Exception e) {
-            LOG.warn("Failed to export session during dispose: " + e.getMessage());
+            LOG.warn("Failed to prepare the session during dispose: " + e.getMessage());
         }
 
         stop();

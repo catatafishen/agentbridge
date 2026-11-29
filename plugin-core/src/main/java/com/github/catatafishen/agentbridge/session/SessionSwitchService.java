@@ -6,6 +6,7 @@ import com.github.catatafishen.agentbridge.client.codex.CodexClient;
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
 import com.github.catatafishen.agentbridge.services.GenericSettings;
+import com.github.catatafishen.agentbridge.session.db.AgentSessionStore;
 import com.github.catatafishen.agentbridge.session.db.ConversationService;
 import com.github.catatafishen.agentbridge.session.exporters.AnthropicClientExporter;
 import com.github.catatafishen.agentbridge.session.exporters.ClaudeCliExporter;
@@ -48,23 +49,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Project service that orchestrates cross-client session migration when the active
- * agent changes.
- *
- * <p>When {@link #onAgentSwitch(String, String)} is called (always on a pooled thread),
- * the service first tries to import the previous client's latest native session into v2
- * (in case the user ran the client directly outside the plugin), then exports to the new
- * agent's native session format so the conversation context carries over.</p>
- *
- * <h3>Import support (client native → v2):</h3>
- * <ul>
- *   <li>Claude CLI / Claude Code — {@code ~/.claude/projects/<sha1>/*.jsonl}</li>
- *   <li>Kiro — {@code ~/.kiro/sessions/<uuid>/messages.jsonl}</li>
- *   <li>Junie — {@code ~/.junie/sessions/<uuid>/messages.jsonl}</li>
- *   <li>Copilot CLI — {@code ~/.copilot/session-state/<uuid>/events.jsonl}</li>
- *   <li>Codex — {@code ~/.codex/codex.db} + rollout JSONL</li>
- *   <li>OpenCode — {@code ~/.local/share/opencode/opencode.db}</li>
- * </ul>
+ * Project service that prepares an agent's session before it starts on a conversation: after an agent switch, a
+ * conversation picked in the connect panel, or a restart. {@link SessionResumePlan} decides whether the agent resumes
+ * its own session or gets a copy exported from AgentBridge's record in its native format.
  *
  * <h3>Export support (v2 → client native):</h3>
  * <ul>
@@ -117,37 +104,73 @@ public final class SessionSwitchService implements Disposable {
     // ── Main entry point ──────────────────────────────────────────────────────
 
     /**
-     * Called when the active agent is switched. Runs the export logic on a pooled thread
-     * and stores the future so callers can wait for completion via {@link #awaitPendingExport}.
+     * Called when the active agent is switched. Prepares the new agent's session for the current conversation on a
+     * pooled thread (see {@link SessionResumePlan#decide}); callers wait with {@link #awaitPendingExport}.
      *
      * @param fromProfileId profile ID of the previously active agent
      * @param toProfileId   profile ID of the newly active agent
      */
     public void onAgentSwitch(@NotNull String fromProfileId, @NotNull String toProfileId) {
         if (fromProfileId.equals(toProfileId)) return;
-        pendingExport.set(CompletableFuture.runAsync(
-            () -> doExport(fromProfileId, toProfileId),
-            AppExecutorUtil.getAppExecutorService()));
+        runAsync(() -> prepare(fromProfileId, toProfileId));
     }
 
     /**
-     * Prepares the native session files for a same-agent restart (e.g., plugin restart).
-     *
-     * <p>When the CLI process is killed and restarted for the same agent, its own
-     * {@code events.jsonl} may not have been flushed to disk. This method exports
-     * the current v2 session (our source of truth) to the agent's native format,
-     * creating a fresh session directory with a valid {@code events.jsonl} so the
-     * CLI can resume via {@code --resume=<id>}.</p>
-     *
-     * <p>Runs asynchronously — callers should use {@link #awaitPendingExport(long)}
-     * before starting the new process.</p>
-     *
-     * @param profileId profile ID of the agent being restarted
+     * Prepares the agent's session before it connects to the current conversation again (Restart, reconnect, IDE
+     * close, or another conversation picked in the connect panel): its own session if that holds the whole
+     * conversation, otherwise a fresh copy. Runs asynchronously, like {@link #onAgentSwitch}.
      */
-    public void exportForRestart(@NotNull String profileId) {
-        pendingExport.set(CompletableFuture.runAsync(
-            () -> doExport(profileId, profileId),
-            AppExecutorUtil.getAppExecutorService()));
+    public void prepareSession(@NotNull String profileId) {
+        runAsync(() -> prepare(profileId, profileId));
+    }
+
+    /**
+     * Exports a copy of the current conversation for the agent at once and returns its session id, or null when no
+     * copy could be made. For an agent whose own session could not be resumed.
+     */
+    @Nullable
+    public String exportCopyNow(@NotNull String profileId) {
+        return doExport(profileId, profileId);
+    }
+
+    /** Runs after the preparation before it, so it sees what that wrote; awaitPendingExport waits for both. */
+    private synchronized void runAsync(@NotNull Runnable task) {
+        pendingExport.set(pendingExport.get()
+            .handle((ignored, error) -> {
+                if (error != null) LOG.warn("Preparing the agent's session failed", error);
+                return null;
+            })
+            .thenRunAsync(task, AppExecutorUtil.getAppExecutorService()));
+    }
+
+    private void prepare(@NotNull String fromProfileId, @NotNull String toProfileId) {
+        ConversationService conversations = ConversationService.getInstance(project);
+        conversations.awaitPendingSave(5_000);
+        String conversationId = conversations.findCurrentSessionId(project.getBasePath());
+        AgentSessionStore store = conversations.agentSessions();
+        AgentSessionStore.AgentSession known = conversationId != null ? store.find(conversationId, toProfileId) : null;
+        String lastTurnId = conversationId != null ? store.lastTurnId(conversationId) : null;
+        apply(SessionResumePlan.decide(SessionResumePlan.needsExportToResume(toProfileId), known, lastTurnId),
+            fromProfileId, toProfileId);
+    }
+
+    private void apply(@NotNull SessionResumePlan plan, @NotNull String fromProfileId, @NotNull String toProfileId) {
+        String agentSessionId = plan.agentSessionId();
+        if (plan.action() == SessionResumePlan.Action.COPY || agentSessionId == null) {
+            doExport(fromProfileId, toProfileId);
+            return;
+        }
+        new GenericSettings(toProfileId, project).setResumeSessionId(agentSessionId);
+        LOG.info(toProfileId + " resumes its own session " + agentSessionId + "; no copy exported");
+    }
+
+    /** Records that {@code agentSessionId} holds the whole current conversation. */
+    private void recordUpToDate(@NotNull String profileId, @NotNull String agentSessionId) {
+        ConversationService conversations = ConversationService.getInstance(project);
+        String conversationId = conversations.findCurrentSessionId(project.getBasePath());
+        if (conversationId != null) {
+            conversations.agentSessions().recordUpToDateAsync(conversationId, profileId, agentSessionId);
+        }
     }
 
     /**
@@ -176,7 +199,8 @@ public final class SessionSwitchService implements Disposable {
 
     // ── Export logic ──────────────────────────────────────────────────────────
 
-    private void doExport(@NotNull String fromProfileId, @NotNull String toProfileId) {
+    @Nullable
+    private String doExport(@NotNull String fromProfileId, @NotNull String toProfileId) {
         String basePath = project.getBasePath();
 
         // Wait for any in-flight saveAsync to flush the v2 JSONL to disk before we read it.
@@ -190,7 +214,7 @@ public final class SessionSwitchService implements Disposable {
         List<EntryData> entries = loadCurrentV2Session(basePath);
         if (entries.isEmpty()) {
             LOG.info("No v2 session found to migrate from " + fromProfileId + " to " + toProfileId);
-            return;
+            return null;
         }
 
         // Save the latest plan.md to the v2 store so per-agent exporters can pick it up.
@@ -200,28 +224,31 @@ public final class SessionSwitchService implements Disposable {
         }
 
         // Export to the new client's native format.
-        switch (classifyExportTarget(toProfileId)) {
+        String exportedId = switch (classifyExportTarget(toProfileId)) {
             case "claude" -> exportToClaudeCli(entries, basePath);
             case "codex" -> exportToCodex(entries, basePath);
             case "kiro" -> exportToKiro(entries, basePath, toProfileId);
             case "junie" -> exportToJunie(entries, basePath, toProfileId);
             case "opencode" -> exportToOpenCode(entries, basePath);
             case COPILOT_ID_PREFIX -> exportToCopilot(entries, basePath, toProfileId);
-            default -> LOG.info("ACP client '" + toProfileId
-                + "' — no native export format; will resume via resumeSessionId");
-        }
+            default -> {
+                LOG.info("ACP client '" + toProfileId + "' — no native export format; will resume via resumeSessionId");
+                yield null;
+            }
+        };
+        if (exportedId != null) recordUpToDate(toProfileId, exportedId);
+        return exportedId;
     }
-
-    // ── Import from previous client ───────────────────────────────────────────
 
     // ── Claude CLI export ─────────────────────────────────────────────────────
 
-    private void exportToClaudeCli(@NotNull List<EntryData> entries, @Nullable String basePath) {
+    @Nullable
+    private String exportToClaudeCli(@NotNull List<EntryData> entries, @Nullable String basePath) {
         try {
             Path claudeDir = claudeProjectDir(basePath);
             if (!claudeDir.toFile().mkdirs() && !claudeDir.toFile().isDirectory()) {
                 LOG.warn("Failed to create Claude project directory: " + claudeDir);
-                return;
+                return null;
             }
 
             String newSessionId = UUID.randomUUID().toString();
@@ -232,7 +259,7 @@ public final class SessionSwitchService implements Disposable {
 
             if (!Files.exists(targetFile)) {
                 LOG.warn("Claude session file not found after export: " + targetFile);
-                return;
+                return null;
             }
 
             // Store the resume ID in PropertiesComponent for same-process agent switches.
@@ -246,12 +273,13 @@ public final class SessionSwitchService implements Disposable {
 
             LOG.info("Exported v2 session to Claude CLI: " + newSessionId
                 + " (" + targetFile + ", " + Files.size(targetFile) + " bytes)");
-
+            return newSessionId;
         } catch (IOException e) {
             LOG.warn("Failed to export v2 session to Claude CLI", e);
         } catch (Exception e) {
             LOG.warn("Unexpected error exporting v2 session to Claude CLI", e);
         }
+        return null;
     }
 
     // ── ACP local session export (Kiro / Junie) ─────────────────────────────
@@ -263,7 +291,8 @@ public final class SessionSwitchService implements Disposable {
      * ({@code <uuid>.json} + {@code <uuid>.jsonl}), not as subdirectories.
      * Delegates to {@link KiroClientExporter} which handles the Kiro-specific format.
      */
-    private void exportToKiro(
+    @Nullable
+    private String exportToKiro(
         @NotNull List<EntryData> entries,
         @Nullable String basePath,
         @NotNull String toProfileId) {
@@ -275,20 +304,22 @@ public final class SessionSwitchService implements Disposable {
             new GenericSettings(toProfileId, project).setResumeSessionId(sessionId);
             LOG.info("Exported v2 session to Kiro: " + sessionId + " for profile " + toProfileId);
         }
+        return sessionId;
     }
 
     /**
      * Exports v2 session messages to a Junie local session directory.
      * Delegates to {@link #exportToAcpLocalSession}.
      */
-    private void exportToJunie(
+    @Nullable
+    private String exportToJunie(
         @NotNull List<EntryData> entries,
         @Nullable String basePath,
         @NotNull String toProfileId) {
         Path dir = Path.of(SystemProperties.getUserHome(), JUNIE_HOME, JUNIE_SESSIONS_DIR);
         int limit = new GenericSettings(AgentProfileManager.JUNIE_PROFILE_ID, project)
             .getContextHistoryLimit(JunieClientConfigurable.DEFAULT_CONTEXT_LIMIT_CHARS);
-        exportToAcpLocalSession(entries, basePath, toProfileId, dir, "Junie", limit);
+        return exportToAcpLocalSession(entries, basePath, toProfileId, dir, "Junie", limit);
     }
 
     /**
@@ -301,7 +332,8 @@ public final class SessionSwitchService implements Disposable {
      * @param sessionsBaseDir base sessions directory (e.g. {@code ~/.kiro/sessions/})
      * @param clientName      human-readable client name for log messages
      */
-    private void exportToAcpLocalSession(
+    @Nullable
+    private String exportToAcpLocalSession(
         @NotNull List<EntryData> entries,
         @Nullable String basePath,
         @NotNull String toProfileId,
@@ -329,8 +361,10 @@ public final class SessionSwitchService implements Disposable {
             new GenericSettings(toProfileId, project).setResumeSessionId(newSessionId);
 
             LOG.info("Exported v2 session to " + clientName + ": " + newSessionId + " for profile " + toProfileId);
+            return newSessionId;
         } catch (IOException e) {
             LOG.warn("Failed to export v2 session to " + clientName, e);
+            return null;
         }
     }
 
@@ -340,7 +374,8 @@ public final class SessionSwitchService implements Disposable {
      * Exports v2 session messages to a new Codex session (rollout JSONL + SQLite entry)
      * and sets the Codex thread ID for resume on next startup.
      */
-    private void exportToCodex(@NotNull List<EntryData> entries, @Nullable String basePath) {
+    @Nullable
+    private String exportToCodex(@NotNull List<EntryData> entries, @Nullable String basePath) {
         Path sessionsDir = CodexClientExporter.defaultSessionsDir();
         Path dbPath = CodexClientExporter.defaultDbPath();
         String threadId = CodexClientExporter.exportSession(entries, sessionsDir, dbPath, basePath);
@@ -350,6 +385,7 @@ public final class SessionSwitchService implements Disposable {
                 .setValue(CodexClient.PROFILE_ID + ".codexThreadId", threadId);
             LOG.info("Exported v2 session to Codex thread: " + threadId);
         }
+        return threadId;
     }
 
     // ── Copilot CLI export ────────────────────────────────────────────────────
@@ -367,7 +403,8 @@ public final class SessionSwitchService implements Disposable {
      * </ul>
      * Without {@code workspace.yaml}, the CLI ignores {@code --resume} and creates a new session.</p>
      */
-    private void exportToCopilot(
+    @Nullable
+    private String exportToCopilot(
         @NotNull List<EntryData> entries,
         @Nullable String basePath,
         @NotNull String toProfileId) {
@@ -394,8 +431,10 @@ public final class SessionSwitchService implements Disposable {
             new GenericSettings(toProfileId, project).setResumeSessionId(newSessionId);
 
             LOG.info("Exported v2 session to Copilot CLI: " + newSessionId);
+            return newSessionId;
         } catch (IOException e) {
             LOG.warn("Failed to export v2 session to Copilot CLI", e);
+            return null;
         }
     }
 
@@ -608,7 +647,8 @@ public final class SessionSwitchService implements Disposable {
      * Exports v2 session messages to OpenCode's native SQLite format
      * and sets {@code resumeSessionId} so AcpClient sends it in the next {@code session/new}.
      */
-    private void exportToOpenCode(@NotNull List<EntryData> entries, @Nullable String basePath) {
+    @Nullable
+    private String exportToOpenCode(@NotNull List<EntryData> entries, @Nullable String basePath) {
         Path dbPath = OpenCodeClientExporter.defaultDbPath();
         String projectDir = basePath != null ? basePath : "";
         int limit = new GenericSettings(AgentProfileManager.OPENCODE_PROFILE_ID, project)
@@ -619,6 +659,7 @@ public final class SessionSwitchService implements Disposable {
                 .setResumeSessionId(sessionId);
             LOG.info("Exported v2 session to OpenCode: " + sessionId);
         }
+        return sessionId;
     }
 
     // ── v2 session reading ────────────────────────────────────────────────────

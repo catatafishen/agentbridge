@@ -39,6 +39,7 @@ import com.github.catatafishen.agentbridge.services.AgentProfileManager;
 import com.github.catatafishen.agentbridge.services.InFlightMcpToolRegistry;
 import com.github.catatafishen.agentbridge.services.McpServerControl;
 import com.github.catatafishen.agentbridge.services.ToolCallTracker;
+import com.github.catatafishen.agentbridge.session.SessionSwitchService;
 import com.github.catatafishen.agentbridge.session.db.ConversationService;
 import com.github.catatafishen.agentbridge.settings.AcpClientBinaryResolver;
 import com.github.catatafishen.agentbridge.settings.BinaryDetector;
@@ -596,6 +597,10 @@ public abstract class AcpClient extends AbstractClient {
         }
     }
 
+    /**
+     * Resumes the requested session. When that fails, resumes a fresh copy of the conversation instead, so the agent
+     * gets it as real messages; history injection into the next prompt is the last resort.
+     */
     @Nullable
     private String tryResumeRequestedSession(String cwd) {
         // Per ACP spec, session/load resumes an existing session.
@@ -605,29 +610,80 @@ public abstract class AcpClient extends AbstractClient {
             return null;
         }
         try {
-            String loaded = loadSession(cwd, requestedResumeId);
-            if (loadedSessionHistory.get() != null) {
-                // Agent replayed history — it has conversation context.
-                // Disable injection in case it was left enabled from a prior failed load.
-                ActiveAgentManager.setInjectConversationHistory(project, false);
-            } else {
-                // Agent loaded the session but didn't replay any history.
-                // It may not have conversation context — inject as a safety net.
-                LOG.info(displayName() + ": session loaded but no history replayed — enabling injection fallback");
-                enableInjectionFallback(requestedResumeId, supportsSessionResumption());
-            }
-            return loaded;
+            return resumeSession(cwd, requestedResumeId);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             LOG.warn(displayName() + ": session/load interrupted for " + requestedResumeId
                 + ", falling back to session/new");
             clearResumeAndEnableInjectionFallback();
+            return null;
         } catch (Exception e) {
-            LOG.warn(displayName() + ": session/load failed for " + requestedResumeId
-                + ", falling back to session/new: " + e.getMessage());
+            LOG.warn(displayName() + ": session/load failed for " + requestedResumeId + ": " + e.getMessage());
+        }
+        String resumedCopy = tryResumeCopy(cwd);
+        if (resumedCopy == null) {
+            LOG.info(displayName() + ": falling back to session/new");
             clearResumeAndEnableInjectionFallback();
         }
+        return resumedCopy;
+    }
+
+    private String resumeSession(String cwd, String sessionId)
+        throws ClientSessionException, InterruptedException, ExecutionException, TimeoutException {
+        String loaded = loadSession(cwd, sessionId);
+        afterSessionResumed(sessionId);
+        return loaded;
+    }
+
+    /**
+     * Turns history injection off when the agent restored the conversation, and on as a safety net when it did not.
+     * Package-private so tests can stub it without a live platform.
+     */
+    void afterSessionResumed(String sessionId) {
+        if (loadedSessionHistory.get() != null) {
+            // Agent replayed history — it has conversation context.
+            // Disable injection in case it was left enabled from a prior failed load.
+            ActiveAgentManager.setInjectConversationHistory(project, false);
+        } else {
+            // Agent loaded the session but didn't replay any history.
+            // It may not have conversation context — inject as a safety net.
+            LOG.info(displayName() + ": session loaded but no history replayed — enabling injection fallback");
+            enableInjectionFallback(sessionId, supportsSessionResumption());
+        }
+    }
+
+    /** Resumes a copy of the conversation exported now, or returns null when there is none or it fails too. */
+    @Nullable
+    private String tryResumeCopy(String cwd) {
+        // An agent that resumes some other way (Junie: session/new) or not at all would fail on the copy as well.
+        if (!supportsSessionResumption()) return null;
+        String copyId = exportCopyForResume();
+        if (copyId == null) return null;
+        LOG.info(displayName() + ": resuming a copy of the conversation instead: " + copyId);
+        try {
+            return resumeSession(cwd, copyId);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.warn(displayName() + ": resuming the copy " + copyId + " was interrupted");
+        } catch (Exception e) {
+            LOG.warn(displayName() + ": resuming the copy " + copyId + " failed: " + e.getMessage());
+        }
         return null;
+    }
+
+    /**
+     * Exports a copy of the current conversation in the agent's format and returns its session id, or null.
+     * Package-private so tests can stub it without a live platform.
+     */
+    @Nullable
+    String exportCopyForResume() {
+        try {
+            String profileId = ActiveAgentManager.getInstance(project).getActiveProfileId();
+            return SessionSwitchService.getInstance(project).exportCopyNow(profileId);
+        } catch (Exception e) {
+            LOG.warn(displayName() + ": could not export a copy of the conversation", e);
+            return null;
+        }
     }
 
     private void clearResumeAndEnableInjectionFallback() {
@@ -1090,8 +1146,21 @@ public abstract class AcpClient extends AbstractClient {
         try {
             ActiveAgentManager manager = ActiveAgentManager.getInstance(project);
             manager.getSettings().setResumeSessionId(sessionId);
+            recordAgentSession(manager.getActiveProfileId(), sessionId);
         } catch (Exception e) {
             LOG.warn("Failed to persist resume session ID", e);
+        }
+    }
+
+    /** Keeps the conversation's record of this agent's session in step with the resume id. */
+    private void recordAgentSession(@NotNull String profileId, @Nullable String sessionId) {
+        ConversationService conversations = ConversationService.getInstance(project);
+        String conversationId = conversations.findCurrentSessionId(project.getBasePath());
+        if (conversationId == null) return;
+        if (sessionId == null) {
+            conversations.agentSessions().forgetAsync(conversationId, profileId);
+        } else {
+            conversations.agentSessions().recordStartedAsync(conversationId, profileId, sessionId);
         }
     }
 

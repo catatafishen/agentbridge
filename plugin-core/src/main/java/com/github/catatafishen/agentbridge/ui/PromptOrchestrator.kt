@@ -15,6 +15,7 @@ import com.github.catatafishen.agentbridge.psi.PsiBridgeService
 import com.github.catatafishen.agentbridge.psi.ToolLayerSettings
 import com.github.catatafishen.agentbridge.services.*
 import com.github.catatafishen.agentbridge.session.SessionSettingsRestorer
+import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
@@ -386,6 +387,7 @@ class PromptOrchestrator(
 
             val client = agentManager.client
             val sessionId = ensureSessionCreated(client)
+            recordTurnInAgentSession(sessionId)
             wirePermissionListener(client)
 
             val modelId = prepareModelAndTurnState(selectedModelId)
@@ -490,6 +492,15 @@ class PromptOrchestrator(
             finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BACKGROUND_SESSION_ENDED_NOTE)
             callbacks.updateSessionInfo()
         }
+    }
+
+    /** The agent session now holds this turn, whatever its outcome. */
+    private fun recordTurnInAgentSession(agentSessionId: String) {
+        val conversations = ConversationService.getInstance(project)
+        val conversationId = conversations.findCurrentSessionId(project.basePath) ?: return
+        if (pendingPromptEntryId.isEmpty()) return
+        conversations.agentSessions()
+            .recordTurnAsync(conversationId, agentManager.activeProfileId, agentSessionId, pendingPromptEntryId)
     }
 
     private fun wirePermissionListener(client: AbstractClient) {

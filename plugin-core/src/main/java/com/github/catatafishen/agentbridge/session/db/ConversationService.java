@@ -46,6 +46,10 @@ public final class ConversationService implements Disposable {
     private static final int MAX_SESSION_NAME_LENGTH = 60;
 
     private final Project project;
+    /** Set only by the test constructor; production code reaches the database through {@link #project}. */
+    private final @Nullable ConversationDatabase injectedDatabase;
+    private final AgentSessionStore agentSessions =
+        new AgentSessionStore(this::agentSessionDatabase, this::enqueueWrite);
 
     @SuppressWarnings("java:S3077") // volatile reference to immutable writer is safe for our use
     private volatile ConversationWriter conversationWriter;
@@ -119,6 +123,7 @@ public final class ConversationService implements Disposable {
     @SuppressWarnings("unused") // instantiated by IntelliJ service container
     public ConversationService(@NotNull Project project) {
         this.project = project;
+        this.injectedDatabase = null;
     }
 
     /**
@@ -126,6 +131,7 @@ public final class ConversationService implements Disposable {
      */
     public ConversationService(@NotNull ConversationDatabase database) {
         this.project = null;
+        this.injectedDatabase = database;
         this.conversationWriter = new ConversationWriter(database);
         this.conversationReader = new ConversationReader(database);
     }
@@ -133,6 +139,17 @@ public final class ConversationService implements Disposable {
     @NotNull
     public static ConversationService getInstance(@NotNull Project project) {
         return PlatformApiCompat.getService(project, ConversationService.class);
+    }
+
+    /** Each agent's own session per conversation. */
+    @NotNull
+    public AgentSessionStore agentSessions() {
+        return agentSessions;
+    }
+
+    @Nullable
+    private ConversationDatabase agentSessionDatabase() {
+        return injectedDatabase != null ? injectedDatabase : getInitializedDbOrNull();
     }
 
     // ── Agent tracking ───────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -916,6 +917,51 @@ class AcpClientTest {
 
             assertThrows(ClientSessionException.class, () -> client.createSession("/test/cwd"));
         }
+
+        @Test
+        void aFailedResumeContinuesOnACopyOfTheConversation() throws Exception {
+            TestableAcpClient client = new TestableAcpClient();
+            client.setResumeId("stale-resume-id");
+            client.enableResume("copy-id");
+            client.setExportedCopyId("copy-id");
+
+            assertEquals("copy-id", client.createSession("/test/cwd"));
+            assertEquals(List.of("stale-resume-id", "copy-id"), client.loadAttempts);
+            assertEquals(1, client.exportCount);
+        }
+
+        @Test
+        void aCopyThatFailsToResumeFallsBackToANewSession() {
+            TestableAcpClient client = new TestableAcpClient();
+            client.setResumeId("stale-resume-id");
+            client.enableResume("some-other-id");
+            client.setExportedCopyId("copy-id");
+
+            // session/new then fails for want of a transport, which shows the fallback was taken.
+            assertThrows(ClientSessionException.class, () -> client.createSession("/test/cwd"));
+            assertEquals(List.of("stale-resume-id", "copy-id"), client.loadAttempts);
+        }
+
+        @Test
+        void anAgentThatCannotResumeGetsNoCopy() {
+            TestableAcpClient client = new TestableAcpClient();
+            client.setResumeId("stale-resume-id");
+            client.setExportedCopyId("copy-id");
+
+            assertThrows(ClientSessionException.class, () -> client.createSession("/test/cwd"));
+            assertEquals(0, client.exportCount);
+        }
+
+        @Test
+        void noCopyToExportFallsBackToANewSession() {
+            TestableAcpClient client = new TestableAcpClient();
+            client.setResumeId("stale-resume-id");
+            client.enableResume("copy-id");
+
+            assertThrows(ClientSessionException.class, () -> client.createSession("/test/cwd"));
+            assertEquals(List.of("stale-resume-id"), client.loadAttempts);
+            assertEquals(1, client.exportCount);
+        }
     }
 
     // ── resolvedBinaryPath — pre-launch returns null ─────────────────────
@@ -949,6 +995,11 @@ class AcpClientTest {
 
         private boolean healthy;
         private String resumeId;
+        /** Null: the agent cannot resume. Otherwise only this session id resumes; others fail. */
+        private String resumableId;
+        private String exportedCopyId;
+        final List<String> loadAttempts = new ArrayList<>();
+        int exportCount;
 
         TestableAcpClient() {
             super(null);
@@ -960,6 +1011,42 @@ class AcpClientTest {
 
         void setResumeId(String id) {
             this.resumeId = id;
+        }
+
+        void enableResume(String resumableId) {
+            this.resumableId = resumableId;
+        }
+
+        void setExportedCopyId(String exportedCopyId) {
+            this.exportedCopyId = exportedCopyId;
+        }
+
+        @Override
+        protected boolean supportsSessionResumption() {
+            return resumableId != null;
+        }
+
+        @Override
+        protected String loadSession(String cwd, String sessionId) throws ClientSessionException {
+            loadAttempts.add(sessionId);
+            if (!sessionId.equals(resumableId)) throw new ClientSessionException("no such session: " + sessionId);
+            return sessionId;
+        }
+
+        @Override
+        protected void beforeCreateSession(String cwd) {
+            // Custom MCP registration needs a live platform.
+        }
+
+        @Override
+        void afterSessionResumed(String sessionId) {
+            // The injection setting needs a live platform.
+        }
+
+        @Override
+        String exportCopyForResume() {
+            exportCount++;
+            return exportedCopyId;
         }
 
         @Override
