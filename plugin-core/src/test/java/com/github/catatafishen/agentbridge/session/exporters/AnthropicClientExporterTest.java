@@ -393,6 +393,17 @@ class AnthropicClientExporterTest {
         assertEquals(0, AnthropicClientExporter.parseTimestamp("1970-01-01T00:00:00Z"));
     }
 
+    @Test
+    void backgroundSubAgentBecomesAssistantTextWithItsReport() {
+        List<AnthropicMessage> messages = AnthropicClientExporter.toAnthropicMessages(
+            List.of(new EntryData.Prompt("review it"), SubAgentReportTest.finishedInBackground()));
+
+        assertEquals(2, messages.size());
+        AnthropicMessage reply = messages.get(1);
+        assertEquals("assistant", reply.role());
+        assertEquals(SubAgentReportTest.EXPORTED, reply.contentBlocks().get(0).get("text").getAsString());
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static EntryData.Text text(String content) {

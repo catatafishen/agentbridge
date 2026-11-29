@@ -69,6 +69,7 @@ final class EntryBudgetTrimmer {
                 if (tc.getResult() != null) n += tc.getResult().length();
                 yield n;
             }
+            case EntryData.SubAgent sa -> SubAgentReport.exportText(sa).length();
             default -> 0;
         };
     }

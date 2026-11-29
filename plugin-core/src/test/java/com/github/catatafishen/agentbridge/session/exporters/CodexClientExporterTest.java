@@ -342,6 +342,16 @@ class CodexClientExporterTest {
         }
     }
 
+    @Test
+    void backgroundSubAgentBecomesAssistantMessageWithItsReport() throws IOException {
+        List<JsonObject> lines = writeAndParse(List.of(prompt("review it"), SubAgentReportTest.finishedInBackground()));
+
+        assertEquals(2, lines.size());
+        assertEquals("assistant", lines.get(1).get("role").getAsString());
+        JsonObject outputText = lines.get(1).getAsJsonArray("content").get(0).getAsJsonObject();
+        assertEquals(SubAgentReportTest.EXPORTED, outputText.get("text").getAsString());
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     /**

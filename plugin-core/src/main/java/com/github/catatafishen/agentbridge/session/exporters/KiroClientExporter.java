@@ -185,7 +185,7 @@ public final class KiroClientExporter {
         List<ToolPair> pendingTools = new ArrayList<>();
         boolean seenToolUse = false;
 
-        for (EntryData entry : entries) {
+        for (EntryData entry : SubAgentReport.withReportsAsText(entries)) {
             if (entry instanceof EntryData.Prompt prompt) {
                 // Flush pending assistant blocks
                 if (!assistantBlocks.isEmpty()) {
@@ -279,7 +279,7 @@ public final class KiroClientExporter {
                 seenToolUse = true;
 
             }
-            // Skip Thinking, SubAgent, Status, TurnStats, ContextFiles, SessionSeparator, Nudge.
+            // Skip Thinking, Status, TurnStats, ContextFiles, SessionSeparator, Nudge.
             // Note: Thinking is intentionally excluded — Anthropic rejects conversation history
             // containing thinking blocks unless extended thinking is explicitly enabled in the
             // session. Kiro does not enable extended thinking when resuming from exported history,

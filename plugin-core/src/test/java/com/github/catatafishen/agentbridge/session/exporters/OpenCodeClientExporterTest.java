@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -398,6 +399,12 @@ class OpenCodeClientExporterTest {
         assertTrue(text.contains("Look around"), "Should contain description");
         // Text should end after the bracket — no result appended
         assertTrue(text.endsWith("]"), "Should end with ] when no result: " + text);
+    }
+
+    @Test
+    void backgroundSubAgentPartGivesItsReportNotTheStatusNote() throws Exception {
+        String text = invokeBuildSubAgentPart(SubAgentReportTest.finishedInBackground()).get("text").getAsString();
+        assertEquals(SubAgentReportTest.EXPORTED, text);
     }
 
     // ── stripTrailingPendingPrompt ────────────────────────────────────────────
@@ -826,6 +833,62 @@ class OpenCodeClientExporterTest {
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery("SELECT count(*) FROM session WHERE id = '" + sessionId + "'")) {
             assertEquals(1, rs.getInt(1), "legacy path must keep writing the legacy session table");
+        }
+    }
+
+    @Test
+    void legacySchemaExportGivesABackgroundSubAgentsReport(@TempDir Path dir) throws Exception {
+        Path dbPath = dir.resolve("opencode.db");
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, "
+                + "slug TEXT NOT NULL, directory TEXT NOT NULL, title TEXT NOT NULL, version TEXT NOT NULL, "
+                + "share_url TEXT, summary_additions INTEGER, summary_deletions INTEGER, summary_files INTEGER, "
+                + "summary_diffs TEXT, revert TEXT, permission TEXT, time_created INTEGER NOT NULL, "
+                + "time_updated INTEGER NOT NULL, time_compacting INTEGER, time_archived INTEGER, workspace_id TEXT)");
+        }
+
+        String sessionId = OpenCodeClientExporter.exportSession(
+            List.of(new EntryData.Prompt("review it"), SubAgentReportTest.finishedInBackground()),
+            dbPath, dir.toString(), 0);
+
+        assertNotNull(sessionId);
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+             java.sql.PreparedStatement ps = conn.prepareStatement(
+                 "SELECT data FROM part WHERE session_id = ? AND data LIKE '%Subagent%'")) {
+            ps.setString(1, sessionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next(), "the sub-agent must be exported as a part");
+                String text = JsonParser.parseString(rs.getString(1)).getAsJsonObject().get("text").getAsString();
+                assertEquals(SubAgentReportTest.EXPORTED, text);
+            }
+        }
+    }
+
+    @Test
+    void v2SchemaExportGivesABackgroundSubAgentsReport(@TempDir Path dir) throws Exception {
+        Path dbPath = dir.resolve("opencode.db");
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath)) {
+            createV2Schema(conn);
+            insertProjectRow(conn, "proj_test", dir.toString());
+        }
+
+        String sessionId = OpenCodeClientExporter.exportSession(
+            List.of(new EntryData.Prompt("review it"), SubAgentReportTest.finishedInBackground()),
+            dbPath, dir.toString(), 0);
+
+        assertNotNull(sessionId);
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+             java.sql.PreparedStatement ps = conn.prepareStatement(
+                 "SELECT data FROM session_message WHERE session_id = ? AND type = 'assistant'")) {
+            ps.setString(1, sessionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                JsonArray content = JsonParser.parseString(rs.getString(1)).getAsJsonObject()
+                    .getAsJsonArray("content");
+                assertEquals(SubAgentReportTest.EXPORTED,
+                    content.get(0).getAsJsonObject().get("text").getAsString());
+            }
         }
     }
 

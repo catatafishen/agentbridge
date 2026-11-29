@@ -409,6 +409,17 @@ class CopilotClientExporterTest {
             "All event ids must be unique; found duplicates among: " + ids);
     }
 
+    @Test
+    void backgroundSubAgentIsFollowedByAnAssistantMessageWithItsReport() throws IOException {
+        List<JsonObject> events = exportAndParse(List.of(prompt("review it"), SubAgentReportTest.finishedInBackground()));
+
+        List<String> types = events.stream().map(CopilotClientExporterTest::safeType).toList();
+        int started = types.indexOf("subagent.started");
+        int message = types.indexOf("assistant.message");
+        assertTrue(started >= 0 && message > started, "report must follow the sub-agent events: " + types);
+        assertEquals(SubAgentReportTest.EXPORTED, events.get(message).getAsJsonObject("data").get("content").getAsString());
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private List<JsonObject> exportAndParse(List<EntryData> entries) throws IOException {

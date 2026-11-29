@@ -58,6 +58,13 @@ class EntryBudgetTrimmerTest {
         }
 
         @Test
+        void subAgentCountsItsExportedHeaderAndReport() {
+            EntryData.SubAgent subAgent = SubAgentReportTest.finishedInBackground();
+            assertEquals(SubAgentReport.exportText(subAgent).length(), EntryBudgetTrimmer.countEntryChars(subAgent));
+            assertTrue(EntryBudgetTrimmer.countEntryChars(subAgent) > SubAgentReportTest.REPORT.length());
+        }
+
+        @Test
         void toolCallCountsBothArgumentsAndResult() {
             // arguments(3) + result(4) = 7
             assertEquals(7, EntryBudgetTrimmer.countEntryChars(toolCall("t", "abc", "defg")));

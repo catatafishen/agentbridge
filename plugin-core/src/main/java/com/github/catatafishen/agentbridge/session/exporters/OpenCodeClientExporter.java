@@ -62,6 +62,16 @@ public final class OpenCodeClientExporter {
     private static final String SELF_AGENT = AgentProfileManager.OPENCODE_PROFILE_ID;
     private static final String IMPORTED_TITLE = "AgentBridge Session";
     private static final String FIELD_INPUT = "input";
+    private static final String ROLE_ASSISTANT = "assistant";
+    private static final String REASONING = "reasoning";
+    private static final String FIELD_CREATED = "created";
+    private static final String COMPLETED = "completed";
+    private static final String IMPORTED = "imported";
+    private static final String DEFAULT_AGENT = "build";
+    private static final String FIELD_AGENT = "agent";
+    private static final String FIELD_PROVIDER_ID = "providerID";
+    private static final String FIELD_OUTPUT = "output";
+    private static final String FIELD_STATUS = "status";
 
     private OpenCodeClientExporter() {
     }
@@ -201,7 +211,7 @@ public final class OpenCodeClientExporter {
                         prevTime++;
                         applyForeignAgentPrefix(pendingParts, pendingAgent);
                         flushMessage(conn, sessionId,
-                            new MessageInsert("assistant", pendingAgent, pendingModel,
+                            new MessageInsert(ROLE_ASSISTANT, pendingAgent, pendingModel,
                                 pendingParts, prevTime, projectDir, lastUserMessageId));
                         pendingParts = null;
                         pendingAgent = null;
@@ -233,7 +243,7 @@ public final class OpenCodeClientExporter {
                 }
                 case EntryData.Thinking thinking -> {
                     JsonObject part = new JsonObject();
-                    part.addProperty("type", "reasoning");
+                    part.addProperty("type", REASONING);
                     part.addProperty("text", thinking.getRaw());
                     JsonObject time = new JsonObject();
                     time.addProperty("start", prevTime);
@@ -275,7 +285,7 @@ public final class OpenCodeClientExporter {
             prevTime++;
             applyForeignAgentPrefix(pendingParts, pendingAgent);
             flushMessage(conn, sessionId,
-                new MessageInsert("assistant", pendingAgent, pendingModel,
+                new MessageInsert(ROLE_ASSISTANT, pendingAgent, pendingModel,
                     pendingParts, prevTime, projectDir, lastUserMessageId));
             messageCount++;
         }
@@ -284,18 +294,9 @@ public final class OpenCodeClientExporter {
     }
 
     private static JsonObject buildSubAgentPart(@NotNull EntryData.SubAgent subAgent) {
-        StringBuilder sb = new StringBuilder("[Subagent");
-        sb.append(" (").append(subAgent.getAgentType()).append(")");
-        String desc = subAgent.getDescription();
-        if (!desc.isEmpty()) sb.append(": ").append(desc);
-        sb.append("]");
-        String subResult = subAgent.getResult();
-        if (subResult != null && !subResult.isBlank()) {
-            sb.append("\n").append(subResult);
-        }
         JsonObject part = new JsonObject();
         part.addProperty("type", "text");
-        part.addProperty("text", sb.toString());
+        part.addProperty("text", SubAgentReport.exportText(subAgent));
         return part;
     }
 
@@ -688,7 +689,7 @@ public final class OpenCodeClientExporter {
                     if (pendingContent != null && !pendingContent.isEmpty()) {
                         prevTime++;
                         applyForeignAgentPrefix(pendingContent, pendingAgent);
-                        insertSessionMessage(conn, sessionId, "assistant", seq++,
+                        insertSessionMessage(conn, sessionId, ROLE_ASSISTANT, seq++,
                             buildV2AssistantData(pendingAgent, pendingModel, pendingContent, prevTime), prevTime);
                         pendingContent = null;
                         pendingAgent = null;
@@ -745,7 +746,7 @@ public final class OpenCodeClientExporter {
         if (pendingContent != null && !pendingContent.isEmpty()) {
             prevTime++;
             applyForeignAgentPrefix(pendingContent, pendingAgent);
-            insertSessionMessage(conn, sessionId, "assistant", seq++,
+            insertSessionMessage(conn, sessionId, ROLE_ASSISTANT, seq,
                 buildV2AssistantData(pendingAgent, pendingModel, pendingContent, prevTime), prevTime);
             messageCount++;
         }
@@ -797,7 +798,7 @@ public final class OpenCodeClientExporter {
         data.add("files", new com.google.gson.JsonArray());
         data.add("agents", new com.google.gson.JsonArray());
         JsonObject timeObj = new JsonObject();
-        timeObj.addProperty("created", time);
+        timeObj.addProperty(FIELD_CREATED, time);
         data.add("time", timeObj);
         return data;
     }
@@ -805,13 +806,13 @@ public final class OpenCodeClientExporter {
     /** v2 assistant payload: model info and token counters at message level, parts inside {@code content}. */
     @NotNull
     static JsonObject buildV2AssistantData(@Nullable String agent, @Nullable String model, @NotNull List<JsonObject> content, long time) {
-        String modelId = (model != null && !model.isEmpty()) ? model : "imported";
-        String agentName = (agent != null && !agent.isEmpty()) ? agent : "build";
+        String modelId = (model != null && !model.isEmpty()) ? model : IMPORTED;
+        String agentName = (agent != null && !agent.isEmpty()) ? agent : DEFAULT_AGENT;
 
         JsonObject data = new JsonObject();
-        data.addProperty("agent", agentName);
+        data.addProperty(FIELD_AGENT, agentName);
         JsonObject modelObj = new JsonObject();
-        modelObj.addProperty("providerID", "imported");
+        modelObj.addProperty(FIELD_PROVIDER_ID, IMPORTED);
         modelObj.addProperty("id", modelId);
         modelObj.addProperty("variant", "default");
         data.add("model", modelObj);
@@ -824,13 +825,13 @@ public final class OpenCodeClientExporter {
         cache.addProperty("write", 0);
         JsonObject tokens = new JsonObject();
         tokens.addProperty(FIELD_INPUT, 0);
-        tokens.addProperty("output", 0);
-        tokens.addProperty("reasoning", 0);
+        tokens.addProperty(FIELD_OUTPUT, 0);
+        tokens.addProperty(REASONING, 0);
         tokens.add("cache", cache);
         data.add("tokens", tokens);
         JsonObject timeObj = new JsonObject();
-        timeObj.addProperty("created", time);
-        timeObj.addProperty("completed", time);
+        timeObj.addProperty(FIELD_CREATED, time);
+        timeObj.addProperty(COMPLETED, time);
         data.add("time", timeObj);
         return data;
     }
@@ -839,11 +840,11 @@ public final class OpenCodeClientExporter {
     @NotNull
     static JsonObject buildV2ReasoningContent(@NotNull String text, long time) {
         JsonObject content = new JsonObject();
-        content.addProperty("type", "reasoning");
+        content.addProperty("type", REASONING);
         content.addProperty("text", text);
         JsonObject timeObj = new JsonObject();
-        timeObj.addProperty("created", time);
-        timeObj.addProperty("completed", time);
+        timeObj.addProperty(FIELD_CREATED, time);
+        timeObj.addProperty(COMPLETED, time);
         content.add("time", timeObj);
         return content;
     }
@@ -863,7 +864,7 @@ public final class OpenCodeClientExporter {
         JsonObject state = new JsonObject();
         state.add(FIELD_INPUT, parseToolInput(toolCall.getArguments()));
         if (toolCall.getResult() != null) {
-            state.addProperty("status", "completed");
+            state.addProperty(FIELD_STATUS, COMPLETED);
             com.google.gson.JsonArray outputContent = new com.google.gson.JsonArray();
             JsonObject textEntry = new JsonObject();
             textEntry.addProperty("type", "text");
@@ -871,7 +872,7 @@ public final class OpenCodeClientExporter {
             outputContent.add(textEntry);
             state.add("content", outputContent);
         } else {
-            state.addProperty("status", "error");
+            state.addProperty(FIELD_STATUS, "error");
             JsonObject error = new JsonObject();
             error.addProperty("type", "tool.interrupted");
             error.addProperty("message", "Tool execution was interrupted before export");
@@ -880,8 +881,8 @@ public final class OpenCodeClientExporter {
         result.add("state", state);
 
         JsonObject timeObj = new JsonObject();
-        timeObj.addProperty("created", time);
-        if (toolCall.getResult() != null) timeObj.addProperty("completed", time);
+        timeObj.addProperty(FIELD_CREATED, time);
+        if (toolCall.getResult() != null) timeObj.addProperty(COMPLETED, time);
         result.add("time", timeObj);
         return result;
     }
@@ -979,33 +980,33 @@ public final class OpenCodeClientExporter {
         JsonObject data = new JsonObject();
         data.addProperty("role", role);
 
-        String modelId = (model != null && !model.isEmpty()) ? model : "imported";
-        String providerId = "imported";
-        String agentName = (agent != null && !agent.isEmpty()) ? agent : "build";
+        String modelId = (model != null && !model.isEmpty()) ? model : IMPORTED;
+        String providerId = IMPORTED;
+        String agentName = (agent != null && !agent.isEmpty()) ? agent : DEFAULT_AGENT;
 
         if ("user".equals(role)) {
             JsonObject time = new JsonObject();
-            time.addProperty("created", timeCreated);
+            time.addProperty(FIELD_CREATED, timeCreated);
             data.add("time", time);
 
-            data.addProperty("agent", agentName);
+            data.addProperty(FIELD_AGENT, agentName);
 
             JsonObject modelObj = new JsonObject();
-            modelObj.addProperty("providerID", providerId);
+            modelObj.addProperty(FIELD_PROVIDER_ID, providerId);
             modelObj.addProperty("modelID", modelId);
             data.add("model", modelObj);
         } else {
             // assistant
             JsonObject time = new JsonObject();
-            time.addProperty("created", timeCreated);
-            time.addProperty("completed", timeCreated);
+            time.addProperty(FIELD_CREATED, timeCreated);
+            time.addProperty(COMPLETED, timeCreated);
             data.add("time", time);
 
             data.addProperty("parentID", parentMessageId != null ? parentMessageId : "");
             data.addProperty("modelID", modelId);
-            data.addProperty("providerID", providerId);
-            data.addProperty("mode", "build");
-            data.addProperty("agent", agentName);
+            data.addProperty(FIELD_PROVIDER_ID, providerId);
+            data.addProperty("mode", DEFAULT_AGENT);
+            data.addProperty(FIELD_AGENT, agentName);
 
             JsonObject path = new JsonObject();
             path.addProperty("cwd", projectDir);
@@ -1019,8 +1020,8 @@ public final class OpenCodeClientExporter {
             cache.addProperty("write", 0);
             JsonObject tokens = new JsonObject();
             tokens.addProperty(FIELD_INPUT, 0);
-            tokens.addProperty("output", 0);
-            tokens.addProperty("reasoning", 0);
+            tokens.addProperty(FIELD_OUTPUT, 0);
+            tokens.addProperty(REASONING, 0);
             tokens.add("cache", cache);
             data.add("tokens", tokens);
         }
@@ -1068,13 +1069,13 @@ public final class OpenCodeClientExporter {
         boolean completed = toolCall.getResult() != null;
 
         JsonObject stateObj = new JsonObject();
-        stateObj.addProperty("status", completed ? "completed" : "running");
+        stateObj.addProperty(FIELD_STATUS, completed ? COMPLETED : "running");
 
         // OpenCode Zod schema requires input: z.record(z.string(), z.any()) — must be a JSON object.
         stateObj.add(FIELD_INPUT, parseToolInput(toolCall.getArguments()));
 
         if (completed) {
-            stateObj.addProperty("output", toolCall.getResult());
+            stateObj.addProperty(FIELD_OUTPUT, toolCall.getResult());
             stateObj.addProperty("title", "");
             stateObj.add("metadata", new JsonObject());
         }
