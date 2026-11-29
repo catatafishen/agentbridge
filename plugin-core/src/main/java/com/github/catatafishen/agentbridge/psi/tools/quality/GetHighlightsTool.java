@@ -17,6 +17,7 @@ import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -305,43 +306,57 @@ public final class GetHighlightsTool extends QualityTool {
 
     private int collectFileHighlights(Document doc, String relPath, int remaining,
                                       HighlightQuery query, List<String> problems, int[] problemsWithoutFixes) {
-        List<HighlightInfo> highlights = new ArrayList<>();
         int added = 0;
         DiagnosticFilterSettings filter = DiagnosticFilterSettings.getInstance(project);
         try {
-            List<HighlightInfo> onDemand = query.analyzed() == null ? null : query.analyzed().get(doc);
-            if (onDemand != null) {
-                highlights.addAll(onDemand);
-                // MainPassesRunner returns the highlights in pass order (errors from a later pass come last), the
-                // editor cache in document order. Sort the same way so that max_results keeps the first problems
-                // of the file instead of whichever pass finished first.
-                highlights.sort(Comparator.comparingInt(HighlightInfo::getStartOffset)
-                    .thenComparingInt(HighlightInfo::getEndOffset));
-            } else {
-                DaemonCodeAnalyzerEx.processHighlights(
-                    doc, project, null, 0, doc.getTextLength(), highlights::add);
-            }
-
-            for (var h : highlights) {
+            for (var h : highlightsOf(doc, query)) {
                 if (added >= remaining) break;
-                String description = h.getDescription();
-                if (description != null && !description.isBlank() && filter.shouldInclude(h)) {
-                    int line = doc.getLineNumber(h.getStartOffset()) + 1;
-                    if (isInLineRange(line, query.startLine(), query.endLine())) {
-                        StringBuilder entry = new StringBuilder(
-                            String.format(FORMAT_LOCATION, relPath, line, h.getSeverity().getName(), description));
-                        if (query.includeFixes() && appendFixNames(entry, h)) {
-                            problemsWithoutFixes[0]++;
-                        }
-                        problems.add(entry.toString());
-                        added++;
-                    }
+                String entry = problemEntry(h, doc, relPath, query, filter, problemsWithoutFixes);
+                if (entry != null) {
+                    problems.add(entry);
+                    added++;
                 }
             }
         } catch (Exception e) {
             LOG.warn("Failed to analyze file: " + relPath, e);
         }
         return added;
+    }
+
+    /** The file's highlights in document order: the on-demand analysis when there is one, else the editor cache. */
+    private List<HighlightInfo> highlightsOf(Document doc, HighlightQuery query) {
+        List<HighlightInfo> highlights = new ArrayList<>();
+        List<HighlightInfo> onDemand = query.analyzed() == null ? null : query.analyzed().get(doc);
+        if (onDemand != null) {
+            highlights.addAll(onDemand);
+            // MainPassesRunner returns the highlights in pass order (errors from a later pass come last), the
+            // editor cache in document order. Sort the same way so that max_results keeps the first problems
+            // of the file instead of whichever pass finished first.
+            highlights.sort(Comparator.comparingInt(HighlightInfo::getStartOffset)
+                .thenComparingInt(HighlightInfo::getEndOffset));
+        } else {
+            DaemonCodeAnalyzerEx.processHighlights(
+                doc, project, null, 0, doc.getTextLength(), highlights::add);
+        }
+        return highlights;
+    }
+
+    /**
+     * The problem line for {@code h}, or {@code null} when it is filtered out (no description, excluded by the
+     * diagnostic filter, outside the requested lines). Counts a problem whose fixes cannot be listed.
+     */
+    private static @Nullable String problemEntry(HighlightInfo h, Document doc, String relPath, HighlightQuery query,
+                                                 DiagnosticFilterSettings filter, int[] problemsWithoutFixes) {
+        String description = h.getDescription();
+        if (description == null || description.isBlank() || !filter.shouldInclude(h)) return null;
+        int line = doc.getLineNumber(h.getStartOffset()) + 1;
+        if (!isInLineRange(line, query.startLine(), query.endLine())) return null;
+        StringBuilder entry = new StringBuilder(
+            String.format(FORMAT_LOCATION, relPath, line, h.getSeverity().getName(), description));
+        if (query.includeFixes() && appendFixNames(entry, h)) {
+            problemsWithoutFixes[0]++;
+        }
+        return entry.toString();
     }
 
     /**

@@ -285,17 +285,17 @@ public final class PsiBridgeService implements Disposable {
         // tools are JUnit-specific. Disable them to avoid confusing agents with broken tools.
         // When resharper-mcp is installed, proxy tools replace the disabled ones where possible.
         if (isRider) {
-            Set<String> remaining = new java.util.HashSet<>();
-            remaining.addAll(RIDER_DISABLED_TOOLS);
+            String proxyToolId = null;
             if (com.github.catatafishen.agentbridge.psi.tools.rider.ReSharperMcpClient.isAvailable()) {
                 // Replace the standard search_symbols (which uses classifyElement() that fails on
                 // Rider's coarse PSI stubs) with the resharper-mcp proxy implementation.
                 var proxyTool = new com.github.catatafishen.agentbridge.psi.tools.rider.RiderSearchSymbolsProxyTool(project);
                 allTools.removeIf(t -> proxyTool.id().equals(t.id()));
                 allTools.add(proxyTool);
-                remaining.remove(proxyTool.id());
+                proxyToolId = proxyTool.id();
             }
-            allTools.removeIf(tool -> remaining.contains(tool.id()));
+            String keptId = proxyToolId;
+            allTools.removeIf(tool -> RIDER_DISABLED_TOOLS.contains(tool.id()) && !tool.id().equals(keptId));
         }
 
         // CLion's C/C++ semantic model lives in the clangd/Radler backend, not the IntelliJ
@@ -541,13 +541,22 @@ public final class PsiBridgeService implements Disposable {
             tracker.mcpComplete(callRecord.getRecordId(), errorMessage, false);
             return ToolResult.error(errorMessage);
         } finally {
-            if (writeRegistered.get()) writeBatchCoordinator.unregisterWrite();
-            if (needsGlobalLock && !semaphoreReleasedEarly.get()) writeToolSemaphore.release();
+            releaseWriteLocks(writeRegistered, needsGlobalLock, semaphoreReleasedEarly);
             fireToolCallEvent(req.toolName(), req.startMs(), success, req.inputSize(), outputSize, req.categoryName(), errorMessage);
             if (req.chatWasActive() && isChatToolWindowActive(project)) {
                 fireFocusRestoreEvent();
             }
         }
+    }
+
+    /**
+     * Releases what a finished tool call still holds: its write registration, unless it was already
+     * released after the tool ran, and the global write semaphore, unless the highlight drain released it early.
+     */
+    private void releaseWriteLocks(AtomicBoolean writeRegistered, boolean needsGlobalLock,
+                                   AtomicBoolean semaphoreReleasedEarly) {
+        if (writeRegistered.get()) writeBatchCoordinator.unregisterWrite();
+        if (needsGlobalLock && !semaphoreReleasedEarly.get()) writeToolSemaphore.release();
     }
 
     /**
@@ -964,48 +973,52 @@ public final class PsiBridgeService implements Disposable {
             if (preview == null) return null;
             String diff = EditPreviewBuilder.boundedDiff(preview.oldText(), preview.newText());
             if (diff == null) return null;
-            int[] stats = EditPreviewBuilder.changeStats(preview.oldText(), preview.newText());
-            JsonObject args = new JsonObject();
-            // The card fully represents the edit payload, so the bulky args whose
-            // content it already shows are dropped from the k/v rows (the ACP path
-            // never sends them either — its bubble context carries only card args).
-            // Small scalar flags stay visible; they affect what the edit will do.
-            Set<String> cardAbsorbed = Set.of(
-                "old_str", "new_str", "content", "start_line", "end_line", "file", "name");
-            for (var e : arguments.entrySet()) {
-                if (!cardAbsorbed.contains(e.getKey())) {
-                    args.add(e.getKey(), e.getValue());
-                }
-            }
-            // The card header shows path + stats; full texts power the editor diff
-            // ("Open in editor"). Only added when the diff card actually renders so
-            // the panels can skip the corresponding k/v rows unconditionally. The
-            // full texts are dropped for huge targets so the bubble payload and chat
-            // history stay bounded — the capped diff and stats still render the card.
-            args.addProperty("path", preview.path());
-            args.addProperty("diff", diff);
-            args.addProperty("diffAdded", stats[0]);
-            args.addProperty("diffRemoved", stats[1]);
-            long fullTextSize = (preview.oldText() != null ? preview.oldText().length() : 0)
-                + preview.newText().length();
-            if (fullTextSize <= MAX_PREVIEW_FULL_TEXT_CHARS) {
-                if (preview.oldText() != null) {
-                    args.addProperty("oldText", preview.oldText());
-                }
-                args.addProperty("newText", preview.newText());
-                // Web-panel auto-open signal: the card clicks its own "Open in editor"
-                // button on render when the setting is on (same flag the ACP path sets).
-                if (ActiveAgentManager
-                        .getEditApprovalAutoDiff(project)) {
-                    args.addProperty("autoOpenDiff", true);
-                }
-            }
-            context.add("args", args);
+            context.add("args", previewCardArgs(arguments, preview, diff));
             return preview;
         } catch (Exception e) {
             LOG.warn("PSI Bridge: edit preview failed for " + toolName, e);
             return null;
         }
+    }
+
+    /** The bubble args for an edit preview card: the call's small arguments plus the card's path, diff and texts. */
+    private JsonObject previewCardArgs(JsonObject arguments, EditPreviewBuilder.Preview preview, String diff) {
+        int[] stats = EditPreviewBuilder.changeStats(preview.oldText(), preview.newText());
+        JsonObject args = new JsonObject();
+        // The card fully represents the edit payload, so the bulky args whose
+        // content it already shows are dropped from the k/v rows (the ACP path
+        // never sends them either — its bubble context carries only card args).
+        // Small scalar flags stay visible; they affect what the edit will do.
+        Set<String> cardAbsorbed = Set.of(
+            "old_str", "new_str", "content", "start_line", "end_line", "file", "name");
+        for (var e : arguments.entrySet()) {
+            if (!cardAbsorbed.contains(e.getKey())) {
+                args.add(e.getKey(), e.getValue());
+            }
+        }
+        // The card header shows path + stats; full texts power the editor diff
+        // ("Open in editor"). Only added when the diff card actually renders so
+        // the panels can skip the corresponding k/v rows unconditionally. The
+        // full texts are dropped for huge targets so the bubble payload and chat
+        // history stay bounded — the capped diff and stats still render the card.
+        args.addProperty("path", preview.path());
+        args.addProperty("diff", diff);
+        args.addProperty("diffAdded", stats[0]);
+        args.addProperty("diffRemoved", stats[1]);
+        long fullTextSize = (preview.oldText() != null ? preview.oldText().length() : 0)
+            + preview.newText().length();
+        if (fullTextSize <= MAX_PREVIEW_FULL_TEXT_CHARS) {
+            if (preview.oldText() != null) {
+                args.addProperty("oldText", preview.oldText());
+            }
+            args.addProperty("newText", preview.newText());
+            // Web-panel auto-open signal: the card clicks its own "Open in editor"
+            // button on render when the setting is on (same flag the ACP path sets).
+            if (ActiveAgentManager.getEditApprovalAutoDiff(project)) {
+                args.addProperty("autoOpenDiff", true);
+            }
+        }
+        return args;
     }
 
     /**

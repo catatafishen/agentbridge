@@ -28,7 +28,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -575,8 +574,7 @@ public final class ApplyActionTool extends QualityTool implements Replayable {
      * {@value #AMBIGUOUS_IMPORT_FQNS_TO_LIST} candidate FQNs and indicates how many more exist.
      */
     static String formatAmbiguousImportError(String simpleName, List<String> candidates) {
-        List<String> sorted = new ArrayList<>(candidates);
-        Collections.sort(sorted);
+        List<String> sorted = candidates.stream().sorted().toList();
         int show = Math.min(sorted.size(), AMBIGUOUS_IMPORT_FQNS_TO_LIST);
         StringBuilder sb = new StringBuilder();
         sb.append("Error: Import for '").append(simpleName).append("' is ambiguous (")
