@@ -14,6 +14,7 @@ import com.github.catatafishen.agentbridge.psi.FollowAgentScope
 import com.github.catatafishen.agentbridge.psi.PsiBridgeService
 import com.github.catatafishen.agentbridge.psi.ToolLayerSettings
 import com.github.catatafishen.agentbridge.services.*
+import com.github.catatafishen.agentbridge.session.BackgroundSubAgentNotes
 import com.github.catatafishen.agentbridge.session.SessionSettingsRestorer
 import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.intellij.openapi.Disposable
@@ -86,27 +87,6 @@ class PromptOrchestrator(
 ) {
     companion object {
         private const val STOPPED_BY_USER = "Stopped by user"
-        private const val BACKGROUND_RUNNING_NOTE =
-            "Working in the background. The main agent reports the result when the sub-agent finishes."
-        private const val BACKGROUND_COMPLETED_NOTE = "✓ Finished. The main agent's report follows."
-        private const val BACKGROUND_FAILED_NOTE = "✖ The sub-agent failed"
-        private const val BACKGROUND_INTERRUPTED_NOTE = "✖ The sub-agent was interrupted."
-        private const val BACKGROUND_CONTINUED_NOTE = "✓ A follow-up continues this sub-agent's work below."
-        private const val BACKGROUND_QUIET_NOTE = "✓ No more activity from the agent, so this is treated as finished."
-        private const val BACKGROUND_STOPPED_NOTE = "✖ $STOPPED_BY_USER"
-        private const val BACKGROUND_SESSION_ENDED_NOTE = "✖ The session ended before the sub-agent reported."
-        private val BACKGROUND_NOTES = setOf(
-            BACKGROUND_RUNNING_NOTE, BACKGROUND_COMPLETED_NOTE, BACKGROUND_INTERRUPTED_NOTE, BACKGROUND_CONTINUED_NOTE,
-            BACKGROUND_QUIET_NOTE, BACKGROUND_STOPPED_NOTE, BACKGROUND_SESSION_ENDED_NOTE
-        )
-
-        /**
-         * True when [text] is a status note shown in a background sub-agent's section in place of its answer.
-         * Notes are saved as the sub-agent's result, so this also recognises them after a restore.
-         */
-        @JvmStatic
-        fun isBackgroundNote(text: String): Boolean =
-            text in BACKGROUND_NOTES || text.startsWith(BACKGROUND_FAILED_NOTE)
 
         /** How long the agent must send nothing before the conversation is saved; see [QuietSaveScheduler]. */
         private const val QUIET_SAVE_DELAY_MS = 2_000L
@@ -138,7 +118,7 @@ class PromptOrchestrator(
             // If the agent isn't running (e.g. it failed to start), there is no session to drop —
             // the session state on a not-yet-started client is already empty.
             agentManager.clientIfRunning?.dropCurrentSession()
-            finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BACKGROUND_SESSION_ENDED_NOTE)
+            finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.SESSION_ENDED)
             sessionSettings.forget()
         }
 
@@ -268,7 +248,7 @@ class PromptOrchestrator(
         // The client holds a single quiet callback, so everything that ends with the post-turn window goes here.
         agentManager.client.setPostTurnQuietCallback {
             try {
-                finishBackgroundSubAgents(MessageFormatter.ChipStatus.COMPLETE, BACKGROUND_QUIET_NOTE)
+                finishBackgroundSubAgents(MessageFormatter.ChipStatus.COMPLETE, BackgroundSubAgentNotes.QUIET)
             } finally {
                 callbacks.onPostTurnBackgroundEnded()
             }
@@ -313,7 +293,7 @@ class PromptOrchestrator(
             // Best-effort
         }
         currentPromptThread?.interrupt()
-        finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BACKGROUND_STOPPED_NOTE)
+        finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.STOPPED)
         failToolCallsInFlight()
         consolePanel().cancelAllRunning()
         consolePanel().addErrorEntry(STOPPED_BY_USER)
@@ -350,7 +330,7 @@ class PromptOrchestrator(
             // Best-effort
         }
         agentManager.client.clearPostTurnState()
-        finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BACKGROUND_STOPPED_NOTE)
+        finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.STOPPED)
         failToolCallsInFlight()
         consolePanel().cancelAllRunning()
         consolePanel().addErrorEntry(STOPPED_BY_USER)
@@ -489,7 +469,7 @@ class PromptOrchestrator(
         val saved = { SessionSettingsRestorer.Saved.from(agentManager.settings) }
         sessionSettings.restoreOnce(client, sessionId, saved) {
             // A background sub-agent of an earlier session can no longer report to this chat.
-            finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BACKGROUND_SESSION_ENDED_NOTE)
+            finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.SESSION_ENDED)
             callbacks.updateSessionInfo()
         }
     }
@@ -1038,14 +1018,14 @@ class PromptOrchestrator(
     private fun endBackgroundSubAgent(finished: SubAgentSessions.Finished, end: SubAgentSessions.SessionEnd) {
         when (end.state) {
             SessionUpdate.ChildSessionState.COMPLETED ->
-                finishBackgroundSubAgent(finished, MessageFormatter.ChipStatus.COMPLETE, BACKGROUND_COMPLETED_NOTE)
+                finishBackgroundSubAgent(finished, MessageFormatter.ChipStatus.COMPLETE, BackgroundSubAgentNotes.COMPLETED)
 
             SessionUpdate.ChildSessionState.INTERRUPTED ->
-                finishBackgroundSubAgent(finished, MessageFormatter.ChipStatus.FAILED, BACKGROUND_INTERRUPTED_NOTE)
+                finishBackgroundSubAgent(finished, MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.INTERRUPTED)
 
             else -> finishBackgroundSubAgent(
                 finished, MessageFormatter.ChipStatus.FAILED,
-                end.error?.let { "$BACKGROUND_FAILED_NOTE: $it" } ?: "$BACKGROUND_FAILED_NOTE."
+                end.error?.let { "${BackgroundSubAgentNotes.FAILED}: $it" } ?: "${BackgroundSubAgentNotes.FAILED}."
             )
         }
     }
@@ -1333,10 +1313,10 @@ class PromptOrchestrator(
             // The chip's popup shows what the launch returned; the section shows the running note.
             consolePanel().updateSubAgentToolCall(recordId, MessageFormatter.ChipStatus.RUNNING, update.result, null, false, null)
             subAgentSessions.launchedInBackground(recordId, backgroundSessionId)?.let {
-                finishBackgroundSubAgent(it, MessageFormatter.ChipStatus.COMPLETE, BACKGROUND_CONTINUED_NOTE)
+                finishBackgroundSubAgent(it, MessageFormatter.ChipStatus.COMPLETE, BackgroundSubAgentNotes.CONTINUED)
             }
             consolePanel().updateSubAgentResult(
-                recordId, MessageFormatter.ChipStatus.RUNNING, BACKGROUND_RUNNING_NOTE, update.description
+                recordId, MessageFormatter.ChipStatus.RUNNING, BackgroundSubAgentNotes.RUNNING, update.description
             )
             subAgentSessions.takeEndedBeforeLaunch(recordId)?.let { (finished, end) -> endBackgroundSubAgent(finished, end) }
             return

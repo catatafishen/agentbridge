@@ -119,6 +119,8 @@ public final class CopilotClientExporter {
                     inTurn = true;
                 }
                 writeSubAgentEntry(subAgent, sb, chain);
+                // The sub-agent events carry no report; the main agent reads it as its own message.
+                writeTextEntry(SubAgentReport.asText(subAgent), sb, chain, interactionId);
             }
             // Skip Status, TurnStats, ContextFiles, SessionSeparator
         }

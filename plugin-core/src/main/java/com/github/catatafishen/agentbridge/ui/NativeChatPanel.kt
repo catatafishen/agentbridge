@@ -14,6 +14,7 @@ import com.github.catatafishen.agentbridge.services.ToolCallRecord
 import com.github.catatafishen.agentbridge.services.ToolCallTracker
 import com.github.catatafishen.agentbridge.services.ToolDefinition
 import com.github.catatafishen.agentbridge.services.ToolRegistry
+import com.github.catatafishen.agentbridge.session.BackgroundSubAgentNotes
 import com.github.catatafishen.agentbridge.session.SubAgentTextBreaks
 import com.github.catatafishen.agentbridge.settings.McpServerSettings
 import com.github.catatafishen.agentbridge.ui.renderers.ToolRenderers
@@ -1467,7 +1468,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         val answer = OpenCodeTaskOutput.parse(result)?.body() ?: result
 
         // The chip's popup shows the answer as its output, never a background sub-agent's status note.
-        val output = answer?.takeIf { it.isNotBlank() && !PromptOrchestrator.isBackgroundNote(it) }
+        val output = answer?.takeIf { it.isNotBlank() && !BackgroundSubAgentNotes.isNote(it) }
         updateToolCall(
             id, status,
             ChatPanelApi.ToolCallUpdate(

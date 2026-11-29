@@ -222,8 +222,9 @@ public final class CodexClientExporter {
                 outputItem.addProperty("output", toolCall.getResult() != null ? toolCall.getResult() : "");
                 writeResponseItem(sb, outputItem, timestamp);
             }
+            case EntryData.SubAgent subAgent -> writeEntryItem(SubAgentReport.asText(subAgent), sb, timestamp);
             default -> {
-                // Skip SubAgent, Status, TurnStats, ContextFiles, SessionSeparator
+                // Skip Status, TurnStats, ContextFiles, SessionSeparator
             }
         }
     }

@@ -648,6 +648,17 @@ class KiroClientExporterTest {
         assertEquals("value", result.getAsJsonObject("outer").get("inner").getAsString());
     }
 
+    @Test
+    void backgroundSubAgentBecomesAssistantTextWithItsReport() {
+        List<JsonObject> kiroMessages = KiroClientExporter.toKiroMessages(
+            List.of(userPrompt("review it"), SubAgentReportTest.finishedInBackground()));
+
+        assertEquals(2, kiroMessages.size());
+        JsonObject block = kiroMessages.get(1).getAsJsonObject("data").getAsJsonArray("content")
+            .get(0).getAsJsonObject();
+        assertEquals(SubAgentReportTest.EXPORTED, block.get("data").getAsString());
+    }
+
     private static EntryData.Prompt userPrompt(String text) {
         return new EntryData.Prompt(text);
     }

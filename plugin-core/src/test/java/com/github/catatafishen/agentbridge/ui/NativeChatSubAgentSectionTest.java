@@ -183,13 +183,6 @@ public class NativeChatSubAgentSectionTest extends BasePlatformTestCase {
         assertEquals(launch, panel.popupOutput("sa1"));
     }
 
-    public void testBackgroundNotesAreRecognisedButAnswersAreNot() {
-        assertTrue(PromptOrchestrator.isBackgroundNote("✓ Finished. The main agent's report follows."));
-        assertTrue(PromptOrchestrator.isBackgroundNote("✖ The sub-agent failed: rate limited"));
-        assertFalse(PromptOrchestrator.isBackgroundNote(FINDING));
-        assertFalse(PromptOrchestrator.isBackgroundNote("Finished. The main agent's report follows."));
-    }
-
     // ── a nested session is framed apart from the other sub-agents ──
 
     private static final String NESTED_ID = NestedSessionChatView.ENTRY_ID_PREFIX + "abc-123";

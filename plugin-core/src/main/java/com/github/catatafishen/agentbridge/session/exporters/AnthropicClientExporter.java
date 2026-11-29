@@ -90,7 +90,7 @@ public final class AnthropicClientExporter {
                 case EntryData.Text text -> builder.handleText(text);
                 case EntryData.ToolCall toolCall -> builder.handleToolCall(toolCall);
                 case EntryData.Thinking thinking -> builder.updateModel(thinking.getModel());
-                case EntryData.SubAgent subAgent -> builder.updateModel(subAgent.getModel());
+                case EntryData.SubAgent subAgent -> builder.handleText(SubAgentReport.asText(subAgent));
                 default -> { /* Skip Status, TurnStats, ContextFiles, SessionSeparator, Nudge */ }
             }
         }
@@ -204,8 +204,7 @@ public final class AnthropicClientExporter {
             if (seenToolUse) {
                 flushPending();
                 currentTimestamp = parseTimestamp(text.getTimestamp());
-                String entryModel = text.getModel();
-                currentModel = !entryModel.isEmpty() ? entryModel : "";
+                currentModel = text.getModel();
             }
             assistantBlocks.add(textBlock(content));
         }
