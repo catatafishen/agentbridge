@@ -32,7 +32,6 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -269,7 +268,7 @@ public final class SessionSwitchService implements Disposable {
             // Also persist to a file — PropertiesComponent values set during dispose()
             // are lost on plugin hot-reload because IntelliJ flushes project state to disk
             // before calling dispose(), so in-memory-only changes are discarded.
-            writeClaudeResumeIdFile(basePath, newSessionId);
+            writeClaudeResumeIdFile(ExportUtils.sessionsDir(project).toPath(), newSessionId);
 
             LOG.info("Exported v2 session to Claude CLI: " + newSessionId
                 + " (" + targetFile + ", " + Files.size(targetFile) + " bytes)");
@@ -595,7 +594,7 @@ public final class SessionSwitchService implements Disposable {
             .orElse(null);
     }
 
-    private static void collectPlanFiles(@NotNull Path sessionsDir, @NotNull List<Path> out) {
+    static void collectPlanFiles(@NotNull Path sessionsDir, @NotNull List<Path> out) {
         if (!Files.isDirectory(sessionsDir)) return;
         try (var dirs = Files.list(sessionsDir)) {
             dirs.filter(Files::isDirectory).forEach(dir -> {
@@ -631,7 +630,7 @@ public final class SessionSwitchService implements Disposable {
      * Copies plan.md from the v2 store into a target agent's session directory.
      * This is the import half of the plan transfer: v2 store → agent session.
      */
-    private static void copyPlanFromV2Store(@NotNull String basePath, @NotNull Path targetDir) {
+    static void copyPlanFromV2Store(@NotNull String basePath, @NotNull Path targetDir) {
         Path v2Plan = Path.of(basePath, AGENT_WORK_DIR, SESSIONS_DIR, PLAN_FILE_NAME);
         if (!Files.isRegularFile(v2Plan)) return;
         try {
@@ -683,12 +682,10 @@ public final class SessionSwitchService implements Disposable {
      * dispose — any in-memory-only changes from dispose are discarded when the new
      * plugin instance reads the properties. This file-based approach survives hot-reload.</p>
      */
-    private static void writeClaudeResumeIdFile(@Nullable String basePath, @NotNull String sessionId) {
+    static void writeClaudeResumeIdFile(@NotNull Path sessionsDir, @NotNull String sessionId) {
         try {
-            File dir = legacySessionsDir(basePath);
-            //noinspection ResultOfMethodCallIgnored — best-effort
-            dir.mkdirs();
-            Path resumeFile = dir.toPath().resolve(CLAUDE_RESUME_ID_FILE);
+            Files.createDirectories(sessionsDir);
+            Path resumeFile = sessionsDir.resolve(CLAUDE_RESUME_ID_FILE);
             Files.writeString(resumeFile, sessionId, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
         } catch (IOException e) {
@@ -707,14 +704,10 @@ public final class SessionSwitchService implements Disposable {
     public void clearClaudeResumeState() {
         PropertiesComponent.getInstance(project)
             .unsetValue(ClaudeClient.PROP_CLI_RESUME_SESSION_ID);
-        String basePath = project.getBasePath();
-        if (basePath != null) {
-            try {
-                Path resumeFile = legacySessionsDir(basePath).toPath().resolve(CLAUDE_RESUME_ID_FILE);
-                Files.deleteIfExists(resumeFile);
-            } catch (IOException e) {
-                LOG.warn("Failed to delete Claude resume ID file", e);
-            }
+        try {
+            Files.deleteIfExists(ExportUtils.sessionsDir(project).toPath().resolve(CLAUDE_RESUME_ID_FILE));
+        } catch (IOException e) {
+            LOG.warn("Failed to delete Claude resume ID file", e);
         }
     }
 
@@ -724,10 +717,9 @@ public final class SessionSwitchService implements Disposable {
      * The file is deleted after reading to ensure one-time consumption.
      */
     @Nullable
-    public static String readAndConsumeClaudeResumeIdFile(@Nullable String basePath) {
+    public static String readAndConsumeClaudeResumeIdFile(@NotNull Path sessionsDir) {
         try {
-            File dir = legacySessionsDir(basePath);
-            Path resumeFile = dir.toPath().resolve(CLAUDE_RESUME_ID_FILE);
+            Path resumeFile = sessionsDir.resolve(CLAUDE_RESUME_ID_FILE);
             if (!Files.exists(resumeFile)) return null;
 
             String id = Files.readString(resumeFile, StandardCharsets.UTF_8).trim();
@@ -755,7 +747,7 @@ public final class SessionSwitchService implements Disposable {
      * @return path to the project-specific Claude directory (may not yet exist on disk)
      */
     @NotNull
-    private static Path claudeProjectDir(@Nullable String basePath) {
+    static Path claudeProjectDir(@Nullable String basePath) {
         String home = SystemProperties.getUserHome();
         return Path.of(home, CLAUDE_HOME, CLAUDE_PROJECTS_DIR, claudeProjectDirName(basePath));
     }
@@ -767,14 +759,6 @@ public final class SessionSwitchService implements Disposable {
     @NotNull
     static String claudeProjectDirName(@Nullable String basePath) {
         return (basePath != null ? basePath : "").replaceAll("[^a-zA-Z0-9]", "-");
-    }
-
-    @NotNull
-    private static File legacySessionsDir(@Nullable String basePath) {
-        if (basePath == null || basePath.isEmpty()) {
-            return new File(ExportUtils.LEGACY_SESSIONS_DIR);
-        }
-        return new File(basePath, ExportUtils.LEGACY_SESSIONS_DIR);
     }
 
     // ── Disposable ────────────────────────────────────────────────────────────
