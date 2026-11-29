@@ -13,8 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -100,10 +99,8 @@ class AcpClientTest {
             assertTrue(result.contains("... [truncated 500 chars]"));
         }
 
-        private String invokeTruncateForLog(String s) throws Exception {
-            Method m = AcpClient.class.getDeclaredMethod("truncateForLog", String.class);
-            m.setAccessible(true);
-            return (String) m.invoke(null, s);
+        private String invokeTruncateForLog(String s) {
+            return AcpClient.truncateForLog(s);
         }
     }
 
@@ -150,10 +147,8 @@ class AcpClientTest {
             assertEquals("root cause", invokeExtractRootCauseMessage(top));
         }
 
-        private String invokeExtractRootCauseMessage(Throwable t) throws Exception {
-            Method m = AcpClient.class.getDeclaredMethod("extractRootCauseMessage", Throwable.class);
-            m.setAccessible(true);
-            return (String) m.invoke(null, t);
+        private String invokeExtractRootCauseMessage(Throwable t) {
+            return AcpClient.extractRootCauseMessage(t);
         }
     }
 
@@ -188,10 +183,8 @@ class AcpClientTest {
             assertEquals("", invokeGetStringOrEmpty(obj, "name"));
         }
 
-        private String invokeGetStringOrEmpty(JsonObject obj, String key) throws Exception {
-            Method m = AcpClient.class.getDeclaredMethod("getStringOrEmpty", JsonObject.class, String.class);
-            m.setAccessible(true);
-            return (String) m.invoke(null, obj, key);
+        private String invokeGetStringOrEmpty(JsonObject obj, String key) {
+            return AcpClient.getStringOrEmpty(obj, key);
         }
     }
 
@@ -238,10 +231,8 @@ class AcpClientTest {
             assertNull(invokeFindOptionByKind(params, "allow"));
         }
 
-        private JsonObject invokeFindOptionByKind(JsonObject params, String kind) throws Exception {
-            Method m = AcpClient.class.getDeclaredMethod("findOptionByKind", JsonObject.class, String.class);
-            m.setAccessible(true);
-            return (JsonObject) m.invoke(null, params, kind);
+        private JsonObject invokeFindOptionByKind(JsonObject params, String kind) {
+            return AcpClient.findOptionByKind(params, kind);
         }
     }
 
@@ -273,10 +264,8 @@ class AcpClientTest {
             assertNull(invokeFindDenyOption(params));
         }
 
-        private JsonObject invokeFindDenyOption(JsonObject params) throws Exception {
-            Method m = AcpClient.class.getDeclaredMethod("findDenyOption", JsonObject.class);
-            m.setAccessible(true);
-            return (JsonObject) m.invoke(null, params);
+        private JsonObject invokeFindDenyOption(JsonObject params) {
+            return AcpClient.findDenyOption(params);
         }
     }
 
@@ -363,7 +352,7 @@ class AcpClientTest {
     // ── getStartupStepFromException (private instance) ──────────────────
 
     @Nested
-    class GetStartupStepFromException {
+    class GetStartupStep {
 
         private final AcpClient client = new TestableAcpClient();
 
@@ -407,10 +396,8 @@ class AcpClientTest {
             return e;
         }
 
-        private String invokeGetStartupStep(Exception ex) throws Exception {
-            Method m = AcpClient.class.getDeclaredMethod("getStartupStepFromException", Exception.class);
-            m.setAccessible(true);
-            return (String) m.invoke(client, ex);
+        private String invokeGetStartupStep(Exception ex) {
+            return client.getStartupStepFromException(ex);
         }
     }
 
@@ -804,13 +791,13 @@ class AcpClientTest {
     class ValidateResolvedBinary {
 
         @Test
-        void absolutePathExists_noException() throws Exception {
+        void anExistingAbsolutePathPasses() throws Exception {
             // /bin/sh always exists on Unix systems
             AcpClient.validateResolvedBinary("/bin/sh", "TestAgent");
         }
 
         @Test
-        void absolutePathMissing_throwsIOException() {
+        void aMissingAbsolutePathThrows() {
             var ex = assertThrows(java.io.IOException.class, () ->
                 AcpClient.validateResolvedBinary("/nonexistent/path/binary", "TestAgent"));
             assertTrue(ex.getMessage().contains("binary not found at:"));
@@ -818,7 +805,7 @@ class AcpClientTest {
         }
 
         @Test
-        void bareName_throwsIOException() {
+        void anUnresolvedBareNameThrows() {
             var ex = assertThrows(java.io.IOException.class, () ->
                 AcpClient.validateResolvedBinary("copilot", "TestAgent"));
             assertTrue(ex.getMessage().contains("not found in PATH"));
@@ -826,7 +813,7 @@ class AcpClientTest {
         }
 
         @Test
-        void windowsStyleAbsolutePath_missing_throwsIOException() {
+        void aMissingWindowsPathThrows() {
             var ex = assertThrows(java.io.IOException.class, () ->
                 AcpClient.validateResolvedBinary("C:\\nonexistent\\binary.exe", "TestAgent"));
             assertTrue(ex.getMessage().contains("binary not found at:"));
@@ -839,24 +826,24 @@ class AcpClientTest {
     class TryResolveBareName {
 
         @Test
-        void absolutePath_returnsUnchanged() {
+        void anAbsolutePathIsUnchanged() {
             assertEquals("/usr/bin/something", AcpClient.tryResolveBareName("/usr/bin/something"));
         }
 
         @Test
-        void windowsPath_returnsUnchanged() {
+        void aWindowsPathIsUnchanged() {
             assertEquals("C:\\Program Files\\bin.exe", AcpClient.tryResolveBareName("C:\\Program Files\\bin.exe"));
         }
 
         @Test
-        void nonexistentBareName_returnsOriginal() {
+        void anUnknownBareNameIsUnchanged() {
             // A made-up binary name that doesn't exist on any system
             String original = "xyzzy_nonexistent_binary_42";
             assertEquals(original, AcpClient.tryResolveBareName(original));
         }
 
         @Test
-        void existingBareName_resolvesToAbsolutePath() {
+        void aKnownBareNameResolvesToAnAbsolutePath() {
             // 'sh' is universally available on Unix systems
             String result = AcpClient.tryResolveBareName("sh");
             assertTrue(result.contains("/"), "expected 'sh' to be resolved to an absolute path, got: " + result);
@@ -872,9 +859,7 @@ class AcpClientTest {
         void returnsNullWhenSessionAlreadyCreated() throws Exception {
             TestableAcpClient client = new TestableAcpClient();
             client.setHealthy(true);
-            Field field = AbstractClient.class.getDeclaredField("currentSessionId");
-            field.setAccessible(true);
-            field.set(client, "existing-session");
+            client.adoptSession("existing-session");
 
             assertNull(client.checkAuthentication());
         }
@@ -922,6 +907,10 @@ class AcpClientTest {
      * all abstract methods and allows overriding specific behavior.
      */
     private static class TestableAcpClient extends AcpClient {
+        void adoptSession(String sessionId) {
+            setCurrentSession(sessionId);
+        }
+
         private boolean healthy;
         private String resumeId;
 

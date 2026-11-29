@@ -111,6 +111,7 @@ public abstract class AcpClient extends AbstractClient {
     private static final String KEY_CONTENT = "content";
     private static final String KEY_ARGUMENTS = "arguments";
     private static final String KEY_OPTIONS = "options";
+    private static final String KEY_CONFIG_OPTIONS = "configOptions";
     private static final String KEY_OPTION_ID = "optionId";
     private static final String KEY_OUTCOME = "outcome";
     private static final String KEY_TOOL_CALL_ID = "toolCallId";
@@ -220,7 +221,7 @@ public abstract class AcpClient extends AbstractClient {
     private final AtomicBoolean lateActivityDropLogged = new AtomicBoolean(false);
 
     /** Fired when the post-turn window closes because the agent went quiet; see {@link #setPostTurnQuietCallback}. */
-    private volatile @Nullable Runnable postTurnQuietCallback;
+    private final AtomicReference<@Nullable Runnable> postTurnQuietCallback = new AtomicReference<>();
 
     /**
      * Conversation history replayed by the agent during {@code session/load}.
@@ -341,7 +342,7 @@ public abstract class AcpClient extends AbstractClient {
 
     private static final int LOG_MAX_CHARS = 2000;
 
-    private static String truncateForLog(String s) {
+    static String truncateForLog(String s) {
         if (s == null || s.length() <= LOG_MAX_CHARS) return s;
         return s.substring(0, LOG_MAX_CHARS) + "... [truncated " + (s.length() - LOG_MAX_CHARS) + " chars]";
     }
@@ -408,7 +409,7 @@ public abstract class AcpClient extends AbstractClient {
         eagerFetchModels(); // any exception is already logged and rethrown by eagerFetchModels
     }
 
-    private String getStartupStepFromException(Exception e) {
+    String getStartupStepFromException(Exception e) {
         StackTraceElement[] stack = e.getStackTrace();
         if (stack.length > 0) {
             String method = stack[0].getMethodName();
@@ -1183,7 +1184,7 @@ public abstract class AcpClient extends AbstractClient {
      */
     private void checkPostTurnWindow(long generation) {
         if (!closePostTurnWindowIfQuiet(generation)) return;
-        Runnable quietCallback = postTurnQuietCallback;
+        Runnable quietCallback = postTurnQuietCallback.get();
         if (quietCallback != null) quietCallback.run();
     }
 
@@ -1251,7 +1252,7 @@ public abstract class AcpClient extends AbstractClient {
 
     @Override
     public void setPostTurnQuietCallback(@Nullable Runnable callback) {
-        postTurnQuietCallback = callback;
+        postTurnQuietCallback.set(callback);
     }
 
     /**
@@ -1598,9 +1599,9 @@ public abstract class AcpClient extends AbstractClient {
         if (err != null || result == null || !result.isJsonObject()) return;
         try {
             JsonObject res = result.getAsJsonObject();
-            if (!res.has("configOptions") || !res.get("configOptions").isJsonArray()) return;
+            if (!res.has(KEY_CONFIG_OPTIONS) || !res.get(KEY_CONFIG_OPTIONS).isJsonArray()) return;
             List<NewSessionResponse.SessionConfigOption> parsed = new ArrayList<>();
-            for (JsonElement e : res.getAsJsonArray("configOptions")) {
+            for (JsonElement e : res.getAsJsonArray(KEY_CONFIG_OPTIONS)) {
                 if (e.isJsonObject()) {
                     NewSessionResponse.SessionConfigOption opt =
                         messageParser.parseConfigOption(e.getAsJsonObject());
@@ -1981,26 +1982,34 @@ public abstract class AcpClient extends AbstractClient {
     private JsonElement awaitInitializeResponse(CompletableFuture<JsonElement> future)
         throws InterruptedException, ExecutionException, TimeoutException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(INITIALIZE_TIMEOUT_SECONDS);
-        while (true) {
-            try {
-                return future.get(INITIALIZE_POLL_MILLIS, TimeUnit.MILLISECONDS);
-            } catch (ExecutionException failed) {
-                // e.g. the transport read loop failed pending requests on EOF after the process exited
-                Throwable cause = failed.getCause() != null ? failed.getCause() : failed;
+        while (!isDoneAfterPoll(future)) {
+            Process p = agentProcess;
+            if (p != null && !p.isAlive()) {
                 throw new ExecutionException(startupFailureMessage(
-                    "failed before answering 'initialize' (" + cause.getMessage() + ")"), cause);
-            } catch (TimeoutException pollElapsed) {
-                Process p = agentProcess;
-                if (p != null && !p.isAlive()) {
-                    throw new ExecutionException(startupFailureMessage(
-                        "exited with code " + p.exitValue() + " before answering 'initialize'"), pollElapsed);
-                }
-                if (System.nanoTime() >= deadline) {
-                    throw new TimeoutException(startupFailureMessage(
-                        "did not answer 'initialize' within " + INITIALIZE_TIMEOUT_SECONDS + "s"));
-                }
+                    "exited with code " + p.exitValue() + " before answering 'initialize'"), null);
+            }
+            if (System.nanoTime() >= deadline) {
+                throw new TimeoutException(startupFailureMessage(
+                    "did not answer 'initialize' within " + INITIALIZE_TIMEOUT_SECONDS + "s"));
             }
         }
+        try {
+            return future.get();
+        } catch (ExecutionException failed) {
+            // e.g. the transport read loop failed pending requests on EOF after the process exited
+            Throwable cause = failed.getCause() != null ? failed.getCause() : failed;
+            throw new ExecutionException(startupFailureMessage(
+                "failed before answering 'initialize' (" + cause.getMessage() + ")"), cause);
+        }
+    }
+
+    private static boolean isDoneAfterPoll(CompletableFuture<?> future) throws InterruptedException {
+        try {
+            future.get(INITIALIZE_POLL_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (ExecutionException | TimeoutException e) {
+            // The caller reads a failure from the completed future; a timeout only means "not yet".
+        }
+        return future.isDone();
     }
 
     private String startupFailureMessage(String problem) {
@@ -2389,7 +2398,7 @@ public abstract class AcpClient extends AbstractClient {
         return null;
     }
 
-    private static String getStringOrEmpty(JsonObject obj, String key) {
+    static String getStringOrEmpty(JsonObject obj, String key) {
         return obj.has(key) && obj.get(key).isJsonPrimitive()
             ? obj.get(key).getAsString() : "";
     }
@@ -2590,9 +2599,33 @@ public abstract class AcpClient extends AbstractClient {
         if (autoOpenDiff) {
             arguments = flagAutoOpenDiff(arguments);
         }
-        final String promptArguments = arguments;
 
-        PermissionPrompt prompt = new PermissionPrompt() {
+        PermissionPrompt prompt = newPermissionPrompt(promptId, displayName, arguments, decision, params);
+        Consumer<PermissionPrompt> listener = permissionRequestListener.get();
+        // Only auto-open the editor diff once a UI that can actually resolve the approval
+        // is confirmed (chat-panel listener or prompt provider) — otherwise the tab would
+        // outlive a request that was already denied here.
+        if (autoOpenDiff && hasPermissionUi(listener)) {
+            openEditApprovalDiffTab(promptId, editApproval);
+        }
+        try {
+            if (!deliverPrompt(listener, prompt)) {
+                return findDenyOption(params);
+            }
+        } catch (RuntimeException e) {
+            // The prompt UI threw before anyone could respond: close the diff tab the
+            // auto-open may have created so it doesn't outlive the (about-to-deny) request.
+            closeEditApprovalDiffTab(promptId);
+            throw e;
+        }
+        return awaitPermissionDecision(decision, promptId, displayName, params);
+    }
+
+    private static PermissionPrompt newPermissionPrompt(String promptId, String displayName,
+                                                        @Nullable String arguments,
+                                                        CompletableFuture<JsonObject> decision,
+                                                        @Nullable JsonObject params) {
+        return new PermissionPrompt() {
             @Override
             public String toolCallId() {
                 return promptId;
@@ -2605,7 +2638,7 @@ public abstract class AcpClient extends AbstractClient {
 
             @Override
             public @Nullable String arguments() {
-                return promptArguments;
+                return arguments;
             }
 
             @Override
@@ -2623,56 +2656,57 @@ public abstract class AcpClient extends AbstractClient {
                 decision.complete(findDenyOption(params));
             }
         };
+    }
 
-        Consumer<PermissionPrompt> listener = permissionRequestListener.get();
-        // Only auto-open the editor diff once a UI that can actually resolve the approval
-        // is confirmed (chat-panel listener or prompt provider) — otherwise the tab would
-        // outlive a request that was already denied here.
-        if (listener != null || (project != null && !project.isDisposed()
-            && PermissionPromptProvider.getInstance(project) != null)) {
-            // Native auto-open (the web panel auto-opens via the autoOpenDiff flag in the
-            // arguments): open the editor-area diff right before the card appears. Runs on
-            // BOTH permission paths, so hop to the EDT here — open() touches
-            // FileEditorManager and this thread is the background permission executor.
-            if (autoOpenDiff) {
-                final EditApprovalRequestParser.Result.EditApproval approval = editApproval;
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    // Re-check on the EDT: the project may have been disposed between the
-                    // background-thread gate above and this lambda running.
-                    if (project == null || project.isDisposed()) return;
-                    EditApprovalDiffTabs.getInstance(project)
-                        .open(project, promptId, approval.path(), approval.oldText(), approval.newText());
-                }, ModalityState.any());
-            }
-        }
-        try {
-            if (listener != null) {
-                listener.accept(prompt);
-            } else if (project != null && !project.isDisposed()) {
-                var promptProvider = PermissionPromptProvider.getInstance(project);
-                if (promptProvider == null) {
-                    LOG.warn(displayName() + ": no permission prompt provider is registered; rejecting '" + displayName + "'");
-                    return findDenyOption(params);
-                }
-                promptProvider.showPermissionPrompt(promptId, displayName, arguments, response -> {
-                    switch (response) {
-                        case ALLOW_ONCE -> prompt.allow(VALUE_ALLOW_ONCE);
-                        case ALLOW_SESSION -> prompt.allow(VALUE_ALLOW_SESSION);
-                        case ALLOW_ALWAYS -> prompt.allow(VALUE_ALLOW_ALWAYS);
-                        case DENY -> prompt.deny("Denied by user");
-                    }
-                });
-            } else {
-                LOG.warn(displayName() + ": no permission UI is available; rejecting '" + displayName + "'");
-                return findDenyOption(params);
-            }
-        } catch (RuntimeException e) {
-            // The prompt UI threw before anyone could respond: close the diff tab the
-            // auto-open may have created so it doesn't outlive the (about-to-deny) request.
-            closeEditApprovalDiffTab(promptId);
-            throw e;
-        }
+    private boolean hasPermissionUi(@Nullable Consumer<PermissionPrompt> listener) {
+        return listener != null || (project != null && !project.isDisposed()
+            && PermissionPromptProvider.getInstance(project) != null);
+    }
 
+    /**
+     * Native auto-open (the web panel auto-opens via the autoOpenDiff flag in the arguments). Runs on both
+     * permission paths, so it hops to the EDT: open() touches FileEditorManager and this thread is the background
+     * permission executor.
+     */
+    private void openEditApprovalDiffTab(String promptId, EditApprovalRequestParser.Result.EditApproval approval) {
+        ApplicationManager.getApplication().invokeLater(() -> {
+            // Re-check on the EDT: the project may have been disposed since the background-thread gate.
+            if (project == null || project.isDisposed()) return;
+            EditApprovalDiffTabs.getInstance(project)
+                .open(project, promptId, approval.path(), approval.oldText(), approval.newText());
+        }, ModalityState.any());
+    }
+
+    /** Shows the prompt in the chat panel or through the prompt provider; false when neither is there. */
+    private boolean deliverPrompt(@Nullable Consumer<PermissionPrompt> listener, PermissionPrompt prompt) {
+        if (listener != null) {
+            listener.accept(prompt);
+            return true;
+        }
+        if (project == null || project.isDisposed()) {
+            LOG.warn(displayName() + ": no permission UI is available; rejecting '" + prompt.toolName() + "'");
+            return false;
+        }
+        var promptProvider = PermissionPromptProvider.getInstance(project);
+        if (promptProvider == null) {
+            LOG.warn(displayName() + ": no permission prompt provider is registered; rejecting '"
+                + prompt.toolName() + "'");
+            return false;
+        }
+        promptProvider.showPermissionPrompt(prompt.toolCallId(), prompt.toolName(), prompt.arguments(), response -> {
+            switch (response) {
+                case ALLOW_ONCE -> prompt.allow(VALUE_ALLOW_ONCE);
+                case ALLOW_SESSION -> prompt.allow(VALUE_ALLOW_SESSION);
+                case ALLOW_ALWAYS -> prompt.allow(VALUE_ALLOW_ALWAYS);
+                case DENY -> prompt.deny("Denied by user");
+            }
+        });
+        return true;
+    }
+
+    @Nullable
+    private JsonObject awaitPermissionDecision(CompletableFuture<JsonObject> decision, String promptId,
+                                               String displayName, @Nullable JsonObject params) {
         try {
             JsonObject option = decision.get(120, TimeUnit.SECONDS);
             closeEditApprovalDiffTab(promptId);
@@ -2867,7 +2901,7 @@ public abstract class AcpClient extends AbstractClient {
     }
 
     @Nullable
-    private static JsonObject findOptionByKind(@Nullable JsonObject params, String kind) {
+    static JsonObject findOptionByKind(@Nullable JsonObject params, String kind) {
         if (params == null || !params.has(KEY_OPTIONS) || !params.get(KEY_OPTIONS).isJsonArray()) {
             return null;
         }
@@ -2937,7 +2971,7 @@ public abstract class AcpClient extends AbstractClient {
      * while the ACP spec uses {@code "deny_once"}.
      */
     @Nullable
-    private static JsonObject findDenyOption(@Nullable JsonObject params) {
+    static JsonObject findDenyOption(@Nullable JsonObject params) {
         for (String kind : List.of(VALUE_DENY_ONCE, VALUE_REJECT_ONCE,
             "deny_always", "reject_always", "deny", "reject")) {
             JsonObject option = findOptionByKind(params, kind);
