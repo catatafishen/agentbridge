@@ -749,9 +749,8 @@ class AcpConnectPanel(
                 val target = choice.switchTarget(conversations.findCurrentSessionId(project.basePath))
                 val switched = target != null && switchCurrentSession(target)
                 if (switched) settings.resumeSessionId = null
-                // Export the now-current session so Claude CLI resumes from its last prompt.
-                // For agent switches, onAgentSwitch() exports it.
-                if (sameAgent) sessionSwitch.exportForRestart(profileId)
+                // For an agent switch, onAgentSwitch() prepares the session instead.
+                if (sameAgent) sessionSwitch.prepareSession(profileId)
                 switched
             }
 

@@ -59,6 +59,7 @@ final class ConversationSchema {
             if (currentVersion < 9) applyV9(stmt);
             if (currentVersion < 10) applyV10(stmt);
             if (currentVersion < 11) applyV11(stmt);
+            if (currentVersion < 12) applyV12(stmt);
 
             stmt.executeUpdate(
                 "INSERT INTO schema_version (version, applied_at) VALUES ("
@@ -517,6 +518,24 @@ final class ConversationSchema {
      */
     private static void applyV11(@NotNull Statement stmt) throws SQLException {
         stmt.execute("ALTER TABLE line_attribution ADD COLUMN file_hash TEXT");
+    }
+
+    /**
+     * V12: {@code agent_sessions} maps a conversation to each agent's own session for it, so reopening the
+     * conversation can resume that session instead of exporting a copy. {@code last_turn_id} is the last turn
+     * sent to that agent session: when it is not the conversation's last turn, the session is missing turns.
+     */
+    private static void applyV12(@NotNull Statement stmt) throws SQLException {
+        stmt.execute("""
+            CREATE TABLE agent_sessions (
+                conversation_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                profile_id        TEXT NOT NULL,
+                agent_session_id  TEXT NOT NULL,
+                last_turn_id      TEXT,
+                updated_at        TEXT NOT NULL,
+                PRIMARY KEY (conversation_id, profile_id)
+            )
+            """);
     }
 
     /**

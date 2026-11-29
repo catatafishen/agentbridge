@@ -52,7 +52,8 @@ class ConversationSchemaTest {
             "graph_edges",
             "graph_file_index",
             "graph_commits",
-            "graph_commit_files"
+            "graph_commit_files",
+            "agent_sessions"
         );
         for (String name : expected) {
             assertTrue(tables.contains(name), "Missing table: " + name + " (have " + tables + ")");
