@@ -38,24 +38,24 @@ class SessionSwitchServiceTest {
         }
 
         @Test
-        void detachedHead_returnsUnknown() {
+        void detachedHeadReturnsUnknown() {
             // A detached HEAD contains a bare commit SHA, not a ref
             assertEquals("unknown",
                 SessionSwitchService.parseGitBranchFromHead("abc123def456"));
         }
 
         @Test
-        void null_returnsUnknown() {
+        void nullReturnsUnknown() {
             assertEquals("unknown", SessionSwitchService.parseGitBranchFromHead(null));
         }
 
         @Test
-        void blank_returnsUnknown() {
+        void blankReturnsUnknown() {
             assertEquals("unknown", SessionSwitchService.parseGitBranchFromHead("   "));
         }
 
         @Test
-        void empty_returnsUnknown() {
+        void emptyReturnsUnknown() {
             assertEquals("unknown", SessionSwitchService.parseGitBranchFromHead(""));
         }
     }
