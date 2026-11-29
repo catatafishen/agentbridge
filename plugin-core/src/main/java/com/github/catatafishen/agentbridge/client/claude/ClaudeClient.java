@@ -20,6 +20,7 @@ import com.github.catatafishen.agentbridge.services.McpInjectionMethod;
 import com.github.catatafishen.agentbridge.services.PermissionInjectionMethod;
 import com.github.catatafishen.agentbridge.services.ToolRegistry;
 import com.github.catatafishen.agentbridge.session.SessionSwitchService;
+import com.github.catatafishen.agentbridge.session.exporters.ExportUtils;
 import com.github.catatafishen.agentbridge.settings.ProfileBinaryDetector;
 import com.github.catatafishen.agentbridge.settings.ShellEnvironment;
 import com.google.gson.JsonArray;
@@ -265,7 +266,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
             // dispose() are lost on plugin hot-reload because IntelliJ flushes project state
             // before dispose runs.
             if (resumeId == null || resumeId.isEmpty()) {
-                resumeId = SessionSwitchService.readAndConsumeClaudeResumeIdFile(project.getBasePath());
+                resumeId = SessionSwitchService.readAndConsumeClaudeResumeIdFile(
+                    ExportUtils.sessionsDir(project).toPath());
             }
 
             if (resumeId != null && !resumeId.isEmpty()) {
@@ -680,12 +682,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
                 if (line.isEmpty()) continue;
                 try {
                     JsonObject event = JsonParser.parseString(line).getAsJsonObject();
-                    String eventType = event.has(FIELD_TYPE) ? event.get(FIELD_TYPE).getAsString() : "unknown";
                     eventCount++;
-                    LOG.debug("stream-json [" + eventCount + "] type=" + eventType);
-                    if (LOG.isTraceEnabled()) {
-                        LOG.trace("stream-json [" + eventCount + "] raw=" + line);
-                    }
+                    logStreamEvent(event, line, eventCount);
                     stopReason = handleStreamEvent(
                         sessionId, event, stopReason, new StreamContext(stdin, subAgents, onChunk, onUpdate));
                 } catch (ClaudeAuthRequiredException e) {
@@ -711,6 +709,14 @@ public final class ClaudeClient extends AbstractClaudeClient {
             LOG.info("Claude CLI session complete: " + eventCount + " events, stopReason=" + stopReason);
         }
         return stopReason;
+    }
+
+    private static void logStreamEvent(@NotNull JsonObject event, @NotNull String line, int eventNumber) {
+        String eventType = event.has(FIELD_TYPE) ? event.get(FIELD_TYPE).getAsString() : "unknown";
+        LOG.debug("stream-json [" + eventNumber + "] type=" + eventType);
+        if (LOG.isTraceEnabled()) {
+            LOG.trace("stream-json [" + eventNumber + "] raw=" + line);
+        }
     }
 
     /** What handling one prompt's stream-json events needs besides the event itself. */
