@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 
@@ -27,7 +28,7 @@ class AgentSessionStoreTest {
     private AgentSessionStore store;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() throws ClassNotFoundException, SQLException {
         Class.forName("org.sqlite.JDBC");
         conn = DriverManager.getConnection("jdbc:sqlite::memory:");
         ConversationDatabase database = new ConversationDatabase();
@@ -38,7 +39,7 @@ class AgentSessionStoreTest {
     }
 
     @AfterEach
-    void tearDown() throws Exception {
+    void tearDown() throws SQLException {
         if (conn != null) conn.close();
     }
 
@@ -184,7 +185,7 @@ class AgentSessionStoreTest {
     }
 
     @Test
-    void deletingTheConversationDeletesItsRows() throws Exception {
+    void deletingTheConversationDeletesItsRows() throws SQLException {
         addTurn(CONVERSATION, "t1", "2026-01-01T10:00:00Z");
         store.recordTurnAsync(CONVERSATION, OPENCODE, "ses_a", "t1");
         service.awaitPendingSave(5_000);
@@ -196,7 +197,7 @@ class AgentSessionStoreTest {
     }
 
     @Test
-    void migratingAnExistingDatabaseCreatesTheTable() throws Exception {
+    void migratingAnExistingDatabaseCreatesTheTable() throws SQLException {
         try (Statement s = conn.createStatement()) {
             s.execute("DROP TABLE agent_sessions");
             s.execute("DELETE FROM schema_version WHERE version = " + ConversationDatabase.SCHEMA_VERSION);

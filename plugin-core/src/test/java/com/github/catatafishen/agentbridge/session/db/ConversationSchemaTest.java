@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashSet;
 import java.util.Set;
@@ -19,13 +20,13 @@ class ConversationSchemaTest {
     private Connection conn;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() throws ClassNotFoundException, SQLException {
         Class.forName("org.sqlite.JDBC");
         conn = DriverManager.getConnection("jdbc:sqlite::memory:");
     }
 
     @AfterEach
-    void tearDown() throws Exception {
+    void tearDown() throws SQLException {
         if (conn != null) conn.close();
     }
 
@@ -319,7 +320,7 @@ class ConversationSchemaTest {
         }
     }
 
-    private Set<String> listTables() throws Exception {
+    private Set<String> listTables() throws SQLException {
         Set<String> tables = new HashSet<>();
         try (Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(
