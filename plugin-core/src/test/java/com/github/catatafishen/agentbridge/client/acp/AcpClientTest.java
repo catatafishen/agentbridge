@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -77,23 +76,23 @@ class AcpClientTest {
     class TruncateForLog {
 
         @Test
-        void nullReturnsNull() throws Exception {
+        void nullReturnsNull() {
             assertNull(invokeTruncateForLog(null));
         }
 
         @Test
-        void shortStringUnchanged() throws Exception {
+        void shortStringUnchanged() {
             assertEquals("hello", invokeTruncateForLog("hello"));
         }
 
         @Test
-        void exactlyAtLimit() throws Exception {
+        void exactlyAtLimit() {
             String atLimit = "x".repeat(2000);
             assertEquals(atLimit, invokeTruncateForLog(atLimit));
         }
 
         @Test
-        void overLimitGetsTruncated() throws Exception {
+        void overLimitGetsTruncated() {
             String over = "x".repeat(2500);
             String result = invokeTruncateForLog(over);
             assertTrue(result.startsWith("x".repeat(2000)));
@@ -111,37 +110,37 @@ class AcpClientTest {
     class ExtractRootCauseMessage {
 
         @Test
-        void simpleMessage() throws Exception {
+        void simpleMessage() {
             assertEquals("connection refused",
                 invokeExtractRootCauseMessage(new RuntimeException("connection refused")));
         }
 
         @Test
-        void skipsPromptFailedPrefix() throws Exception {
+        void skipsPromptFailedPrefix() {
             Exception root = new RuntimeException("real error");
             Exception wrapper = new RuntimeException("Prompt failed for copilot", root);
             assertEquals("real error", invokeExtractRootCauseMessage(wrapper));
         }
 
         @Test
-        void skipsPromptInterruptedPrefix() throws Exception {
+        void skipsPromptInterruptedPrefix() {
             Exception root = new RuntimeException("cancelled");
             Exception wrapper = new RuntimeException("Prompt interrupted for claude", root);
             assertEquals("cancelled", invokeExtractRootCauseMessage(wrapper));
         }
 
         @Test
-        void nullMessage() throws Exception {
+        void nullMessage() {
             assertNull(invokeExtractRootCauseMessage(new RuntimeException((String) null)));
         }
 
         @Test
-        void blankMessage() throws Exception {
+        void blankMessage() {
             assertNull(invokeExtractRootCauseMessage(new RuntimeException("   ")));
         }
 
         @Test
-        void deepChain() throws Exception {
+        void deepChain() {
             Exception deepest = new RuntimeException("root cause");
             Exception mid = new RuntimeException("mid", deepest);
             Exception top = new RuntimeException("Prompt failed for agent", mid);
@@ -159,26 +158,26 @@ class AcpClientTest {
     class GetStringOrEmpty {
 
         @Test
-        void existingKey() throws Exception {
+        void existingKey() {
             JsonObject obj = new JsonObject();
             obj.addProperty("name", "test");
             assertEquals("test", invokeGetStringOrEmpty(obj, "name"));
         }
 
         @Test
-        void missingKey() throws Exception {
+        void missingKey() {
             assertEquals("", invokeGetStringOrEmpty(new JsonObject(), "name"));
         }
 
         @Test
-        void nullValue() throws Exception {
+        void nullValue() {
             JsonObject obj = new JsonObject();
             obj.add("name", JsonNull.INSTANCE);
             assertEquals("", invokeGetStringOrEmpty(obj, "name"));
         }
 
         @Test
-        void nonPrimitive() throws Exception {
+        void nonPrimitive() {
             JsonObject obj = new JsonObject();
             obj.add("name", new JsonObject());
             assertEquals("", invokeGetStringOrEmpty(obj, "name"));
@@ -195,24 +194,24 @@ class AcpClientTest {
     class FindOptionByKind {
 
         @Test
-        void nullParams() throws Exception {
+        void nullParams() {
             assertNull(invokeFindOptionByKind(null, "allow"));
         }
 
         @Test
-        void noOptionsKey() throws Exception {
+        void noOptionsKey() {
             assertNull(invokeFindOptionByKind(new JsonObject(), "allow"));
         }
 
         @Test
-        void optionsNotArray() throws Exception {
+        void optionsNotArray() {
             JsonObject params = new JsonObject();
             params.addProperty("options", "not an array");
             assertNull(invokeFindOptionByKind(params, "allow"));
         }
 
         @Test
-        void matchesKind() throws Exception {
+        void matchesKind() {
             JsonObject params = buildOptionsParams("allow", "deny_once");
             JsonObject result = invokeFindOptionByKind(params, "deny_once");
             assertNotNull(result);
@@ -220,13 +219,13 @@ class AcpClientTest {
         }
 
         @Test
-        void noMatch() throws Exception {
+        void noMatch() {
             JsonObject params = buildOptionsParams("allow");
             assertNull(invokeFindOptionByKind(params, "deny_once"));
         }
 
         @Test
-        void emptyArray() throws Exception {
+        void emptyArray() {
             JsonObject params = new JsonObject();
             params.add("options", new JsonArray());
             assertNull(invokeFindOptionByKind(params, "allow"));
@@ -244,7 +243,7 @@ class AcpClientTest {
 
         @ParameterizedTest
         @CsvSource({"deny_once", "reject_once"})
-        void findsDenyOrRejectOnce(String denyKind) throws Exception {
+        void findsDenyOrRejectOnce(String denyKind) {
             JsonObject params = buildOptionsParams("allow", denyKind);
             JsonObject result = invokeFindDenyOption(params);
             assertNotNull(result);
@@ -252,7 +251,7 @@ class AcpClientTest {
         }
 
         @Test
-        void prefersDenyOverReject() throws Exception {
+        void prefersDenyOverReject() {
             JsonObject params = buildOptionsParams("deny_once", "reject_once");
             JsonObject result = invokeFindDenyOption(params);
             assertNotNull(result);
@@ -260,7 +259,7 @@ class AcpClientTest {
         }
 
         @Test
-        void noDenyOption() throws Exception {
+        void noDenyOption() {
             JsonObject params = buildOptionsParams("allow");
             assertNull(invokeFindDenyOption(params));
         }
@@ -394,32 +393,32 @@ class AcpClientTest {
         private final AcpClient client = new TestableAcpClient();
 
         @Test
-        void launchMethod() throws Exception {
+        void launchMethod() {
             assertEquals("process launch", invokeGetStartupStep(exceptionFromMethod("launchProcess")));
         }
 
         @Test
-        void startMethod() throws Exception {
+        void startMethod() {
             assertEquals("transport start", invokeGetStartupStep(exceptionFromMethod("startTransport")));
         }
 
         @Test
-        void initializeMethod() throws Exception {
+        void initializeMethod() {
             assertEquals("initialization", invokeGetStartupStep(exceptionFromMethod("initializeConnection")));
         }
 
         @Test
-        void authenticateMethod() throws Exception {
+        void authenticateMethod() {
             assertEquals("authentication", invokeGetStartupStep(exceptionFromMethod("authenticateUser")));
         }
 
         @Test
-        void fetchModelsMethod() throws Exception {
+        void fetchModelsMethod() {
             assertEquals("model fetch", invokeGetStartupStep(exceptionFromMethod("fetchModelsFromServer")));
         }
 
         @Test
-        void emptyStackTrace() throws Exception {
+        void emptyStackTrace() {
             Exception e = new RuntimeException("test");
             e.setStackTrace(new StackTraceElement[0]);
             assertEquals("unknown step", invokeGetStartupStep(e));
@@ -893,7 +892,7 @@ class AcpClientTest {
     class CheckAuthentication {
 
         @Test
-        void returnsNullWhenSessionAlreadyCreated() throws Exception {
+        void returnsNullWhenSessionAlreadyCreated() {
             TestableAcpClient client = new TestableAcpClient();
             client.setHealthy(true);
             client.adoptSession("existing-session");
