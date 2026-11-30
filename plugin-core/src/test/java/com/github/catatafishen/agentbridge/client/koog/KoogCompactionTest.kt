@@ -101,6 +101,45 @@ class KoogCompactionTest {
     }
 
     @Test
+    fun `images over the byte budget are replaced oldest first, even when the window has room`() {
+        // ~1 MB of base64 per screenshot: far below the token window, but three of them break the 2 MB body budget.
+        val big = "A".repeat(1_000_000)
+        fun shot(id: String): List<Message> = listOf(
+            Message.Assistant(
+                listOf(MessagePart.Tool.Call(id = id, tool = "browser_take_screenshot", args = "{}")),
+                ResponseMetaInfo.Empty,
+            ),
+            Message.User(
+                listOf(MessagePart.Tool.Result(id = id, tool = "browser_take_screenshot", output = "shot")) +
+                    PromptText.toolImageParts("browser_take_screenshot", listOf(ToolImage(big, "image/png")), true),
+                meta,
+            ),
+        )
+
+        val messages = listOf(user("look around")) + (1..3).flatMap { shot("s$it") }
+
+        val out = KoogCompaction.compact(messages, 1_000_000, 0)
+
+        val attachments = out.messages.map { m -> m.parts.count { it is MessagePart.Attachment } }
+        assertEquals(2, attachments.sum(), "two 1 MB images fit in 2 MB, the third does not")
+        assertEquals(0, attachments[2], "the oldest image goes first")
+        assertEquals(1, out.shrunkResults)
+        assertEquals(0, out.droppedTurns)
+    }
+
+    @Test
+    fun `the newest image is kept even if it alone exceeds the byte budget`() {
+        val huge = Message.User(
+            PromptText.toolImageParts("t", listOf(ToolImage("A".repeat(3_000_000), "image/png")), true), meta,
+        )
+
+        val (out, cut) = KoogCompaction.capImageBytes(listOf(user("q"), huge), KoogCompaction.MAX_IMAGE_BYTES)
+
+        assertEquals(0, cut)
+        assertEquals(1, out.last().parts.count { it is MessagePart.Attachment })
+    }
+
+    @Test
     fun `old tool results are cut first and keep a visible marker`() {
         val messages = turn(1, 2_500) + turn(2, 100)
 

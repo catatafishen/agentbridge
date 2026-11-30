@@ -164,8 +164,14 @@ class KoogConversation(
      * the same cut is not repeated on every step.
      */
     private fun compactHistory(overheadChars: Long, onUpdate: (SessionUpdate) -> Unit) {
-        val window = contextWindow()?.takeIf { it > 0 } ?: return
-        val compacted = KoogCompaction.compact(history.toList(), window, overheadChars)
+        val window = contextWindow()?.takeIf { it > 0 }
+        val compacted = if (window != null) {
+            KoogCompaction.compact(history.toList(), window, overheadChars)
+        } else {
+            // No known window, but the image byte cap still applies: the provider's body limit does not depend on it.
+            val (capped, cut) = KoogCompaction.capImageBytes(history.toList(), KoogCompaction.MAX_IMAGE_BYTES)
+            KoogCompaction.Compacted(capped, cut, 0)
+        }
         if (!compacted.changed) return
         history.clear()
         history += compacted.messages
@@ -173,13 +179,13 @@ class KoogConversation(
             compacted.shrunkResults.takeIf { it > 0 }?.let { "$it old tool result(s) shortened" },
             compacted.droppedTurns.takeIf { it > 0 }?.let { "$it oldest exchange(s) dropped" },
         ).joinToString(", ")
-        log.info("Koog trimmed the conversation to fit a $window-token context window: $what")
+        log.info("Koog trimmed the conversation to fit a ${window ?: "unknown"}-token context window: $what")
         val before = lastContextUsed
         // The figure describes the history before the trim, so it must not be reported again for the trimmed one.
         lastContextUsed = null
         onUpdate(
             SessionUpdate.Banner(
-                compactionMessage(what, before, window),
+                compactionMessage(what, before, window ?: 0),
                 SessionUpdate.BannerLevel.WARNING,
                 SessionUpdate.ClearOn.NEXT_SUCCESS,
             )
