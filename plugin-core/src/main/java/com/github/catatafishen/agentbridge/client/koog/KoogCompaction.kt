@@ -58,28 +58,31 @@ object KoogCompaction {
     }
 
     /**
-     * Keeps the base64 image data in one request under [maxBytes], newest images first; older ones become a note.
+     * Keeps the base64 image data in one request under [maxBytes]; older images become a note, newest first kept.
      *
      * Needed besides the token budget: providers cap the request body size (Copilot answers HTTP 413), and a
      * screenshot is hundreds of kilobytes of base64 while costing only a few thousand tokens, so a screenshot loop
-     * hits the body limit long before the context window. The newest image is always kept: the model is about to
-     * look at it.
+     * hits the body limit long before the context window.
+     *
+     * The newest message that carries images is always kept whole, even when it alone is over the budget: it is the
+     * input the model is about to act on (a user's "compare these screenshots", or the images the last tool
+     * returned), and dropping part of it would change the task. Only images the model has already seen are evicted.
      */
     @JvmStatic
     fun capImageBytes(messages: List<Message>, maxBytes: Long): Pair<List<Message>, Int> {
-        var used = 0L
-        var kept = 0
+        val newest = messages.indexOfLast(::hasAttachment)
+        if (newest < 0) return messages to 0
+        var used = messages[newest].parts.filterIsInstance<MessagePart.Attachment>().sumOf(::attachmentBytes)
         var cut = 0
         val result = messages.toMutableList()
-        for (i in result.indices.reversed()) {
+        for (i in newest - 1 downTo 0) {
             val message = result[i]
-            if (message !is Message.User || message.parts.none { it is MessagePart.Attachment }) continue
+            if (message !is Message.User || !hasAttachment(message)) continue
             val parts = message.parts.reversed().map { part ->
                 if (part !is MessagePart.Attachment) return@map part
                 val bytes = attachmentBytes(part)
-                if (kept == 0 || used + bytes <= maxBytes) {
+                if (used + bytes <= maxBytes) {
                     used += bytes
-                    kept++
                     part
                 } else {
                     cut++
@@ -90,6 +93,8 @@ object KoogCompaction {
         }
         return (if (cut == 0) messages else result) to cut
     }
+
+    private fun hasAttachment(message: Message) = message.parts.any { it is MessagePart.Attachment }
 
     private fun attachmentBytes(part: MessagePart.Attachment): Long =
         when (val content = part.source.content) {

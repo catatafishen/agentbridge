@@ -71,8 +71,6 @@ class KoogConversation(
 
     private var pendingRestore: List<EntryData>? = null
 
-    val messageCount: Int get() = history.size
-
     /**
      * Seeds this new conversation from a stored one. The conversion happens at the start of the first turn,
      * when the tool list is known: a stored call is only kept if this agent has that tool.
@@ -106,7 +104,9 @@ class KoogConversation(
             compactHistory(overheadChars, onUpdate)
             val request = prompt("koog") {
                 system(system)
-                messages(history.toList())
+                // The model can change between turns; images stored while a vision model was selected must not
+                // reach one that rejects them. History keeps them, so switching back shows them again.
+                messages(PromptText.forModel(history.toList(), acceptsImages()))
             }
             val frames = mutableListOf<StreamFrame>()
             streamer.stream(request, descriptors).collect { frame ->
@@ -467,6 +467,26 @@ object PromptText {
         images.isEmpty() -> null
         !acceptsImages -> "\n[${images.size} image(s) not shown: the selected model does not accept images]"
         else -> null
+    }
+
+    /** Stands in for a stored image when the selected model does not accept images. */
+    const val IMAGE_NOT_SHOWN = "[image not shown: the selected model does not accept images]"
+
+    /**
+     * The history as it may be sent to the current model: unchanged when it accepts images, otherwise every
+     * attachment replaced by [IMAGE_NOT_SHOWN]. Applied to a copy per request, so the stored history keeps its images.
+     */
+    @JvmStatic
+    fun forModel(messages: List<Message>, acceptsImages: Boolean): List<Message> {
+        if (acceptsImages || messages.none { m -> m.parts.any { it is MessagePart.Attachment } }) return messages
+        return messages.map { message ->
+            if (message !is Message.User || message.parts.none { it is MessagePart.Attachment }) message
+            else message.copy(parts = message.parts.map {
+                if (it is MessagePart.Attachment) MessagePart.Text(
+                    IMAGE_NOT_SHOWN
+                ) else it
+            })
+        }
     }
 
     private fun describe(block: ContentBlock): String? = when (block) {
