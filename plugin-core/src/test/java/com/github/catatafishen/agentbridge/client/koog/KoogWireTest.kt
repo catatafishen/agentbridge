@@ -20,7 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 class KoogWireTest {
 
-    private class Seen(val method: String, val path: String, val headers: Map<String, String>, val body: JsonObject)
+    private class Seen(val path: String, val headers: Map<String, String>, val body: JsonObject)
 
     private val seen = CopyOnWriteArrayList<Seen>()
     private var server: HttpServer? = null
@@ -50,7 +50,7 @@ class KoogWireTest {
         s.createContext("/") { ex ->
             val body = JsonParser.parseString(ex.requestBody.readBytes().decodeToString()).asJsonObject
             seen += Seen(
-                ex.requestMethod, ex.requestURI.path,
+                ex.requestURI.path,
                 ex.requestHeaders.entries.associate { it.key.lowercase() to it.value.joinToString(",") }, body,
             )
             val (status, payload) = replies[minOf(seen.size - 1, replies.size - 1)]
@@ -257,6 +257,34 @@ class KoogWireTest {
         val lastRole = seen[1].body.getAsJsonArray("messages").last().asJsonObject.get("role").asString
         assertEquals("user", lastRole)
         assertEquals(listOf("user", "agent"), seen.map { it.headers["x-initiator"] })
+    }
+
+    @Test
+    fun `an image stored under a vision model is replaced by a note after switching to a non-vision model`() {
+        val base = serve(listOf(200 to toolCall, 200 to answer, 200 to answer))
+        val executor = KoogProviders.createExecutor(KoogProviderKind.COPILOT, null, "t", "ua", base)
+        val imageBackend = object : ToolBackend {
+            override fun instructions() = ""
+            override fun listTools() = listOf(spec)
+            override fun call(name: String, arguments: JsonObject, toolUseId: String?) =
+                ToolOutcome("[image: a.png]", false, listOf(ToolImage("QUJD", "image/png")))
+        }
+        var vision = true
+        val conv = KoogConversation(
+            ExecutorStreamer(executor, KoogProviders.toLLModel(KoogModelChoice("test-model", "Test", 128000, 4096))),
+            imageBackend,
+            systemPrompt = { "SYS" },
+            acceptsImages = { vision },
+        )
+
+        runTurn(conv)
+        vision = false
+        runTurn(conv)
+
+        fun hasImage(i: Int) = seen[i].body.toString().contains("image_url")
+        assertTrue(hasImage(1), "the vision model saw the screenshot")
+        assertFalse(hasImage(2), "the non-vision model is not sent it")
+        assertTrue(seen[2].body.toString().contains(PromptText.IMAGE_NOT_SHOWN))
     }
 
     @Test

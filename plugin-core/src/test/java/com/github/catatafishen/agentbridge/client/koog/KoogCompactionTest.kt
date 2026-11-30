@@ -140,6 +140,30 @@ class KoogCompactionTest {
     }
 
     @Test
+    fun `the images of the newest message are all kept, older ones go first`() {
+        // A user's "compare these" with two 1.1 MB images: together over the 2 MB budget, but both are the task.
+        val img = "A".repeat(1_100_000)
+        val old = Message.User(
+            PromptText.toolImageParts("t", listOf(ToolImage(img, "image/png")), true), meta,
+        )
+        val prompt = Message.User(
+            listOf(MessagePart.Text("compare these")) +
+                PromptText.toolImageParts("t", listOf(ToolImage(img, "image/png"), ToolImage(img, "image/png")), true)
+                    .filterIsInstance<MessagePart.Attachment>(),
+            meta,
+        )
+
+        val (out, cut) = KoogCompaction.capImageBytes(
+            listOf(old, assistant("ok"), prompt),
+            KoogCompaction.MAX_IMAGE_BYTES
+        )
+
+        assertEquals(1, cut)
+        assertEquals(0, out[0].parts.count { it is MessagePart.Attachment }, "the already-seen image goes")
+        assertEquals(2, out[2].parts.count { it is MessagePart.Attachment }, "the current prompt keeps both")
+    }
+
+    @Test
     fun `old tool results are cut first and keep a visible marker`() {
         val messages = turn(1, 2_500) + turn(2, 100)
 
