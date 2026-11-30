@@ -1,6 +1,8 @@
 package com.github.catatafishen.agentbridge.psi.tools.file;
 
 import com.github.catatafishen.agentbridge.psi.FileAccessTracker;
+import com.github.catatafishen.agentbridge.psi.ToolImage;
+import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.github.catatafishen.agentbridge.psi.ToolUtils;
 import com.github.catatafishen.agentbridge.ui.renderers.ReadFileRenderer;
 import com.google.gson.JsonObject;
@@ -15,6 +17,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Reads a file via IntelliJ's editor buffer.
@@ -42,7 +45,9 @@ public class ReadFileTool extends FileTool {
 
     @Override
     public @NotNull String description() {
-        return "Read a file via IntelliJ's editor buffer -- always returns the current in-memory content";
+        return "Read a file via IntelliJ's editor buffer -- always returns the current in-memory content. "
+            + "Image files (" + ImageFiles.SUPPORTED_EXTENSIONS + ", up to " + ImageFiles.MAX_BYTES / (1024 * 1024)
+            + " MB) are returned as images that vision-capable models can see; line parameters are ignored for them.";
     }
 
     @Override
@@ -75,9 +80,7 @@ public class ReadFileTool extends FileTool {
     private String validateInput(@NotNull JsonObject args) {
         if (!args.has("path") || args.get("path").isJsonNull())
             return ToolUtils.ERROR_PATH_REQUIRED;
-        String lineParamError = validateLineParams(args);
-        if (lineParamError != null) return lineParamError;
-        return null;
+        return validateLineParams(args);
     }
 
     private record FileReadResult(String error, String text, int startLine, int endLine) {
@@ -106,6 +109,36 @@ public class ReadFileTool extends FileTool {
      */
     private int getLineParam(@NotNull JsonObject args, String paramName) {
         return isUnsetLineParam(args, paramName) ? 0 : args.get(paramName).getAsInt();
+    }
+
+    @Override
+    protected @NotNull ToolResult executeForResult(@NotNull JsonObject args) {
+        if (args.has("path") && !args.get("path").isJsonNull()) {
+            String pathStr = args.get("path").getAsString();
+            String mimeType = ImageFiles.mimeTypeOf(pathStr);
+            if (mimeType != null) return readImage(pathStr, mimeType);
+        }
+        return ToolResult.of(execute(args));
+    }
+
+    /**
+     * Returns an image file as an MCP image item, so a vision-capable model can see it. Decoding it as
+     * text would only give the model unreadable bytes.
+     */
+    private @NotNull ToolResult readImage(@NotNull String pathStr, @NotNull String mimeType) {
+        VirtualFile vf = ReadAction.nonBlocking(() -> resolveVirtualFile(pathStr)).executeSynchronously();
+        if (vf == null) return ToolResult.error(ToolUtils.ERROR_FILE_NOT_FOUND + pathStr);
+        String sizeError = ImageFiles.checkSize(vf.getLength());
+        if (sizeError != null) return ToolResult.error(sizeError);
+        byte[] bytes;
+        try {
+            bytes = vf.contentsToByteArray();
+        } catch (IOException e) {
+            return ToolResult.error("Error reading file: " + e.getMessage());
+        }
+        FileAccessTracker.recordRead(project, pathStr);
+        return ToolResult.success(ImageFiles.describe(pathStr, mimeType, bytes.length))
+            .withImages(List.of(ToolImage.of(bytes, mimeType)));
     }
 
     @Override
