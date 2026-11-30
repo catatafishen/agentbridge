@@ -45,7 +45,10 @@ IntelliJ-specific explore agent and require it to use these tools.
   `master` is the local branch and may be behind; `git_branch` never fetches.
 - Use [conventional commits](https://www.conventionalcommits.org/): `feat`, `fix`, `refactor`, `docs`, `chore`, `test`.
   Commit messages explain why, for `git blame`. Group related changes in one commit; unrelated changes get their own.
-- Rebase onto master; no merge commits.
+- Rebase onto master; no merge commits. `master` requires linear history, so a PR whose branch contains a merge
+  commit cannot be merged. This includes resolving a PR's conflicts: never merge `master` into a PR branch (not even
+  a contributor's fork branch to avoid a force push). Rebase it onto `origin/master`, resolve the conflicts per commit,
+  and force-push.
 - **Do not fan out branches.** While an earlier PR from this session is unmerged, add follow-up commits to its branch
   instead of opening a parallel one, unless the human asks otherwise. Never open a second branch on a file another open
   PR of yours changes. When you extend a PR, update its title and description.
