@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.client.koog
 
+import ai.koog.prompt.message.AttachmentContent
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 
@@ -34,6 +35,12 @@ object KoogCompaction {
     /** An attachment has no text to count; this stands in for what an image costs. */
     private const val ATTACHMENT_CHARS = 2_000
 
+    /**
+     * Base64 image data one request may carry. Copilot does not document its body limit; a handful of
+     * screenshots in the low megabytes was already rejected with HTTP 413, so stay well below that.
+     */
+    const val MAX_IMAGE_BYTES = 2L * 1024 * 1024
+
     data class Compacted(val messages: List<Message>, val shrunkResults: Int, val droppedTurns: Int) {
         val changed: Boolean get() = shrunkResults > 0 || droppedTurns > 0
     }
@@ -44,6 +51,54 @@ object KoogCompaction {
      */
     @JvmStatic
     fun compact(messages: List<Message>, windowTokens: Long, overheadChars: Long): Compacted {
+        val (capped, imagesCut) = capImageBytes(messages, MAX_IMAGE_BYTES)
+        val inner = compactTokens(capped, windowTokens, overheadChars)
+        if (imagesCut == 0) return inner
+        return inner.copy(shrunkResults = inner.shrunkResults + imagesCut)
+    }
+
+    /**
+     * Keeps the base64 image data in one request under [maxBytes], newest images first; older ones become a note.
+     *
+     * Needed besides the token budget: providers cap the request body size (Copilot answers HTTP 413), and a
+     * screenshot is hundreds of kilobytes of base64 while costing only a few thousand tokens, so a screenshot loop
+     * hits the body limit long before the context window. The newest image is always kept: the model is about to
+     * look at it.
+     */
+    @JvmStatic
+    fun capImageBytes(messages: List<Message>, maxBytes: Long): Pair<List<Message>, Int> {
+        var used = 0L
+        var kept = 0
+        var cut = 0
+        val result = messages.toMutableList()
+        for (i in result.indices.reversed()) {
+            val message = result[i]
+            if (message !is Message.User || message.parts.none { it is MessagePart.Attachment }) continue
+            val parts = message.parts.reversed().map { part ->
+                if (part !is MessagePart.Attachment) return@map part
+                val bytes = attachmentBytes(part)
+                if (kept == 0 || used + bytes <= maxBytes) {
+                    used += bytes
+                    kept++
+                    part
+                } else {
+                    cut++
+                    MessagePart.Text(IMAGE_OMITTED)
+                }
+            }.reversed()
+            if (parts != message.parts) result[i] = message.copy(parts = parts)
+        }
+        return (if (cut == 0) messages else result) to cut
+    }
+
+    private fun attachmentBytes(part: MessagePart.Attachment): Long =
+        when (val content = part.source.content) {
+            is AttachmentContent.Binary.Base64 -> content.asBase64().length.toLong()
+            is AttachmentContent.Binary -> content.asBytes().size * 4L / 3
+            else -> ATTACHMENT_CHARS.toLong()
+        }
+
+    private fun compactTokens(messages: List<Message>, windowTokens: Long, overheadChars: Long): Compacted {
         val window = windowTokens * CHARS_PER_TOKEN
         val sizes = messages.map(::sizeOf).toMutableList()
         var total = overheadChars + sizes.sum()
