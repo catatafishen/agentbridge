@@ -3,9 +3,12 @@ package com.github.catatafishen.agentbridge.psi;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
+import java.util.Objects;
+
 /**
- * Structured result from a tool execution, carrying both the text content and an explicit
- * {@link #isError()} flag.
+ * Structured result from a tool execution, carrying the text content, an explicit
+ * {@link #isError()} flag, and any images the tool returns.
  *
  * <p>Replaces the previous convention of inferring errors from {@code resultText.startsWith("Error")},
  * which was fragile and broke whenever text was prepended to the content (e.g., usage warnings
@@ -18,9 +21,18 @@ import org.jetbrains.annotations.Nullable;
  *   <li>{@link #of(String)} — legacy boundary: wraps a raw string result by inferring
  *       {@code isError} from {@link ToolError#isError(String)} (use only at the
  *       {@code execute(JsonObject)} → {@code execute(JsonObject, String)} boundary)</li>
+ *   <li>{@link #withImages(List)} — attaches images, sent to the agent as MCP {@code image} items</li>
  * </ul>
  */
-public record ToolResult(@Nullable String content, boolean isError) {
+public record ToolResult(@Nullable String content, boolean isError, @NotNull List<ToolImage> images) {
+
+    public ToolResult {
+        images = List.copyOf(images);
+    }
+
+    public ToolResult(@Nullable String content, boolean isError) {
+        this(content, isError, List.of());
+    }
 
     /**
      * Creates a successful result. Content may be null if the tool has no output.
@@ -49,15 +61,20 @@ public record ToolResult(@Nullable String content, boolean isError) {
      * Returns the content, or an empty string if {@code content} is null.
      */
     public @NotNull String contentOrEmpty() {
-        return java.util.Objects.requireNonNullElse(content, "");
+        return Objects.requireNonNullElse(content, "");
     }
 
     /**
-     * Returns a new {@code ToolResult} with the same {@code isError} flag and the given suffix
-     * appended to the content. If the suffix is null or empty, returns {@code this}.
+     * Returns a copy with the given images attached; the text and error flag are unchanged.
      */
-    public @NotNull ToolResult withAppended(@Nullable String suffix) {
-        if (suffix == null || suffix.isEmpty()) return this;
-        return new ToolResult(content != null ? content + suffix : suffix, isError);
+    public @NotNull ToolResult withImages(@NotNull List<ToolImage> newImages) {
+        return new ToolResult(content, isError, newImages);
+    }
+
+    /**
+     * Returns a copy with the given text; the error flag and images are unchanged.
+     */
+    public @NotNull ToolResult withContent(@Nullable String newContent) {
+        return new ToolResult(newContent, isError, images);
     }
 }

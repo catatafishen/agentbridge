@@ -10,6 +10,7 @@ import com.github.catatafishen.agentbridge.memory.store.MemoryStore;
 import com.github.catatafishen.agentbridge.psi.McpErrorCode;
 import com.github.catatafishen.agentbridge.psi.PsiBridgeService;
 import com.github.catatafishen.agentbridge.psi.ToolError;
+import com.github.catatafishen.agentbridge.psi.ToolImage;
 import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.github.catatafishen.agentbridge.psi.ToolTimeoutDialog;
 import com.github.catatafishen.agentbridge.psi.review.AgentEditSession;
@@ -669,11 +670,27 @@ public final class McpProtocolHandler {
     }
 
     static JsonObject buildToolResult(JsonObject msg, @Nullable String text, boolean isError) {
+        return buildToolResult(msg, text, isError, List.of());
+    }
+
+    /**
+     * Builds a {@code tools/call} result: one {@code text} item, then one {@code image} item per image
+     * (MCP spec: {@code {"type":"image","data":<base64>,"mimeType":...}}).
+     */
+    static JsonObject buildToolResult(JsonObject msg, @Nullable String text, boolean isError,
+                                      @NotNull List<ToolImage> images) {
         JsonObject content = new JsonObject();
         content.addProperty("type", "text");
         content.addProperty("text", text != null ? text : "");
         JsonArray contentArray = new JsonArray();
         contentArray.add(content);
+        for (ToolImage image : images) {
+            JsonObject imageItem = new JsonObject();
+            imageItem.addProperty("type", "image");
+            imageItem.addProperty("data", image.base64Data());
+            imageItem.addProperty("mimeType", image.mimeType());
+            contentArray.add(imageItem);
+        }
         JsonObject result = new JsonObject();
         result.add("content", contentArray);
         result.addProperty("isError", isError);
@@ -784,7 +801,7 @@ public final class McpProtocolHandler {
                 inputJson, fullResult, durationMs, !isError,
                 isError ? resultText : null, kind, hookStages));
 
-            return buildToolResult(msg, fullResult, isError);
+            return buildToolResult(msg, fullResult, isError, toolCallResult.images());
         } catch (Exception e) {
             LOG.warn("[MCP] tool error: " + toolName, e);
 
