@@ -1,9 +1,7 @@
 package com.github.catatafishen.agentbridge.client.koog
 
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
+import com.github.catatafishen.agentbridge.psi.ToolImage
+import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class McpToolBackendParsingTest {
@@ -68,7 +66,8 @@ class McpToolBackendParsingTest {
 
     @Test
     fun `a tool level error keeps its text and is flagged`() {
-        val json = """{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Error: nope"}],"isError":true}}"""
+        val json =
+            """{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Error: nope"}],"isError":true}}"""
 
         val outcome = McpToolBackend.parseToolResult(json)
 
@@ -87,11 +86,24 @@ class McpToolBackendParsingTest {
     }
 
     @Test
-    fun `non text content blocks are ignored`() {
+    fun `image items become images next to the text`() {
         val json = """{"jsonrpc":"2.0","id":3,"result":{"content":[
-            {"type":"image","data":"abc"},{"type":"text","text":"caption"}]}}"""
+            {"type":"image","data":"abc","mimeType":"image/png"},{"type":"text","text":"caption"}]}}"""
 
-        assertEquals("caption", McpToolBackend.parseToolResult(json).text)
+        val outcome = McpToolBackend.parseToolResult(json)
+
+        assertEquals("caption", outcome.text)
+        assertEquals(listOf(ToolImage("abc", "image/png")), outcome.images)
+    }
+
+    @Test
+    fun `image items without data or with a non image type are dropped`() {
+        val json = """{"jsonrpc":"2.0","id":3,"result":{"content":[
+            {"type":"image","mimeType":"image/png"},
+            {"type":"image","data":"abc","mimeType":"application/pdf"},
+            {"type":"image","data":"abc"}]}}"""
+
+        assertTrue(McpToolBackend.parseToolResult(json).images.isEmpty())
     }
 
     @Test

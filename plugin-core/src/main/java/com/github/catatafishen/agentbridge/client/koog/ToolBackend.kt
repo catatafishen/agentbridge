@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.client.koog
 
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy
+import com.github.catatafishen.agentbridge.psi.ToolImage
 import com.github.catatafishen.agentbridge.services.McpProtocolHandler
 import com.github.catatafishen.agentbridge.services.ToolRegistry
 import com.google.gson.JsonArray
@@ -9,8 +10,10 @@ import com.google.gson.JsonParser
 import com.intellij.openapi.project.Project
 import java.util.concurrent.atomic.AtomicLong
 
-/** The result of one tool call: the text the model sees, and whether it is an error. */
-data class ToolOutcome(val text: String, val isError: Boolean)
+/**
+ * The result of one tool call: the text the model sees, whether it is an error, and any images the tool returned.
+ */
+data class ToolOutcome(val text: String, val isError: Boolean, val images: List<ToolImage> = emptyList())
 
 /**
  * Where the Koog agent gets its tools and system instructions from, and where tool calls go.
@@ -133,6 +136,7 @@ class McpToolBackend(
         /**
          * Reads a `tools/call` response. A JSON-RPC level error (unknown or disabled tool, bad
          * arguments) and a tool-level `isError` both become an error outcome the model can react to.
+         * `image` items (MCP: `{"type":"image","data":<base64>,"mimeType":...}`) are kept as images.
          */
         @JvmStatic
         fun parseToolResult(responseJson: String): ToolOutcome {
@@ -143,14 +147,25 @@ class McpToolBackend(
             }
             val result = response.get("result")?.takeIf { it.isJsonObject }?.asJsonObject
                 ?: return ToolOutcome("Error: tool call returned no result", true)
-            val text = result.get("content")?.takeIf { it.isJsonArray }?.asJsonArray
+            val items = result.get("content")?.takeIf { it.isJsonArray }?.asJsonArray
                 ?.mapNotNull { it.takeIf { c -> c.isJsonObject }?.asJsonObject }
-                ?.filter { it.get("type")?.asString == "text" }
-                ?.joinToString("\n") { it.get("text")?.takeIf { t -> t.isJsonPrimitive }?.asString.orEmpty() }
                 .orEmpty()
+            val text = items
+                .filter { stringOf(it, "type") == "text" }
+                .joinToString("\n") { stringOf(it, "text").orEmpty() }
+            val images = items
+                .filter { stringOf(it, "type") == "image" }
+                .mapNotNull { item ->
+                    val data = stringOf(item, "data")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val mime = stringOf(item, "mimeType")?.takeIf { it.startsWith("image/") } ?: return@mapNotNull null
+                    ToolImage(data, mime)
+                }
             val isError = result.get("isError")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
-            return ToolOutcome(text, isError)
+            return ToolOutcome(text, isError, images)
         }
+
+        private fun stringOf(obj: JsonObject, key: String): String? =
+            obj.get(key)?.takeIf { it.isJsonPrimitive }?.asString
 
         private fun resultOf(responseJson: String): JsonObject {
             val response = JsonParser.parseString(responseJson).asJsonObject
