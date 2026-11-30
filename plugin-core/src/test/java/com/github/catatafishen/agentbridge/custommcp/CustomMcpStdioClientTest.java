@@ -46,8 +46,8 @@ class CustomMcpStdioClientTest {
             client.initialize();
 
             // initialize used id 1, so the first tool call is id 2, the next id 3
-            assertEquals("reply-2", client.callTool("t", new JsonObject()));
-            assertEquals("reply-3", client.callTool("t", new JsonObject()));
+            assertEquals("reply-2", client.callTool("t", new JsonObject()).contentOrEmpty());
+            assertEquals("reply-3", client.callTool("t", new JsonObject()).contentOrEmpty());
         }
     }
 }

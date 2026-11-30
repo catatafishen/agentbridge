@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.custommcp;
 
+import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -123,25 +124,16 @@ public final class CustomMcpStdioClient implements AutoCloseable, McpToolCaller 
      */
     @Override
     @NotNull
-    public String callTool(@NotNull String toolName, @NotNull JsonObject arguments) {
+    public ToolResult callTool(@NotNull String toolName, @NotNull JsonObject arguments) {
         try {
             JsonObject params = new JsonObject();
             params.addProperty("name", toolName);
             params.add("arguments", arguments);
 
-            JsonObject response = sendRequest("tools/call", params);
-            if (response.has("error")) {
-                return "Error from MCP server: " + CustomMcpClient.errorMessage(response);
-            }
-            if (!response.has("result")) return "";
-
-            JsonObject result = response.getAsJsonObject("result");
-            boolean isError = result.has("isError") && result.get("isError").getAsBoolean();
-            String text = CustomMcpClient.extractTextContent(result);
-            return isError ? "Error: " + text : text;
+            return CustomMcpResults.fromResponse(sendRequest("tools/call", params));
         } catch (IOException e) {
             LOG.warn("Failed to call tool '" + toolName + "' on stdio server " + command, e);
-            return "Failed to call tool on " + command + ": " + e.getMessage();
+            return ToolResult.error("Error: failed to call tool on " + command + ": " + e.getMessage());
         }
     }
 

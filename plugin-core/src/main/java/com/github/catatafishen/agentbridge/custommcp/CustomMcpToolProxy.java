@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.custommcp;
 
+import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.github.catatafishen.agentbridge.services.ToolDefinition;
 import com.github.catatafishen.agentbridge.services.ToolRegistry;
 import com.google.gson.JsonObject;
@@ -83,8 +84,17 @@ public final class CustomMcpToolProxy implements ToolDefinition {
         return true;
     }
 
+    /**
+     * Text-only view of the call, for callers of the String contract. The agent path goes through
+     * {@link #execute(JsonObject, String)}, which keeps the server's images.
+     */
     @Override
     public @NotNull String execute(@NotNull JsonObject args) {
+        return client.callTool(originalToolName, args).contentOrEmpty();
+    }
+
+    @Override
+    public @NotNull ToolResult execute(@NotNull JsonObject args, @Nullable String argumentsHash) {
         return client.callTool(originalToolName, args);
     }
 }
