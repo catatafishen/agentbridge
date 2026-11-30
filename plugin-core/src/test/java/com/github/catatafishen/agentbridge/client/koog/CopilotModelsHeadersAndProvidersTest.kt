@@ -2,10 +2,7 @@ package com.github.catatafishen.agentbridge.client.koog
 
 import ai.koog.http.client.KoogHttpClientException
 import ai.koog.prompt.llm.LLMCapability
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
@@ -157,14 +154,36 @@ class CopilotModelsHeadersAndProvidersTest {
     inner class Headers {
         @Test
         fun `a request ending in a user message is a user turn`() {
-            assertEquals("user", CopilotHeaders.initiator("""{"messages":[{"role":"system"},{"role":"user","content":"hi"}]}"""))
+            assertEquals(
+                "user",
+                CopilotHeaders.initiator("""{"messages":[{"role":"system"},{"role":"user","content":"hi"}]}""")
+            )
         }
 
         @Test
         fun `a request continuing after a tool result is an agent turn`() {
-            val body = """{"messages":[{"role":"user"},{"role":"assistant","tool_calls":[]},{"role":"tool","content":"x"}]}"""
+            val body =
+                """{"messages":[{"role":"user"},{"role":"assistant","tool_calls":[]},{"role":"tool","content":"x"}]}"""
 
             assertEquals("agent", CopilotHeaders.initiator(body))
+        }
+
+        @Test
+        fun `a user message carrying a tool's images is an agent turn`() {
+            val body =
+                """{"messages":[{"role":"user"},{"role":"assistant","tool_calls":[]},{"role":"tool","content":"x"},
+                {"role":"user","content":[{"type":"text","text":"${PromptText.TOOL_IMAGES_MARKER} read_file]"},
+                {"type":"image_url","image_url":{"url":"data:image/png;base64,QUJD"}}]}]}"""
+
+            assertEquals("agent", CopilotHeaders.initiator(body))
+        }
+
+        @Test
+        fun `a person's prompt with an attached image is still a user turn`() {
+            val body = """{"messages":[{"role":"user","content":[{"type":"text","text":"what is this"},
+                {"type":"image_url","image_url":{"url":"data:image/png;base64,QUJD"}}]}]}"""
+
+            assertEquals("user", CopilotHeaders.initiator(body))
         }
 
         @Test
@@ -212,7 +231,12 @@ class CopilotModelsHeadersAndProvidersTest {
         fun `the session exchange and the model list use the same identity as chat`() {
             val identity = CopilotHeaders.identity("AgentBridge/1.0", "IntelliJ-IDEA/2026.1")
 
-            assertTrue(CopilotHeaders.fixed("AgentBridge/1.0", "IntelliJ-IDEA/2026.1").entries.containsAll(identity.entries))
+            assertTrue(
+                CopilotHeaders.fixed(
+                    "AgentBridge/1.0",
+                    "IntelliJ-IDEA/2026.1"
+                ).entries.containsAll(identity.entries)
+            )
         }
 
         @Test
@@ -231,8 +255,14 @@ class CopilotModelsHeadersAndProvidersTest {
     inner class OpenAiEndpoints {
         @Test
         fun `blank input means the OpenAI default`() {
-            assertEquals(KoogProviders.Endpoint("https://api.openai.com", "v1/chat/completions"), KoogProviders.openAiEndpoint(""))
-            assertEquals(KoogProviders.Endpoint("https://api.openai.com", "v1/chat/completions"), KoogProviders.openAiEndpoint(null))
+            assertEquals(
+                KoogProviders.Endpoint("https://api.openai.com", "v1/chat/completions"),
+                KoogProviders.openAiEndpoint("")
+            )
+            assertEquals(
+                KoogProviders.Endpoint("https://api.openai.com", "v1/chat/completions"),
+                KoogProviders.openAiEndpoint(null)
+            )
         }
 
         @Test

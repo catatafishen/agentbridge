@@ -11,7 +11,8 @@ import ai.koog.prompt.message.MessagePart
  * depends on. Instead the cheapest thing that is certain not to corrupt the history goes first, and the user is told.
  *
  * 1. Old tool results (usually whole files and command output, by far the biggest part) are cut to a short head with a
- *    visible marker, oldest first. The result of the latest step is left alone: the model is about to read it.
+ *    visible marker, oldest first, and images tools returned with them are replaced by a note. The result of the
+ *    latest step is left alone: the model is about to read it.
  * 2. If that is not enough, whole turns are dropped, oldest first, never the latest one. A turn is a user prompt and
  *    everything after it, so a tool call is never separated from its result.
  *
@@ -83,11 +84,15 @@ object KoogCompaction {
 
     private fun hasToolResult(message: Message) = message.parts.any { it is MessagePart.Tool.Result }
 
-    /** Returns the message with its long results cut, and how many were cut. */
+    /** Returns the message with its long results cut and its images replaced by a note, and how many were cut. */
     private fun shrink(message: Message.User): Pair<Message.User, Int> {
         var cut = 0
         val parts = message.parts.map { part ->
-            if (part is MessagePart.Tool.Result && part.output.length > KEPT_RESULT_CHARS + MARKER_SLACK) {
+            if (part is MessagePart.Attachment) {
+                // Images a tool returned travel with its results; an old one costs as much as a long text.
+                cut++
+                MessagePart.Text(IMAGE_OMITTED)
+            } else if (part is MessagePart.Tool.Result && part.output.length > KEPT_RESULT_CHARS + MARKER_SLACK) {
                 cut++
                 val omitted = part.output.length - KEPT_RESULT_CHARS
                 MessagePart.Tool.Result(
@@ -104,6 +109,9 @@ object KoogCompaction {
 
     /** Cutting a result that is barely longer than what is kept would save nothing, since the marker is added. */
     private const val MARKER_SLACK = 100
+
+    /** Stands in for an image removed from an old tool result. */
+    const val IMAGE_OMITTED = "[image omitted to fit the model's context window]"
 
     @JvmStatic
     fun sizeOf(message: Message): Long = message.parts.sumOf { part ->

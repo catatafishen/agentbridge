@@ -2,16 +2,13 @@ package com.github.catatafishen.agentbridge.client.koog
 
 import ai.koog.prompt.llm.LLMCapability
 import com.github.catatafishen.agentbridge.model.ContentBlock
+import com.github.catatafishen.agentbridge.psi.ToolImage
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
@@ -88,7 +85,8 @@ class KoogWireTest {
     @Test
     fun `Copilot requests go to chat completions with the Copilot headers`() {
         val base = serve(listOf(200 to toolCall, 200 to answer))
-        val executor = KoogProviders.createExecutor(KoogProviderKind.COPILOT, null, "gho_secret", "AgentBridge/test", base)
+        val executor =
+            KoogProviders.createExecutor(KoogProviderKind.COPILOT, null, "gho_secret", "AgentBridge/test", base)
 
         val result = runTurn(conversation(executor))
 
@@ -102,7 +100,10 @@ class KoogWireTest {
         assertEquals("conversation-edits", first.headers["openai-intent"])
         assertEquals("test-model", first.body.get("model").asString)
         assertTrue(first.body.get("stream").asBoolean)
-        assertEquals("read_file", first.body.getAsJsonArray("tools")[0].asJsonObject.getAsJsonObject("function").get("name").asString)
+        assertEquals(
+            "read_file",
+            first.body.getAsJsonArray("tools")[0].asJsonObject.getAsJsonObject("function").get("name").asString
+        )
     }
 
     @Test
@@ -120,7 +121,13 @@ class KoogWireTest {
             val updates = mutableListOf<com.github.catatafishen.agentbridge.model.SessionUpdate>()
 
             for (kind in KoogProviderKind.entries) {
-                val executor = KoogProviders.createExecutor(kind, if (kind == KoogProviderKind.COPILOT) null else base, "t", "ua", base)
+                val executor = KoogProviders.createExecutor(
+                    kind,
+                    if (kind == KoogProviderKind.COPILOT) null else base,
+                    "t",
+                    "ua",
+                    base
+                )
                 updates.clear()
                 runBlocking { conversation(executor).runTurn(listOf(ContentBlock.Text("go"))) { updates += it } }
 
@@ -206,6 +213,30 @@ class KoogWireTest {
     }
 
     @Test
+    fun `a tool follow-up carrying a tool's image is still an agent turn`() {
+        val base = serve(listOf(200 to toolCall, 200 to answer))
+        val executor = KoogProviders.createExecutor(KoogProviderKind.COPILOT, null, "t", "ua", base)
+        val imageBackend = object : ToolBackend {
+            override fun instructions() = ""
+            override fun listTools() = listOf(spec)
+            override fun call(name: String, arguments: JsonObject, toolUseId: String?) =
+                ToolOutcome("[image: a.png]", false, listOf(ToolImage("QUJD", "image/png")))
+        }
+        val conv = KoogConversation(
+            ExecutorStreamer(executor, KoogProviders.toLLModel(KoogModelChoice("test-model", "Test", 128000, 4096))),
+            imageBackend,
+            systemPrompt = { "SYS" },
+        )
+
+        runTurn(conv)
+
+        // Koog sends the image as a trailing user message; the request is still the automated follow-up.
+        val lastRole = seen[1].body.getAsJsonArray("messages").last().asJsonObject.get("role").asString
+        assertEquals("user", lastRole)
+        assertEquals(listOf("user", "agent"), seen.map { it.headers["x-initiator"] })
+    }
+
+    @Test
     fun `a chosen reasoning effort goes out as reasoning_effort in the request body`() {
         val base = serve(listOf(200 to answer))
         val executor = KoogProviders.createExecutor(KoogProviderKind.COPILOT, null, "t", "ua", base)
@@ -253,8 +284,14 @@ class KoogWireTest {
 
     @Test
     fun `a model the catalog says cannot see images is not given the capability`() {
-        assertFalse(KoogProviders.toLLModel(KoogModelChoice("a", "A", supportsVision = false)).supports(LLMCapability.Vision.Image))
-        assertTrue(KoogProviders.toLLModel(KoogModelChoice("b", "B", supportsVision = true)).supports(LLMCapability.Vision.Image))
+        assertFalse(
+            KoogProviders.toLLModel(KoogModelChoice("a", "A", supportsVision = false))
+                .supports(LLMCapability.Vision.Image)
+        )
+        assertTrue(
+            KoogProviders.toLLModel(KoogModelChoice("b", "B", supportsVision = true))
+                .supports(LLMCapability.Vision.Image)
+        )
         assertTrue(KoogProviders.toLLModel(KoogModelChoice("c", "C")).supports(LLMCapability.Vision.Image))
     }
 

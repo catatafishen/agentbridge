@@ -446,8 +446,14 @@ object PromptText {
         if (!acceptsImages || images.isEmpty()) return emptyList()
         val attachments = images.mapNotNull { imageAttachment(it.base64Data(), it.mimeType()) }
         if (attachments.isEmpty()) return emptyList()
-        return listOf(MessagePart.Text("[image(s) returned by $toolName]")) + attachments
+        return listOf(MessagePart.Text("$TOOL_IMAGES_MARKER $toolName]")) + attachments
     }
+
+    /**
+     * Opens the user message that carries tool images. It marks the message as part of the tool loop, so the Copilot
+     * initiator header still says `agent` although the message is sent with the `user` role.
+     */
+    const val TOOL_IMAGES_MARKER = "[image(s) returned by"
 
     /** The note appended to a tool result whose images were not sent, or null when nothing was dropped. */
     @JvmStatic
