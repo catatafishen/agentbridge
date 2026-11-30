@@ -126,7 +126,7 @@ public class ReadFileTool extends FileTool {
      * text would only give the model unreadable bytes.
      */
     private @NotNull ToolResult readImage(@NotNull String pathStr, @NotNull String mimeType) {
-        VirtualFile vf = ReadAction.nonBlocking(() -> resolveVirtualFile(pathStr)).executeSynchronously();
+        VirtualFile vf = refreshAndFindVirtualFile(pathStr);
         if (vf == null) return ToolResult.error(ToolUtils.ERROR_FILE_NOT_FOUND + pathStr);
         String sizeError = ImageFiles.checkSize(vf.getLength());
         if (sizeError != null) return ToolResult.error(sizeError);

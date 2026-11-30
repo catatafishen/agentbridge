@@ -5,10 +5,8 @@ import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.message.RequestMetaInfo
 import ai.koog.prompt.message.ResponseMetaInfo
 import ai.koog.utils.time.KoogClock
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertSame
-import org.junit.jupiter.api.Assertions.assertTrue
+import com.github.catatafishen.agentbridge.psi.ToolImage
+import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class KoogCompactionTest {
@@ -72,6 +70,34 @@ class KoogCompactionTest {
 
         assertFalse(compact(messages, overhead = 0).changed)
         assertTrue(compact(messages, overhead = 1_500).changed)
+    }
+
+    @Test
+    fun `a screenshot loop replaces older tool images with a note and keeps the latest one`() {
+        // One turn with repeated screenshot calls: turn dropping cannot help, only the images can go.
+        fun screenshotStep(id: String): List<Message> = listOf(
+            Message.Assistant(
+                listOf(MessagePart.Tool.Call(id = id, tool = "browser_take_screenshot", args = "{}")),
+                ResponseMetaInfo.Empty,
+            ),
+            Message.User(
+                listOf(MessagePart.Tool.Result(id = id, tool = "browser_take_screenshot", output = "shot")) +
+                    PromptText.toolImageParts("browser_take_screenshot", listOf(ToolImage("QUJD", "image/png")), true),
+                meta,
+            ),
+        )
+
+        val messages = listOf(user("click through the site")) + (1..4).flatMap { screenshotStep("s$it") }
+
+        val out = compact(messages)
+
+        val attachments = out.messages.map { m -> m.parts.count { it is MessagePart.Attachment } }
+        assertEquals(1, attachments.sum(), "only the latest step keeps its image")
+        assertEquals(1, attachments.last())
+        assertTrue(
+            out.messages.flatMap { it.parts }.filterIsInstance<MessagePart.Text>()
+                .any { it.text == KoogCompaction.IMAGE_OMITTED })
+        assertToolCallsPaired(out.messages)
     }
 
     @Test
@@ -149,7 +175,8 @@ class KoogCompactionTest {
 
     @Test
     fun `the latest turn is kept even when it alone is over the limit`() {
-        val messages = turn(1, 100) + turn(2, 100) + listOf(user("huge")) + toolStep("h", "z".repeat(5_000)) + assistant("ok")
+        val messages =
+            turn(1, 100) + turn(2, 100) + listOf(user("huge")) + toolStep("h", "z".repeat(5_000)) + assistant("ok")
 
         val out = compact(messages)
 

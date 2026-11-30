@@ -173,22 +173,35 @@ object CopilotHeaders {
     )
 
     /**
-     * `agent` when this request continues an automated tool loop (the last message is not from the user),
-     * `user` when it starts from a person's message. Copilot uses this to tell the two apart. A body that
-     * cannot be read counts as a user turn.
+     * `agent` when this request continues an automated tool loop, `user` when it starts from a person's message.
+     * Copilot uses this to tell the two apart. The loop is recognised by the last message not being from the user,
+     * or by a user message that carries images tools returned: a chat-completions tool message can only hold text, so
+     * those travel as a user message, which [PromptText.toolImageParts] opens with [PromptText.TOOL_IMAGES_MARKER].
+     * A body that cannot be read counts as a user turn.
      */
     @JvmStatic
     fun initiator(requestBody: Any?): String {
         val text = requestBody as? String ?: return "user"
-        val role = try {
+        val last = try {
             JsonParser.parseString(text).takeIf { it.isJsonObject }?.asJsonObject
                 ?.get("messages")?.takeIf { it.isJsonArray }?.asJsonArray
                 ?.lastOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
-                ?.get("role")?.takeIf { it.isJsonPrimitive }?.asString
         } catch (_: JsonParseException) {
             null
-        }
-        return if (role != null && role != "user") "agent" else "user"
+        } ?: return "user"
+        val role = last.get("role")?.takeIf { it.isJsonPrimitive }?.asString ?: return "user"
+        if (role != "user") return "agent"
+        return if (firstText(last.get("content"))?.startsWith(PromptText.TOOL_IMAGES_MARKER) == true) "agent" else "user"
+    }
+
+    /** The text a message's content starts with: the string itself, or the first text part of a part list. */
+    private fun firstText(content: JsonElement?): String? = when {
+        content == null -> null
+        content.isJsonPrimitive -> content.asString
+        content.isJsonArray -> content.asJsonArray.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.takeIf { it.get("type")?.asString == "text" }?.get("text")?.takeIf { it.isJsonPrimitive }?.asString
+
+        else -> null
     }
 
     @JvmStatic
