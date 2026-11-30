@@ -67,7 +67,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("getCurrentSessionId creates the .current-session-id file on first call")
-    void getCurrentSessionId_createsFileOnFirstCall() {
+    void getCurrentSessionIdCreatesFileOnFirstCall() {
         ConversationService service = newService();
 
         String id = service.getCurrentSessionId(tempDir.toString());
@@ -80,7 +80,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("getCurrentSessionId returns the same ID on repeated calls (cached on disk)")
-    void getCurrentSessionId_returnsSameIdOnRepeatedCalls() {
+    void getCurrentSessionIdReturnsSameIdOnRepeatedCalls() {
         ConversationService service = newService();
 
         String first = service.getCurrentSessionId(tempDir.toString());
@@ -93,7 +93,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("after resetCurrentSessionId the next call generates a new ID")
-    void getCurrentSessionId_newIdAfterReset() {
+    void getCurrentSessionIdNewIdAfterReset() {
         ConversationService service = newService();
 
         String original = service.getCurrentSessionId(tempDir.toString());
@@ -105,31 +105,21 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("two different basePaths produce different session IDs")
-    void getCurrentSessionId_differentBasePaths() throws IOException {
+    void getCurrentSessionIdDifferentBasePaths() throws IOException {
         ConversationService service = newService();
-        Path otherDir = Files.createTempDirectory("other");
-        try {
-            String id1 = service.getCurrentSessionId(tempDir.toString());
-            String id2 = service.getCurrentSessionId(otherDir.toString());
+        Path otherDir = Files.createDirectories(tempDir.resolve("other"));
 
-            assertNotEquals(id1, id2, "different base paths should produce different session IDs");
-        } finally {
-            // Clean up manually — otherDir is not managed by @TempDir.
-            try (var s = java.nio.file.Files.walk(otherDir)) {
-                s.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                    try {
-                        Files.deleteIfExists(p);
-                    } catch (IOException ignore) { /* best effort */ }
-                });
-            }
-        }
+        String id1 = service.getCurrentSessionId(tempDir.toString());
+        String id2 = service.getCurrentSessionId(otherDir.toString());
+
+        assertNotEquals(id1, id2, "different base paths should produce different session IDs");
     }
 
     // ── findCurrentSessionId ──────────────────────────────────────────────
 
     @Test
     @DisplayName("findCurrentSessionId is null and creates nothing when no session is current")
-    void findCurrentSessionId_nullWithoutFile() {
+    void findCurrentSessionIdNullWithoutFile() {
         ConversationService service = newService();
 
         assertNull(service.findCurrentSessionId(tempDir.toString()));
@@ -138,7 +128,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("findCurrentSessionId is null when the id file is blank")
-    void findCurrentSessionId_nullForBlankFile() throws IOException {
+    void findCurrentSessionIdNullForBlankFile() throws IOException {
         ConversationService service = newService();
         Files.createDirectories(currentSessionIdFile().getParent());
         Files.writeString(currentSessionIdFile(), "  \n");
@@ -148,7 +138,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("findCurrentSessionId returns the persisted id")
-    void findCurrentSessionId_returnsPersistedId() {
+    void findCurrentSessionIdReturnsPersistedId() {
         ConversationService service = newService();
         String id = service.getCurrentSessionId(tempDir.toString());
 
@@ -159,7 +149,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("resetCurrentSessionId deletes the .current-session-id file when it exists")
-    void resetCurrentSessionId_deletesFile() {
+    void resetCurrentSessionIdDeletesFile() {
         ConversationService service = newService();
         service.getCurrentSessionId(tempDir.toString()); // create the file
         assertTrue(currentSessionIdFile().toFile().exists(), "prerequisite: file must exist");
@@ -171,7 +161,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("resetCurrentSessionId is a no-op when the file does not exist")
-    void resetCurrentSessionId_noOpWhenFileMissing() {
+    void resetCurrentSessionIdNoOpWhenFileMissing() {
         ConversationService service = newService();
         assertFalse(currentSessionIdFile().toFile().exists(), "prerequisite: file must not exist");
 
@@ -182,7 +172,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("listSessions returns empty list when no sessions exist in the database")
-    void listSessions_emptyWhenNoSessions() {
+    void listSessionsEmptyWhenNoSessions() {
         ConversationService service = newService();
 
         List<ConversationService.SessionRecord> sessions = service.listSessions();
@@ -193,7 +183,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("listSessions returns sessions after appendEntries creates them")
-    void listSessions_returnsSessionsAfterAppend() {
+    void listSessionsReturnsSessionsAfterAppend() {
         ConversationService service = newService();
 
         service.appendEntries(tempDir.toString(),
@@ -208,7 +198,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("listSessions returns session with display name from first prompt")
-    void listSessions_displaysNameFromFirstPrompt() {
+    void listSessionsDisplaysNameFromFirstPrompt() {
         ConversationService service = newService();
 
         service.appendEntries(tempDir.toString(),
@@ -224,7 +214,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("appendEntries + loadEntries round-trips a Prompt entry")
-    void appendAndLoad_promptRoundTrip() {
+    void appendAndLoadPromptRoundTrip() {
         ConversationService service = newService();
         EntryData.Prompt prompt = new EntryData.Prompt("Hello world", "2024-01-01T00:00:00Z",
             null, "eid-1", "eid-1");
@@ -244,7 +234,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("appendEntries + loadEntries round-trips Text, ToolCall, and Thinking entries")
-    void appendAndLoad_multipleEntryTypesRoundTrip() {
+    void appendAndLoadMultipleEntryTypesRoundTrip() {
         ConversationService service = newService();
         List<EntryData> entries = List.of(
             new EntryData.Prompt("Question", "2024-01-01T00:00:00Z", null, "p1", "p1"),
@@ -272,7 +262,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("loadEntries returns null when no session exists")
-    void loadEntries_nullWhenNoSession() {
+    void loadEntriesNullWhenNoSession() {
         ConversationService service = newService();
 
         List<EntryData> loaded = service.loadEntries(tempDir.toString());
@@ -282,7 +272,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("multiple appendEntries calls accumulate entries")
-    void appendEntries_multipleAppendsAccumulate() {
+    void appendEntriesMultipleAppendsAccumulate() {
         ConversationService service = newService();
 
         service.appendEntries(tempDir.toString(),
@@ -299,7 +289,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("appendEntriesAsync completes only after the prompt is readable from SQLite")
-    void appendEntriesAsync_completesAfterCommit() throws Exception {
+    void appendEntriesAsyncCompletesAfterCommit() throws Exception {
         ConversationService service = newService();
         EntryData.Prompt prompt = new EntryData.Prompt(
             "Persist before dispatch", "2026-09-24T18:00:00Z", null, "async-p1", "async-p1");
@@ -315,7 +305,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("a failed async append does not poison later writes")
-    void appendEntriesAsync_recoversAfterFailedWrite() throws Exception {
+    void appendEntriesAsyncRecoversAfterFailedWrite() throws Exception {
         ConversationService service = newService();
         database.dispose();
         EntryData.Prompt failedPrompt = new EntryData.Prompt(
@@ -343,7 +333,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("after appendEntries the session appears in listSessions")
-    void appendEntries_sessionAppearsInListSessions() {
+    void appendEntriesSessionAppearsInListSessions() {
         ConversationService service = newService();
 
         service.appendEntries(tempDir.toString(),
@@ -358,7 +348,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("appendEntries increments turnCount for each Prompt in the batch")
-    void appendEntries_incrementsTurnCount() {
+    void appendEntriesIncrementsTurnCount() {
         ConversationService service = newService();
 
         service.appendEntries(tempDir.toString(), List.of(
@@ -374,7 +364,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("appendEntries does not overwrite existing session name on second call")
-    void appendEntries_doesNotOverwriteExistingName() {
+    void appendEntriesDoesNotOverwriteExistingName() {
         ConversationService service = newService();
 
         service.appendEntries(tempDir.toString(),
@@ -458,7 +448,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("branchCurrentSession is a no-op (logs warning, does not throw)")
-    void branchCurrentSession_noOp() {
+    void branchCurrentSessionNoOp() {
         ConversationService service = newService();
 
         assertDoesNotThrow(service::branchCurrentSession);
@@ -468,7 +458,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("loadEntriesBySessionId returns entries for the given session")
-    void loadEntriesBySessionId_returnsEntriesForSession() {
+    void loadEntriesBySessionIdReturnsEntriesForSession() {
         ConversationService service = newService();
 
         service.appendEntries(tempDir.toString(),
@@ -483,7 +473,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("loadEntriesBySessionId returns null for unknown session")
-    void loadEntriesBySessionId_nullForUnknownSession() {
+    void loadEntriesBySessionIdNullForUnknownSession() {
         ConversationService service = newService();
 
         List<EntryData> entries = service.loadEntriesBySessionId("nonexistent-id");
@@ -494,7 +484,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("agent is not overwritten on subsequent appendEntries calls")
-    void appendEntries_agentPreservedOnSubsequentAppend() {
+    void appendEntriesAgentPreservedOnSubsequentAppend() {
         ConversationService service = newService();
         service.setCurrentAgent("agent-one");
 
@@ -515,7 +505,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("appendEntries preserves original agent after agent switch")
-    void appendEntries_preservesOriginalAgent() {
+    void appendEntriesPreservesOriginalAgent() {
         ConversationService service = newService(); // currentAgent = "test-agent"
 
         service.appendEntries(tempDir.toString(),
@@ -535,7 +525,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("appendEntries with empty list is a no-op")
-    void appendEntries_emptyListNoOp() {
+    void appendEntriesEmptyListNoOp() {
         ConversationService service = newService();
 
         service.appendEntries(tempDir.toString(), List.of());
@@ -548,7 +538,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("loadRecentEntries returns null when no session-id file exists")
-    void loadRecentEntries_nullWhenNoSessionIdFile() {
+    void loadRecentEntriesNullWhenNoSessionIdFile() {
         ConversationService service = newService();
         // No file, no entries — must return null (empty chat on startup).
         assertNull(service.loadRecentEntries(tempDir.toString()));
@@ -556,7 +546,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("loadRecentEntries returns null after resetCurrentSessionId even when DB has entries")
-    void loadRecentEntries_nullAfterReset() {
+    void loadRecentEntriesNullAfterReset() {
         ConversationService service = newService();
         service.appendEntries(tempDir.toString(),
             List.of(new EntryData.Prompt("Hello", "2024-01-01T00:00:00Z", null, "p1", "p1")));
@@ -572,7 +562,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("loadRecentEntries returns entries for the current session")
-    void loadRecentEntries_returnsEntriesForCurrentSession() {
+    void loadRecentEntriesReturnsEntriesForCurrentSession() {
         ConversationService service = newService();
         service.appendEntries(tempDir.toString(),
             List.of(new EntryData.Prompt("Hello", "2024-01-01T00:00:00Z", null, "p1", "p1")));
@@ -587,7 +577,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("runAfterPendingSave runs action immediately when no save is pending")
-    void runAfterPendingSave_runsImmediatelyWhenNoPendingSave() throws Exception {
+    void runAfterPendingSaveRunsImmediatelyWhenNoPendingSave() throws Exception {
         ConversationService service = newService();
 
         java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
@@ -599,7 +589,7 @@ class ConversationServiceTest {
 
     @Test
     @DisplayName("runAfterPendingSave runs action after a synchronous append")
-    void runAfterPendingSave_runsAfterSynchronousAppend() throws Exception {
+    void runAfterPendingSaveRunsAfterSynchronousAppend() throws Exception {
         ConversationService service = newService();
         EntryData.Prompt entry = new EntryData.Prompt("hello", "2026-01-01T10:00:00Z", null, "eid-2", "eid-2");
 
