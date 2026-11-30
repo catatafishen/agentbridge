@@ -136,6 +136,8 @@ class KoogClient(
         // The chat calls this before every prompt and relies on a live session being reused. A new one here would
         // start the next prompt with an empty history, so the model would forget everything said before.
         currentSessionId?.takeIf { conversations.containsKey(it) }?.let { return it }
+        // A nested session reuses the chat's custom MCP connections; re-syncing would restart them mid-turn.
+        if (!isEphemeral) env.prepareSession()
 
         val streamer = ModelStreamer { prompt, toolDescriptors ->
             val model = selectedModel ?: error("No model selected")
