@@ -2231,7 +2231,33 @@ public abstract class AcpClient extends AbstractClient {
         JsonObject updateObj = normalizeSessionUpdateParams(params);
 
         SessionUpdate agentSpecific = parseAgentSpecificUpdate(updateObj);
-        deliverUpdate(agentSpecific != null ? agentSpecific : messageParser.parse(updateObj));
+        SessionUpdate update = agentSpecific != null ? agentSpecific : messageParser.parse(updateObj);
+        if (update instanceof SessionUpdate.SessionInfoChanged(var title) && title != null && !title.isBlank()) {
+            nameConversation(params, title);
+        }
+        deliverUpdate(update);
+    }
+
+    /** Names the current conversation with the title the agent gave its current session. */
+    private void nameConversation(@NotNull JsonObject params, @NotNull String title) {
+        String sessionId = currentSessionId;
+        if (isEphemeral() || !isUpdateForSession(params, sessionId)) {
+            LOG.debug(displayName() + ": ignoring title \"" + title + "\" for another session");
+            return;
+        }
+        AppExecutorUtil.getAppExecutorService().execute(() -> {
+            // A conversation switch also switches the agent session, so a title that waited past one is dropped.
+            if (sessionId.equals(currentSessionId)) {
+                ConversationService.getInstance(project).updateCurrentSessionTitle(project.getBasePath(), title);
+            }
+        });
+    }
+
+    /** Whether a {@code session/update} belongs to {@code sessionId}; one that names no session is taken as its. */
+    static boolean isUpdateForSession(@NotNull JsonObject params, @Nullable String sessionId) {
+        if (sessionId == null) return false;
+        String updateSessionId = getStringOrEmpty(params, KEY_SESSION_ID);
+        return updateSessionId.isEmpty() || updateSessionId.equals(sessionId);
     }
 
     /**
@@ -2258,11 +2284,6 @@ public abstract class AcpClient extends AbstractClient {
         }
         if (update instanceof SessionUpdate.AvailableCommandsChanged(var commands)) {
             updateCommands(commands);
-        }
-        if (update instanceof SessionUpdate.SessionInfoChanged(var title)
-            && title != null && !title.isBlank() && currentSessionId != null && !isEphemeral()) {
-            AppExecutorUtil.getAppExecutorService().execute(() ->
-                ConversationService.getInstance(project).updateCurrentSessionTitle(project.getBasePath(), title));
         }
 
         Consumer<SessionUpdate> consumer = updateConsumer.get();

@@ -309,12 +309,17 @@ public final class ConversationService implements Disposable {
 
     /**
      * Names the current session {@code title}, after any queued insert. The agent's own session id is not a
-     * session id of this store, so the title goes to the session that is current when it arrives.
+     * session id of this store, so the title goes to the session that is current when it arrives; with no current
+     * session it is dropped.
      *
-     * @return a future that completes once the title is written
+     * @return a future that completes once the title is written or dropped
      */
     public @NotNull CompletableFuture<Void> updateCurrentSessionTitle(@Nullable String basePath, @NotNull String title) {
-        String sessionId = getCurrentSessionId(basePath);
+        String sessionId = findCurrentSessionId(basePath);
+        if (sessionId == null) {
+            LOG.debug("No current session to name \"" + title + "\"");
+            return CompletableFuture.completedFuture(null);
+        }
         return enqueueWrite("update session title", () -> {
             ConversationWriter writer = getOrCreateWriter();
             if (writer != null) {
