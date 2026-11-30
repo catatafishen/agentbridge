@@ -213,6 +213,29 @@ class KoogWireTest {
     }
 
     @Test
+    fun `a failing image tool's error text reaches the model`() {
+        val base = serve(listOf(200 to toolCall, 200 to answer))
+        val executor = KoogProviders.createExecutor(KoogProviderKind.COPILOT, null, "t", "ua", base)
+        val failing = object : ToolBackend {
+            override fun instructions() = ""
+            override fun listTools() = listOf(spec)
+            override fun call(name: String, arguments: JsonObject, toolUseId: String?) =
+                ToolOutcome("Error: Ref e42 not found in the current page snapshot", true)
+        }
+        val conv = KoogConversation(
+            ExecutorStreamer(executor, KoogProviders.toLLModel(KoogModelChoice("test-model", "Test", 128000, 4096))),
+            failing,
+            systemPrompt = { "SYS" },
+        )
+
+        runTurn(conv)
+
+        val tool =
+            seen[1].body.getAsJsonArray("messages").map { it.asJsonObject }.single { it["role"].asString == "tool" }
+        assertEquals("Error: Ref e42 not found in the current page snapshot", tool["content"].asString)
+    }
+
+    @Test
     fun `a tool follow-up carrying a tool's image is still an agent turn`() {
         val base = serve(listOf(200 to toolCall, 200 to answer))
         val executor = KoogProviders.createExecutor(KoogProviderKind.COPILOT, null, "t", "ua", base)
