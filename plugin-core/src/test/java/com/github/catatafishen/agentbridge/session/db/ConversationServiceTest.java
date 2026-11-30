@@ -417,6 +417,21 @@ class ConversationServiceTest {
     }
 
     @Test
+    @DisplayName("a title that arrives after the first turn keeps the conversation's name")
+    void agentTitleAfterFirstTurnIsIgnored() throws Exception {
+        ConversationService service = newService();
+        service.appendEntries(tempDir.toString(),
+            List.of(new EntryData.Prompt("Which build tool?", "2026-11-26T10:00:00Z", null, "p1", "p1")));
+        service.updateCurrentSessionTitle(tempDir.toString(), "Project build tool").get(2, TimeUnit.SECONDS);
+        service.appendEntries(tempDir.toString(),
+            List.of(new EntryData.Prompt("Name a lifecycle phase", "2026-11-26T10:01:00Z", null, "p2", "p2")));
+
+        service.updateCurrentSessionTitle(tempDir.toString(), "Maven lifecycle phase").get(2, TimeUnit.SECONDS);
+
+        assertEquals("Project build tool", nameOf(service, service.getCurrentSessionId(tempDir.toString())));
+    }
+
+    @Test
     @DisplayName("a title names only the session that is current, not an earlier one")
     void agentTitleNamesOnlyTheCurrentSession() throws Exception {
         ConversationService service = newService();
