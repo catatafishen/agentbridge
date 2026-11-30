@@ -443,6 +443,17 @@ class ConversationServiceTest {
         assertEquals("Old session", nameOf(service, oldId));
     }
 
+    @Test
+    @DisplayName("a title with no current session is dropped and starts no session")
+    void agentTitleWithoutCurrentSessionIsDropped() throws Exception {
+        ConversationService service = newService();
+
+        service.updateCurrentSessionTitle(tempDir.toString(), "Late title").get(2, TimeUnit.SECONDS);
+
+        assertFalse(currentSessionIdFile().toFile().exists(), "no .current-session-id should be created");
+        assertTrue(service.listSessions().isEmpty());
+    }
+
     // ── branchCurrentSession ──────────────────────────────────────────────
 
     @Test

@@ -8,6 +8,7 @@ import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -346,6 +347,42 @@ class AcpClientTest {
             JsonObject result = client.normalizeSessionUpdateParams(params);
 
             assertSame(params, result);
+        }
+    }
+
+    @Nested
+    class IsUpdateForSession {
+
+        private JsonObject updateFor(String sessionId) {
+            JsonObject params = new JsonObject();
+            params.addProperty("sessionId", sessionId);
+            params.add("update", new JsonObject());
+            return params;
+        }
+
+        @Test
+        @DisplayName("an update for the current session belongs to it")
+        void updateForCurrentSession() {
+            assertTrue(AcpClient.isUpdateForSession(updateFor("ses_1"), "ses_1"));
+        }
+
+        @Test
+        @DisplayName("an update for another session does not belong to the current one")
+        void updateForAnotherSession() {
+            assertFalse(AcpClient.isUpdateForSession(updateFor("ses_old"), "ses_1"));
+        }
+
+        @Test
+        @DisplayName("an update that names no session is taken as the current session's")
+        void updateWithoutSessionId() {
+            assertTrue(AcpClient.isUpdateForSession(new JsonObject(), "ses_1"));
+        }
+
+        @Test
+        @DisplayName("with no current session no update belongs to it")
+        void noCurrentSession() {
+            assertFalse(AcpClient.isUpdateForSession(updateFor("ses_1"), null));
+            assertFalse(AcpClient.isUpdateForSession(new JsonObject(), null));
         }
     }
 
