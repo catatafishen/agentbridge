@@ -344,10 +344,9 @@ public final class ConversationWriter implements AutoCloseable {
     }
 
     /**
-     * Overwrites the session display_name with the given title. Unlike
-     * {@link #updateSessionDisplayName} (which only sets if currently null), this always writes —
-     * intended for agent-pushed {@code session_info_update} titles which are more meaningful than
-     * the first-prompt truncation.
+     * Names the session with an agent's {@code session_info_update} title, replacing the first-prompt name, while
+     * the session has at most one turn. A later title comes from an agent session started mid-conversation, which
+     * titles the prompt it started on rather than the conversation.
      */
     public void updateSessionTitle(@NotNull String sessionId, @NotNull String title) {
         if (title.isBlank()) return;
@@ -355,10 +354,13 @@ public final class ConversationWriter implements AutoCloseable {
             Connection conn = database.getConnection();
             if (conn == null) return;
             try (PreparedStatement ps = conn.prepareStatement(
-                "UPDATE sessions SET display_name = ? WHERE id = ?")) {
+                "UPDATE sessions SET display_name = ?1 WHERE id = ?2"
+                    + " AND (SELECT COUNT(*) FROM turns WHERE session_id = ?2) <= 1")) {
                 ps.setString(1, title);
                 ps.setString(2, sessionId);
-                ps.executeUpdate();
+                if (ps.executeUpdate() == 0) {
+                    LOG.debug("ConversationWriter: kept the name of " + sessionId + " instead of title \"" + title + "\"");
+                }
             } catch (SQLException e) {
                 LOG.warn("ConversationWriter: failed to update session title for " + sessionId, e);
             }
