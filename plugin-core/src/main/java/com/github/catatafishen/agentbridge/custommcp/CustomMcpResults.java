@@ -5,6 +5,7 @@ import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -16,6 +17,7 @@ import java.util.List;
 final class CustomMcpResults {
 
     private static final String KEY_RESULT = "result";
+    private static final String KEY_CONTENT = "content";
 
     private CustomMcpResults() {
     }
@@ -40,17 +42,23 @@ final class CustomMcpResults {
      */
     static @NotNull List<ToolImage> extractImages(@NotNull JsonObject result) {
         List<ToolImage> images = new ArrayList<>();
-        if (!result.has("content") || !result.get("content").isJsonArray()) return images;
-        for (JsonElement element : result.getAsJsonArray("content")) {
-            if (!element.isJsonObject()) continue;
-            JsonObject item = element.getAsJsonObject();
-            if (!"image".equals(stringOf(item, "type"))) continue;
-            String data = stringOf(item, "data");
-            String mimeType = stringOf(item, "mimeType");
-            if (data.isBlank() || !mimeType.startsWith("image/")) continue;
-            images.add(new ToolImage(data, mimeType));
+        if (!result.has(KEY_CONTENT) || !result.get(KEY_CONTENT).isJsonArray()) return images;
+        for (JsonElement element : result.getAsJsonArray(KEY_CONTENT)) {
+            ToolImage image = element.isJsonObject() ? imageOf(element.getAsJsonObject()) : null;
+            if (image != null) images.add(image);
         }
         return images;
+    }
+
+    /**
+     * The image an MCP content item carries, or null when it is not an image or has no usable data.
+     */
+    private static @Nullable ToolImage imageOf(@NotNull JsonObject item) {
+        if (!"image".equals(stringOf(item, "type"))) return null;
+        String data = stringOf(item, "data");
+        String mimeType = stringOf(item, "mimeType");
+        if (data.isBlank() || !mimeType.startsWith("image/")) return null;
+        return new ToolImage(data, mimeType);
     }
 
     private static @NotNull String stringOf(@NotNull JsonObject obj, @NotNull String key) {

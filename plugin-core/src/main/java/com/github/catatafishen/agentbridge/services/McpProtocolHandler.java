@@ -688,7 +688,7 @@ public final class McpProtocolHandler {
             JsonObject imageItem = new JsonObject();
             imageItem.addProperty("type", "image");
             imageItem.addProperty("data", image.base64Data());
-            imageItem.addProperty("mimeType", image.mimeType());
+            imageItem.addProperty(KEY_MIME_TYPE, image.mimeType());
             contentArray.add(imageItem);
         }
         JsonObject result = new JsonObject();
