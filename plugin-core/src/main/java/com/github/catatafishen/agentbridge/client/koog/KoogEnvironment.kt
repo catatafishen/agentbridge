@@ -4,6 +4,8 @@ import com.github.catatafishen.agentbridge.BuildInfo
 import com.github.catatafishen.agentbridge.bridge.EntryData
 import com.github.catatafishen.agentbridge.client.ClientSessionException
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy
+import com.github.catatafishen.agentbridge.custommcp.CustomMcpRegistrar
+import com.github.catatafishen.agentbridge.custommcp.CustomMcpSettings
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager
 import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.github.catatafishen.agentbridge.settings.InstructionBuilder
@@ -65,6 +67,14 @@ interface KoogEnvironment {
         // Default: nothing to do; only clients that restore the transcript themselves need to react.
     }
 
+    /**
+     * Per-session setup before a new chat conversation starts. The IDE implementation connects the user's custom
+     * MCP servers and registers their tools, as the CLI-backed clients do before they create a session.
+     */
+    fun prepareSession() {
+        // Default: nothing to prepare; only the IDE environment has custom MCP servers to connect.
+    }
+
     /** The plugin-wide limit on tool calls per turn; 0 means unlimited. */
     fun maxToolCallsPerTurn(): Int = 0
 }
@@ -96,7 +106,16 @@ class IdeKoogEnvironment(private val project: Project) : KoogEnvironment {
         KoogProviderKind.COPILOT -> {
             val session = copilotSessions(credential).current()
             CopilotModels.usable(KoogNetwork.fetchCopilotModels(session.token, session.apiBase, copilotIdentity()))
-                .map { KoogModelChoice(it.id, it.name, it.contextWindow, it.maxOutputTokens, it.reasoningEfforts, it.supportsVision) }
+                .map {
+                    KoogModelChoice(
+                        it.id,
+                        it.name,
+                        it.contextWindow,
+                        it.maxOutputTokens,
+                        it.reasoningEfforts,
+                        it.supportsVision
+                    )
+                }
         }
 
         // A generic OpenAI-style endpoint has no reliable model list; the user names the model.
@@ -133,8 +152,10 @@ class IdeKoogEnvironment(private val project: Project) : KoogEnvironment {
             userCustomized = settings.isUsingCustomInstructions,
             koogVariant = bundled(TOOL_GUIDANCE_RESOURCE),
         )
-        return KoogClient.systemPrompt(InstructionBuilder.build(bundled(SYSTEM_PROMPT_RESOURCE)),
-            cwd, guidance, ProjectInstructions.load(cwd))
+        return KoogClient.systemPrompt(
+            InstructionBuilder.build(bundled(SYSTEM_PROMPT_RESOURCE)),
+            cwd, guidance, ProjectInstructions.load(cwd)
+        )
     }
 
     override fun previousConversation(): List<EntryData> {
@@ -142,6 +163,11 @@ class IdeKoogEnvironment(private val project: Project) : KoogEnvironment {
         // The prompt that triggered this call is saved asynchronously; wait so the read sees a settled store.
         service.awaitPendingSave(PENDING_SAVE_WAIT_MS)
         return service.loadRecentEntries(project.basePath)?.entries().orEmpty()
+    }
+
+    override fun prepareSession() {
+        CustomMcpSettings.getInstance(project).resetCurrentStatesToDefault()
+        CustomMcpRegistrar.getInstance(project).syncRegistrations()
     }
 
     override fun onHistoryRestored() = ActiveAgentManager.setInjectConversationHistory(project, false)

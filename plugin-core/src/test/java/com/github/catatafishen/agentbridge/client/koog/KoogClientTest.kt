@@ -90,6 +90,12 @@ class KoogClientTest {
         override fun onHistoryRestored() {
             restoredNotices++
         }
+
+        var preparedSessions = 0
+
+        override fun prepareSession() {
+            preparedSessions++
+        }
     }
 
     private companion object {
@@ -332,10 +338,34 @@ class KoogClientTest {
 
             assertEquals("SYSTEM for /project", seen.get().messages.first().textContent())
         }
+
+        @Test
+        fun `a new session connects the custom MCP servers so their tools are offered`() {
+            startedSession()
+
+            assertEquals(1, env.preparedSessions)
+        }
+
+        @Test
+        fun `a reused live session does not reconnect the custom MCP servers`() {
+            startedSession()
+            client.createSession("/project")
+
+            assertEquals(1, env.preparedSessions)
+        }
     }
 
     @Nested
     inner class Ephemeral {
+        @Test
+        fun `an ephemeral session keeps the chat's custom MCP connections instead of restarting them`() {
+            client.setEphemeral(true)
+
+            startedSession()
+
+            assertEquals(0, env.preparedSessions)
+        }
+
         @Test
         fun `a normal session reads the stored conversation, which is why an ephemeral one must not`() {
             startedSession()
