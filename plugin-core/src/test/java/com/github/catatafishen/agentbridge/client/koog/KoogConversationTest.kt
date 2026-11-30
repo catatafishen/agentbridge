@@ -2,33 +2,20 @@ package com.github.catatafishen.agentbridge.client.koog
 
 import ai.koog.agents.core.tools.ToolDescriptor
 import ai.koog.prompt.Prompt
-import ai.koog.prompt.message.AttachmentContent
-import ai.koog.prompt.message.AttachmentSource
-import ai.koog.prompt.message.Message
-import ai.koog.prompt.message.MessagePart
-import ai.koog.prompt.message.ResponseMetaInfo
+import ai.koog.prompt.message.*
 import ai.koog.prompt.streaming.StreamFrame
 import ai.koog.utils.time.KoogClock
 import com.github.catatafishen.agentbridge.bridge.EntryData
 import com.github.catatafishen.agentbridge.model.ContentBlock
 import com.github.catatafishen.agentbridge.model.SessionUpdate
+import com.github.catatafishen.agentbridge.psi.ToolImage
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
@@ -84,7 +71,12 @@ class KoogConversationTest {
         backend: ToolBackend,
         maxToolCalls: Int = 0,
         window: Long? = null,
-    ) = KoogConversation(model, backend, systemPrompt = { "SYSTEM" }, maxToolCalls = { maxToolCalls }, contextWindow = { window })
+    ) = KoogConversation(
+        model,
+        backend,
+        systemPrompt = { "SYSTEM" },
+        maxToolCalls = { maxToolCalls },
+        contextWindow = { window })
 
     private fun user(s: String) = listOf<ContentBlock>(ContentBlock.Text(s))
 
@@ -105,7 +97,12 @@ class KoogConversationTest {
             EntryData.Prompt("earlier question"),
             EntryData.Text(raw = "earlier answer"),
             EntryData.Prompt("a question that used a tool"),
-            EntryData.ToolCall(title = "Read File", arguments = """{"path":"a"}""", result = "file body", pluginTool = "read_file"),
+            EntryData.ToolCall(
+                title = "Read File",
+                arguments = """{"path":"a"}""",
+                result = "file body",
+                pluginTool = "read_file"
+            ),
             EntryData.Text(raw = "answer after the tool"),
         )
 
@@ -236,7 +233,10 @@ class KoogConversationTest {
             val (_, updates) = run(conversation(model, bigBackend(), window = 1_500), "go")
 
             val results = model.prompts.last().messages.flatMap { it.parts }.filterIsInstance<MessagePart.Tool.Result>()
-            assertTrue(results.first().output.contains("trimmed to fit the model's context window"), results.first().output)
+            assertTrue(
+                results.first().output.contains("trimmed to fit the model's context window"),
+                results.first().output
+            )
             assertEquals(big, results.last().output)
             val banner = banners(updates).first()
             assertEquals(SessionUpdate.BannerLevel.WARNING, banner.level())
@@ -345,7 +345,11 @@ class KoogConversationTest {
                 toolCall("c1", "read_file", """{"path":"a"}""", input = 100, output = 10),
                 text("done", input = 150, output = 20),
             )
-            val conv = KoogConversation(model, FakeBackend(listOf(readFile)), systemPrompt = { "SYSTEM" }, contextWindow = { 1000L })
+            val conv = KoogConversation(
+                model,
+                FakeBackend(listOf(readFile)),
+                systemPrompt = { "SYSTEM" },
+                contextWindow = { 1000L })
 
             val (_, updates) = run(conv)
 
@@ -362,7 +366,11 @@ class KoogConversationTest {
                 toolCall("c1", "read_file", """{"path":"a"}""", input = 100, output = 10),
                 text("done"),
             )
-            val conv = KoogConversation(model, FakeBackend(listOf(readFile)), systemPrompt = { "SYSTEM" }, contextWindow = { 1000L })
+            val conv = KoogConversation(
+                model,
+                FakeBackend(listOf(readFile)),
+                systemPrompt = { "SYSTEM" },
+                contextWindow = { 1000L })
 
             val (_, updates) = run(conv)
 
@@ -540,7 +548,9 @@ class KoogConversationTest {
                 secondRequest.none { m -> m.parts.any { it is MessagePart.Tool.Call } },
                 "a tool call without a result must not be left in the history",
             )
-            assertEquals(listOf("go", "again"), secondRequest.filter { it.role == Message.Role.User }.map { it.textContent() })
+            assertEquals(
+                listOf("go", "again"),
+                secondRequest.filter { it.role == Message.Role.User }.map { it.textContent() })
         }
 
         @Test
@@ -620,7 +630,8 @@ class KoogConversationTest {
         @Test
         fun `without a limit a long job runs to the end instead of stopping at some step count`() {
             val steps = 120
-            val replies = List(steps) { toolCall("c$it", "read_file", """{"path":"a"}""") }.plusElement(text("all done"))
+            val replies =
+                List(steps) { toolCall("c$it", "read_file", """{"path":"a"}""") }.plusElement(text("all done"))
             val model = ScriptedModel(*replies.toTypedArray())
 
             val (result, _) = run(conversation(model, FakeBackend(listOf(readFile)), maxToolCalls = 0))
@@ -701,7 +712,11 @@ class KoogConversationTest {
         @Test
         fun `an image is sent as an attachment in its place between the text`() {
             val parts = PromptText.toParts(
-                listOf(ContentBlock.Text("before"), ContentBlock.Image("QUJD", "image/png"), ContentBlock.Text("after")),
+                listOf(
+                    ContentBlock.Text("before"),
+                    ContentBlock.Image("QUJD", "image/png"),
+                    ContentBlock.Text("after")
+                ),
             )
 
             assertEquals(3, parts.size)
@@ -715,7 +730,8 @@ class KoogConversationTest {
 
         @Test
         fun `a data url prefix and an image subtype suffix are normalised`() {
-            val parts = PromptText.toParts(listOf(ContentBlock.Image("data:image/svg+xml;base64,QUJD", "image/svg+xml")))
+            val parts =
+                PromptText.toParts(listOf(ContentBlock.Image("data:image/svg+xml;base64,QUJD", "image/svg+xml")))
 
             val source = (parts.single() as MessagePart.Attachment).source as AttachmentSource.Image
             assertEquals("QUJD", (source.content as AttachmentContent.Binary).asBase64())
@@ -724,7 +740,10 @@ class KoogConversationTest {
 
         @Test
         fun `a model without vision gets a note instead of an image`() {
-            val parts = PromptText.toParts(listOf(ContentBlock.Text("look"), ContentBlock.Image("QUJD", "image/png")), acceptsImages = false)
+            val parts = PromptText.toParts(
+                listOf(ContentBlock.Text("look"), ContentBlock.Image("QUJD", "image/png")),
+                acceptsImages = false
+            )
 
             val text = (parts.single() as MessagePart.Text).text
             assertTrue(text.startsWith("look"))
@@ -749,7 +768,10 @@ class KoogConversationTest {
         fun `an image reaches the model on the turn it was sent`() {
             val model = ScriptedModel(text("I see it"))
 
-            runBlocks(conversation(model, FakeBackend(emptyList())), listOf(ContentBlock.Text("what is this"), ContentBlock.Image("QUJD", "image/png")))
+            runBlocks(
+                conversation(model, FakeBackend(emptyList())),
+                listOf(ContentBlock.Text("what is this"), ContentBlock.Image("QUJD", "image/png"))
+            )
 
             val sent = model.prompts.single().messages.last().parts
             assertTrue(sent.any { it is MessagePart.Attachment })
@@ -758,11 +780,45 @@ class KoogConversationTest {
         @Test
         fun `images are not sent when the selected model cannot see them`() {
             val model = ScriptedModel(text("ok"))
-            val conv = KoogConversation(model, FakeBackend(emptyList()), systemPrompt = { "SYSTEM" }, acceptsImages = { false })
+            val conv = KoogConversation(
+                model,
+                FakeBackend(emptyList()),
+                systemPrompt = { "SYSTEM" },
+                acceptsImages = { false })
 
             runBlocks(conv, listOf(ContentBlock.Text("what is this"), ContentBlock.Image("QUJD", "image/png")))
 
             assertTrue(model.prompts.single().messages.last().parts.none { it is MessagePart.Attachment })
+        }
+
+        @Test
+        fun `an image a tool returns reaches the model with the tool results`() {
+            val backend = FakeBackend(listOf(readFile)) { _, _ ->
+                ToolOutcome("[image: shot.png]", false, listOf(ToolImage("QUJD", "image/png")))
+            }
+            val model = ScriptedModel(toolCall("call-1", "read_file", """{"path":"shot.png"}"""), text("A login page."))
+
+            run(conversation(model, backend), "what does the screenshot show")
+
+            val parts = model.prompts[1].messages.last().parts
+            assertEquals("[image: shot.png]", parts.filterIsInstance<MessagePart.Tool.Result>().single().output)
+            assertEquals(1, parts.count { it is MessagePart.Attachment })
+        }
+
+        @Test
+        fun `a model without vision gets a note instead of the image a tool returned`() {
+            val backend = FakeBackend(listOf(readFile)) { _, _ ->
+                ToolOutcome("[image: shot.png]", false, listOf(ToolImage("QUJD", "image/png")))
+            }
+            val model = ScriptedModel(toolCall("call-1", "read_file", """{"path":"shot.png"}"""), text("ok"))
+            val conv = KoogConversation(model, backend, systemPrompt = { "SYSTEM" }, acceptsImages = { false })
+
+            run(conv, "what does the screenshot show")
+
+            val parts = model.prompts[1].messages.last().parts
+            assertTrue(parts.none { it is MessagePart.Attachment })
+            val output = parts.filterIsInstance<MessagePart.Tool.Result>().single().output
+            assertTrue(output.contains("not shown"), output)
         }
     }
 

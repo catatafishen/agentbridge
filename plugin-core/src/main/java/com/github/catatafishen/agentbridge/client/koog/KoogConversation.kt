@@ -11,6 +11,7 @@ import ai.koog.utils.time.KoogClock
 import com.github.catatafishen.agentbridge.bridge.EntryData
 import com.github.catatafishen.agentbridge.model.ContentBlock
 import com.github.catatafishen.agentbridge.model.SessionUpdate
+import com.github.catatafishen.agentbridge.psi.ToolImage
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.diagnostic.Logger
@@ -136,14 +137,19 @@ class KoogConversation(
             // The per-turn limit also caps one response with many parallel calls: only the remaining budget runs,
             // and every other call still gets a result so the history stays valid for the provider.
             val budget = if (limit > 0) (limit - toolCalls).coerceAtLeast(0) else Int.MAX_VALUE
-            val results = calls.mapIndexed { index, call ->
-                if (index < budget) executeCall(call, specsByName[call.tool], onUpdate) else skippedCall(call)
+            val canSeeImages = acceptsImages()
+            val executed = calls.mapIndexed { index, call ->
+                if (index < budget) executeCall(call, specsByName[call.tool], canSeeImages, onUpdate)
+                else ExecutedCall(skippedCall(call), emptyList())
             }
             // Recorded only now, together with the results. If the user stops the turn while a tool runs,
             // history must not keep tool calls that have no results: providers reject such a history, which
             // would break every later turn of the session.
             history += withValidArguments(assistant)
-            history += Message.User(results, RequestMetaInfo.create(clock))
+            history += Message.User(
+                executed.map { it.result } + executed.flatMap { it.imageParts },
+                RequestMetaInfo.create(clock),
+            )
             // Checked only after the results are recorded, so the history stays valid for the next turn.
             toolCalls += calls.size
             if (limit > 0 && toolCalls >= limit) {
@@ -213,12 +219,16 @@ class KoogConversation(
         isError = true,
     )
 
+    /** A tool result, plus the parts carrying the images it returned (empty when there are none or they are not sent). */
+    private class ExecutedCall(val result: MessagePart.Tool.Result, val imageParts: List<MessagePart.RequestPart>)
+
     private suspend fun executeCall(
         call: MessagePart.Tool.Call,
         spec: McpToolSpec?,
+        acceptsImages: Boolean,
         onUpdate: (SessionUpdate) -> Unit,
-    ): MessagePart.Tool.Result {
-        val callId = call.id ?: "koog-" + UUID.randomUUID()
+    ): ExecutedCall {
+        val callId = call.id ?: ("koog-" + UUID.randomUUID())
         val kind = SessionUpdate.ToolKind.fromString(spec?.kind)
         onUpdate(
             SessionUpdate.ToolCall(
@@ -241,7 +251,11 @@ class KoogConversation(
                 null, false, null, call.args.takeIf { it.isNotBlank() }, kind,
             )
         )
-        return MessagePart.Tool.Result(id = callId, tool = call.tool, output = outcome.text, isError = outcome.isError)
+        val output = outcome.text + PromptText.toolImageNote(outcome.images, acceptsImages).orEmpty()
+        return ExecutedCall(
+            MessagePart.Tool.Result(id = callId, tool = call.tool, output = output, isError = outcome.isError),
+            PromptText.toolImageParts(call.tool, outcome.images, acceptsImages),
+        )
     }
 
     private fun result(
@@ -401,9 +415,14 @@ object PromptText {
         return imagePart(block) ?: MessagePart.Text(IMAGE_UNUSABLE)
     }
 
-    private fun imagePart(block: ContentBlock.Image): MessagePart.Attachment? {
-        val mime = block.mimeType().trim().lowercase()
-        val data = block.data().trim().removePrefix("data:$mime;base64,")
+    private fun imagePart(block: ContentBlock.Image): MessagePart.Attachment? =
+        imageAttachment(block.data(), block.mimeType())
+
+    /** An image attachment from base64 data (a `data:` URL prefix is tolerated), or null when unusable. */
+    @JvmStatic
+    fun imageAttachment(base64Data: String, mimeType: String): MessagePart.Attachment? {
+        val mime = mimeType.trim().lowercase()
+        val data = base64Data.trim().removePrefix("data:$mime;base64,")
         if (!mime.startsWith("image/") || data.isEmpty()) return null
         val source = AttachmentSource.Image(
             content = AttachmentContent.Binary.Base64(data),
@@ -411,6 +430,31 @@ object PromptText {
             mimeType = mime,
         )
         return MessagePart.Attachment(source)
+    }
+
+    /**
+     * The parts that carry images a tool returned. Chat-completions APIs accept only text in a tool message, so
+     * the images travel in the same user message as the tool results, each introduced by a line naming the call.
+     * When the model cannot take images, nothing is attached; [toolImageNote] then tells it why.
+     */
+    @JvmStatic
+    fun toolImageParts(
+        toolName: String,
+        images: List<ToolImage>,
+        acceptsImages: Boolean
+    ): List<MessagePart.RequestPart> {
+        if (!acceptsImages || images.isEmpty()) return emptyList()
+        val attachments = images.mapNotNull { imageAttachment(it.base64Data(), it.mimeType()) }
+        if (attachments.isEmpty()) return emptyList()
+        return listOf(MessagePart.Text("[image(s) returned by $toolName]")) + attachments
+    }
+
+    /** The note appended to a tool result whose images were not sent, or null when nothing was dropped. */
+    @JvmStatic
+    fun toolImageNote(images: List<ToolImage>, acceptsImages: Boolean): String? = when {
+        images.isEmpty() -> null
+        !acceptsImages -> "\n[${images.size} image(s) not shown: the selected model does not accept images]"
+        else -> null
     }
 
     private fun describe(block: ContentBlock): String? = when (block) {
