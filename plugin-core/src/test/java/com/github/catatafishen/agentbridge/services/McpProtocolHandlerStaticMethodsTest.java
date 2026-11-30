@@ -303,6 +303,24 @@ class McpProtocolHandlerStaticMethodsTest {
             JsonArray content = innerResult.getAsJsonArray("content");
             assertEquals("", content.get(0).getAsJsonObject().get("text").getAsString());
         }
+
+        @Test
+        void appendsImagesAsMcpImageItemsAfterTheText() {
+            JsonObject request = new JsonObject();
+            request.addProperty("id", 1);
+            request.addProperty("jsonrpc", "2.0");
+
+            JsonObject result = McpProtocolHandler.buildToolResult(request, "caption", false,
+                java.util.List.of(new com.github.catatafishen.agentbridge.psi.ToolImage("abc", "image/png")));
+
+            JsonArray content = result.getAsJsonObject("result").getAsJsonArray("content");
+            assertEquals(2, content.size());
+            assertEquals("text", content.get(0).getAsJsonObject().get("type").getAsString());
+            JsonObject image = content.get(1).getAsJsonObject();
+            assertEquals("image", image.get("type").getAsString());
+            assertEquals("abc", image.get("data").getAsString());
+            assertEquals("image/png", image.get("mimeType").getAsString());
+        }
     }
 
     // ── respondResult ─────────────────────────────────────────────────────────

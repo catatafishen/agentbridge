@@ -191,7 +191,9 @@ public final class PsiBridgeService implements Disposable {
      */
     private static final long MAX_EDIT_TURN_HOLD_SECONDS = 30;
 
-    /** MCP worker threads currently blocked on a permission prompt; see {@link #isAwaitingUserPermission}. */
+    /**
+     * MCP worker threads currently blocked on a permission prompt; see {@link #isAwaitingUserPermission}.
+     */
     private final Set<Thread> threadsAwaitingUserPermission = ConcurrentHashMap.newKeySet();
 
     /**
@@ -512,7 +514,7 @@ public final class PsiBridgeService implements Disposable {
             }
             outputSize = content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
             tracker.mcpComplete(callRecord.getRecordId(), content, !toolResult.isError());
-            return toolResult.isError() ? ToolResult.error(content) : ToolResult.success(content);
+            return toolResult.withContent(content);
         } catch (com.intellij.openapi.progress.ProcessCanceledException e) {
             // The instanceof + early-return pattern is intentional: splitting into a separate
             // catch for CannotRunReadActionException would trigger IntelliJ's "PCE inheritor
@@ -895,7 +897,7 @@ public final class PsiBridgeService implements Disposable {
         // below (the request was answered without the user, like AcpClient does).
         if (preview != null && promptProvider != null
             && ActiveAgentManager
-                .getEditApprovalAutoDiff(project)) {
+            .getEditApprovalAutoDiff(project)) {
             final EditPreviewBuilder.Preview p = preview;
             ApplicationManager.getApplication().invokeLater(() -> {
                 if (project.isDisposed()) return;
@@ -957,7 +959,7 @@ public final class PsiBridgeService implements Disposable {
      * blocking the permission ask.
      */
     private @Nullable EditPreviewBuilder.Preview appendEditPreviewArgs(
-            JsonObject context, String toolName, @Nullable JsonObject arguments) {
+        JsonObject context, String toolName, @Nullable JsonObject arguments) {
         if (!EditPreviewBuilder.isPreviewableTool(toolName)) return null;
         if (arguments == null) return null;
         try {
@@ -981,7 +983,9 @@ public final class PsiBridgeService implements Disposable {
         }
     }
 
-    /** The bubble args for an edit preview card: the call's small arguments plus the card's path, diff and texts. */
+    /**
+     * The bubble args for an edit preview card: the call's small arguments plus the card's path, diff and texts.
+     */
     private JsonObject previewCardArgs(JsonObject arguments, EditPreviewBuilder.Preview preview, String diff) {
         int[] stats = EditPreviewBuilder.changeStats(preview.oldText(), preview.newText());
         JsonObject args = new JsonObject();

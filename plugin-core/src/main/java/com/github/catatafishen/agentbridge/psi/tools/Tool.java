@@ -46,12 +46,19 @@ public abstract class Tool implements ToolDefinition {
         this.argumentsHash = argumentsHash;
         String validationError = validateRequiredParams(args);
         if (validationError != null) return ToolResult.error(validationError);
-        String rawResult = execute(args);
+        ToolResult raw = executeForResult(args);
         String warning = buildUnknownParamsWarning(args);
-        if (warning == null) return ToolResult.of(rawResult);
         // Only prepend warning to successful results — never obscure errors
-        if (ToolError.isError(rawResult)) return ToolResult.error(rawResult);
-        return ToolResult.success(rawResult != null ? warning + rawResult : warning);
+        if (warning == null || raw.isError()) return raw;
+        return raw.withContent(warning + raw.contentOrEmpty());
+    }
+
+    /**
+     * Runs the tool and returns a structured result. The default wraps the String-based
+     * {@link #execute(JsonObject)}; override it to return something text cannot carry, such as images.
+     */
+    protected @NotNull ToolResult executeForResult(@NotNull JsonObject args) throws Exception {
+        return ToolResult.of(execute(args));
     }
 
     /**
