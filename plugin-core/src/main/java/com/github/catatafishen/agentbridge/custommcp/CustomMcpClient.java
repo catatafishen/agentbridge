@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.custommcp;
 
 import com.github.catatafishen.agentbridge.custommcp.oauth.McpOAuthRequiredException;
+import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -162,29 +163,20 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
      *
      * @param toolName  the original (un-namespaced) tool name on the remote server
      * @param arguments the JSON arguments to pass
-     * @return the tool result as text, or an error description on failure
+     * @return the tool result (text, error flag and images), or an error result on failure
      */
     @Override
     @NotNull
-    public String callTool(@NotNull String toolName, @NotNull JsonObject arguments) {
+    public ToolResult callTool(@NotNull String toolName, @NotNull JsonObject arguments) {
         try {
             JsonObject params = new JsonObject();
             params.addProperty("name", toolName);
             params.add("arguments", arguments);
 
-            JsonObject response = sendRequest("tools/call", params);
-            if (response.has(KEY_ERROR)) {
-                return "Error from MCP server: " + errorMessage(response);
-            }
-            if (!response.has(KEY_RESULT)) return "";
-
-            JsonObject result = response.getAsJsonObject(KEY_RESULT);
-            boolean isError = result.has("isError") && result.get("isError").getAsBoolean();
-            String text = extractTextContent(result);
-            return isError ? "Error: " + text : text;
+            return CustomMcpResults.fromResponse(sendRequest("tools/call", params));
         } catch (IOException e) {
             LOG.warn("Failed to call tool '" + toolName + "' on " + url, e);
-            return "Failed to reach MCP server at " + url + ": " + e.getMessage();
+            return ToolResult.error("Error: failed to reach MCP server at " + url + ": " + e.getMessage());
         }
     }
 

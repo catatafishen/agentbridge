@@ -1,10 +1,13 @@
 package com.github.catatafishen.agentbridge.custommcp;
 
+import com.github.catatafishen.agentbridge.psi.ToolImage;
+import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.github.catatafishen.agentbridge.services.ToolDefinition;
 import com.github.catatafishen.agentbridge.services.ToolRegistry;
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,7 +26,7 @@ class CustomMcpToolProxyTest {
     private static final String TOOL_DESC = "Search project files by pattern";
     private static final String INSTRUCTIONS = "Only search within the src/ directory";
 
-    private static final McpToolCaller NOOP_CALLER = (name, args) -> "";
+    private static final McpToolCaller NOOP_CALLER = (name, args) -> ToolResult.success("");
 
     // ── ID composition ─────────────────────────────────────
 
@@ -146,7 +149,7 @@ class CustomMcpToolProxyTest {
         McpToolCaller caller = (name, args) -> {
             capturedName.set(name);
             capturedArgs.set(args);
-            return "tool result";
+            return ToolResult.success("tool result");
         };
 
         var toolInfo = new CustomMcpClient.ToolInfo(TOOL_NAME, TOOL_DESC, null);
@@ -159,6 +162,20 @@ class CustomMcpToolProxyTest {
         assertEquals("tool result", result);
         assertEquals(TOOL_NAME, capturedName.get());
         assertSame(args, capturedArgs.get());
+    }
+
+    @Test
+    void execute_withHash_keepsTheServersImagesAndErrorFlag() {
+        var image = new ToolImage("QUJD", "image/png");
+        McpToolCaller caller = (name, args) -> ToolResult.error("Error: partial").withImages(List.of(image));
+        var proxy = new CustomMcpToolProxy(SERVER_PREFIX, caller,
+            new CustomMcpClient.ToolInfo(TOOL_NAME, TOOL_DESC, null), "");
+
+        ToolResult result = proxy.execute(new JsonObject(), null);
+
+        assertTrue(result.isError());
+        assertEquals("Error: partial", result.content());
+        assertEquals(List.of(image), result.images());
     }
 
     // ── Helpers ────────────────────────────────────────────

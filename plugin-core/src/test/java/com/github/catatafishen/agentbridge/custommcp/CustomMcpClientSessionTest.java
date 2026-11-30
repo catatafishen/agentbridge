@@ -194,7 +194,7 @@ class CustomMcpClientSessionTest {
 
         try (CustomMcpClient client = new CustomMcpClient(serverUrl)) {
             client.initialize();
-            String result = client.callTool("echo", new JsonObject());
+            String result = client.callTool("echo", new JsonObject()).contentOrEmpty();
 
             assertEquals("recovered", result);
             assertEquals(secondSession, client.getSessionId());
@@ -230,11 +230,12 @@ class CustomMcpClientSessionTest {
 
         try (CustomMcpClient client = new CustomMcpClient(serverUrl)) {
             client.initialize();
-            String result = client.callTool("echo", new JsonObject());
+            var result = client.callTool("echo", new JsonObject());
 
             assertEquals(4, requests.size(), "Should not retry more than once");
-            assertTrue(result.contains("Failed") || result.contains("Error") || result.isEmpty(),
-                "Should surface error when retry also fails");
+            // A 404 without a body on the retry currently yields an empty result, not an error.
+            assertTrue(result.isError() || result.contentOrEmpty().isEmpty(),
+                "Should surface an error (or nothing) when the retry also fails");
         }
     }
 
