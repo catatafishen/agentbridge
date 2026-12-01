@@ -62,7 +62,16 @@ When the user switches from agent A to agent B:
     - Fires switch listeners
     - Calls `SessionSwitchService.onAgentSwitch(prevId, toId)` on a pooled thread
 
-2. **`SessionSwitchService.doExport(fromId, toId)`** executes 2 steps:
+2. **`SessionResumePlan.decide`** chooses between resuming the agent's own session and
+   exporting a copy. The `agent_sessions` table records, per conversation and agent
+   profile, the agent's session and the last turn it holds. The agent resumes its own
+   session when that turn is the conversation's last turn. Otherwise, and always for
+   Copilot, Claude CLI, Kiro, Junie and Codex (`needsExportToResume`), `doExport` writes
+   a copy. Restart, reconnect, IDE close and a conversation picked in the connect panel
+   take the same decision through `SessionSwitchService.prepareSession`. Preparations run one after another, and
+   `awaitPendingExport` waits for all of them.
+
+   **`SessionSwitchService.doExport(fromId, toId)`** executes 2 steps:
 
    **Step 1 — Load current v2 session** (`loadCurrentV2Session`):
    Reads the active session from `.agent-work/sessions/<uuid>.jsonl`.
@@ -80,7 +89,10 @@ When the user switches from agent A to agent B:
       sends `session/resume` with `{sessionId, cwd, mcpServers}` first. Falls back to
       `session/new` on failure.
     - Otherwise, adds `"resumeSessionId": "<id>"` to the ACP `session/new` request
-    - `detectResumeFailed()` enables injection fallback if the agent ignored the ID
+    - If `session/load` of the agent's own session fails (e.g. it was deleted on the
+      agent's side), `tryResumeCopy` exports a copy and resumes that instead
+    - `detectResumeFailed()` enables injection fallback if the agent ignored the ID, or
+      when no copy could be loaded either
 
 ## Native Session Locations
 
