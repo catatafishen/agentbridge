@@ -315,7 +315,7 @@ public final class JunieClient extends AcpClient {
      * the error queue via a broken permission response.
      */
     @Override
-    protected void beforeCreateSession(String cwd) throws ClientStartException {
+    protected void beforeCreateSession() throws ClientStartException {
         if (!restartBeforeNextSession) return;
         restartBeforeNextSession = false;
         LOG.info("Junie: restarting process to clear poisoned permission-response queue");

@@ -60,6 +60,7 @@ import com.intellij.util.SystemProperties;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.io.File;
 import java.io.IOException;
@@ -565,7 +566,7 @@ public abstract class AcpClient extends AbstractClient {
         try {
             // Snapshot the current session before it starts so the user can revert to it.
             tryBranchSessionAtStartup();
-            beforeCreateSession(cwd);
+            beforeCreateSession();
             requestedResumeId = loadResumeSessionId();
 
             String resumedSessionId = tryResumeRequestedSession(cwd);
@@ -1403,8 +1404,10 @@ public abstract class AcpClient extends AbstractClient {
     /**
      * Called at the very start of {@code createSession}, before the {@code session/new} RPC.
      * Override to perform per-session setup, e.g. restarting a poisoned process.
+     *
+     * @throws ClientStartException if an override restarts the agent process and the restart fails
      */
-    protected void beforeCreateSession(String cwd) throws ClientStartException {
+    protected void beforeCreateSession() throws ClientStartException {
         CustomMcpSettings.getInstance(project).resetCurrentStatesToDefault();
         CustomMcpRegistrar.getInstance(project).syncRegistrations();
     }
@@ -1540,25 +1543,13 @@ public abstract class AcpClient extends AbstractClient {
      * suppressed when the client already exposes agent selection through its own
      * {@code getAvailableAgents()} list (e.g. Copilot CLI advertising the agent definition files
      * it was given as a config option).</p>
+     *
+     * <p>Options covered by the mode list stay, so an agent's custom modes remain selectable.</p>
      */
     static List<SessionOption> filterSessionOptionsStatic(
         @NotNull List<AbstractClient.AgentConfigOption> configOptions,
         @NotNull Set<String> sessionModelIds,
         @NotNull Set<String> agentSlugs) {
-        return filterSessionOptionsStatic(configOptions, sessionModelIds, agentSlugs, Collections.emptySet());
-    }
-
-    /**
-     * Variant that also accepts mode slugs — config options whose values are a subset of
-     * {@code modeSlugs} are suppressed to avoid a redundant dropdown section when the agent
-     * already exposes those modes through {@link #getAvailableModes()} or a {@code "mode"}
-     * config option that was already extracted into {@link #availableModes}.
-     */
-    static List<SessionOption> filterSessionOptionsStatic(
-        @NotNull List<AbstractClient.AgentConfigOption> configOptions,
-        @NotNull Set<String> sessionModelIds,
-        @NotNull Set<String> agentSlugs,
-        @NotNull Set<String> modeSlugs) {
         return configOptions.stream()
             .filter(opt -> {
                 Set<String> optValueIds = opt.values().stream()
@@ -1594,10 +1585,7 @@ public abstract class AcpClient extends AbstractClient {
         Set<String> agentSlugs = agents.isEmpty()
             ? Collections.emptySet()
             : agents.stream().map(AgentMode::slug).collect(Collectors.toSet());
-        Set<String> modeSlugs = availableModes.isEmpty()
-            ? Collections.emptySet()
-            : availableModes.stream().map(AgentMode::slug).collect(Collectors.toSet());
-        List<SessionOption> acpOptions = filterSessionOptionsStatic(availableConfigOptions, sessionModelIds, agentSlugs, modeSlugs);
+        List<SessionOption> acpOptions = filterSessionOptionsStatic(availableConfigOptions, sessionModelIds, agentSlugs);
         List<SessionOption> localOptions = localSessionOptions();
         if (localOptions.isEmpty()) {
             return acpOptions;
@@ -1619,6 +1607,8 @@ public abstract class AcpClient extends AbstractClient {
     /**
      * Applies a plugin-local session option (see {@link #localSessionOptions}).
      *
+     * @param key   the option's key, as listed by {@link #localSessionOptions}
+     * @param value the selected value's id
      * @return {@code true} if the key was handled locally and must not be sent to the agent
      */
     protected boolean applyLocalSessionOption(@NotNull String key, @NotNull String value) {
@@ -1673,7 +1663,7 @@ public abstract class AcpClient extends AbstractClient {
             for (JsonElement e : res.getAsJsonArray(KEY_CONFIG_OPTIONS)) {
                 if (e.isJsonObject()) {
                     NewSessionResponse.SessionConfigOption opt =
-                        messageParser.parseConfigOption(e.getAsJsonObject());
+                        AcpMessageParser.parseConfigOption(e.getAsJsonObject());
                     if (opt != null) parsed.add(opt);
                 }
             }
@@ -2270,7 +2260,7 @@ public abstract class AcpClient extends AbstractClient {
             // Re-throw so start() fails and the error is surfaced to the user rather than
             // silently connecting with an empty model list.
             LOG.error(displayName() + ": startup session creation failed — agent will not connect: " + e.getMessage(), e);
-            throw e instanceof RuntimeException ? (RuntimeException) e : new RuntimeException(e.getMessage(), e);
+            throw e instanceof RuntimeException runtimeException ? runtimeException : new RuntimeException(e.getMessage(), e);
         }
     }
 
@@ -2322,6 +2312,11 @@ public abstract class AcpClient extends AbstractClient {
         });
     }
 
+    @VisibleForTesting
+    void setUpdateConsumer(@Nullable Consumer<SessionUpdate> consumer) {
+        updateConsumer.set(consumer);
+    }
+
     /** Whether a {@code session/update} belongs to {@code sessionId}; one that names no session is taken as its. */
     static boolean isUpdateForSession(@NotNull JsonObject params, @Nullable String sessionId) {
         if (sessionId == null) return false;
@@ -2332,6 +2327,9 @@ public abstract class AcpClient extends AbstractClient {
     /**
      * Hook for notifications other than {@code session/update}, such as an agent's own extension
      * methods. Overrides that turn one into a {@link SessionUpdate} pass it to {@link #deliverUpdate}.
+     *
+     * @param method the notification's JSON-RPC method
+     * @param params the notification's params, or {@code null} if it has none
      */
     protected void handleAgentSpecificNotification(@NotNull String method, @Nullable JsonObject params) {
         LOG.debug(displayName() + ": ignoring notification " + method);

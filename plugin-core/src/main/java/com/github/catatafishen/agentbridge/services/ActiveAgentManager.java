@@ -23,6 +23,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Project service that manages which ACP agent profile is currently active,
@@ -66,10 +69,9 @@ public final class ActiveAgentManager implements Disposable {
      * their {@code initialize}, so a session that belongs to an earlier process can be told apart from the
      * one the managed agent is using now.
      */
-    private final java.util.concurrent.atomic.AtomicLong agentGeneration =
-        new java.util.concurrent.atomic.AtomicLong();
+    private final AtomicLong agentGeneration = new AtomicLong();
 
-    private volatile AbstractClient acpClient;
+    private final AtomicReference<AbstractClient> acpClient = new AtomicReference<>();
     private AgentConfig cachedConfig;
     private GenericSettings cachedSettings;
     private GenericAgentUiSettings cachedUiSettings;
@@ -91,8 +93,7 @@ public final class ActiveAgentManager implements Disposable {
      * AtomicInteger (not AtomicBoolean) so nested or overlapping prompts both increment
      * safely — the restart guard stays active until every active prompt has finished.
      */
-    private final java.util.concurrent.atomic.AtomicInteger inFlightPromptCount =
-        new java.util.concurrent.atomic.AtomicInteger(0);
+    private final AtomicInteger inFlightPromptCount = new AtomicInteger(0);
 
     public ActiveAgentManager(@NotNull Project project) {
         this.project = project;
@@ -300,12 +301,13 @@ public final class ActiveAgentManager implements Disposable {
         // path — the restart kills the dying transport and fails the in-flight future with
         // a bare "Agent process exited unexpectedly" before handlePromptError can show the
         // proper Reconnect banner.
-        boolean needStart = !started || acpClient == null
-            || (!acpClient.isHealthy() && inFlightPromptCount.get() == 0);
+        AbstractClient client = acpClient.get();
+        boolean needStart = !started || client == null
+            || (!client.isHealthy() && inFlightPromptCount.get() == 0);
         if (needStart) {
             start();
         }
-        return acpClient;
+        return acpClient.get();
     }
 
     /**
@@ -323,9 +325,7 @@ public final class ActiveAgentManager implements Disposable {
     public void endPrompt() {
         int remaining = inFlightPromptCount.updateAndGet(v -> Math.max(0, v - 1));
         if (remaining == 0) {
-            // Snapshot the volatile field — a concurrent stop()/agent switch can
-            // null acpClient between the null check and isHealthy() otherwise.
-            AbstractClient client = acpClient;
+            AbstractClient client = acpClient.get();
             if (client != null && !client.isHealthy()) {
                 LOG.info("In-flight prompt finished; agent client is unhealthy and will be "
                     + "restarted on next access");
@@ -341,16 +341,15 @@ public final class ActiveAgentManager implements Disposable {
      */
     @Nullable
     public AbstractClient getClientIfRunning() {
-        if (isClientHealthy()) {
-            return acpClient;
-        }
-        return null;
+        AbstractClient client = acpClient.get();
+        return started && client != null && client.isHealthy() ? client : null;
     }
 
     @Nullable
     public String checkAuthentication() {
-        if (isClientHealthy()) {
-            return acpClient.checkAuthentication();
+        AbstractClient client = getClientIfRunning();
+        if (client != null) {
+            return client.checkAuthentication();
         }
         // No pre-start credential probing — auth state is observed at runtime from the
         // agent's own error responses. See docs/AUTH-HANDLING.md.
@@ -376,31 +375,33 @@ public final class ActiveAgentManager implements Disposable {
             AgentProfile profile = getActiveProfile();
             LOG.info("Starting agent " + agentId + " (" + profile.getDisplayName() + ") for project: " + project.getName());
 
-            if (acpClient != null) {
-                acpClient.close();
+            AbstractClient previous = acpClient.get();
+            if (previous != null) {
+                previous.close();
             }
 
             clearCachedConfig();
 
-            switch (profile.getTransportType()) {
+            AbstractClient client = switch (profile.getTransportType()) {
                 case CLAUDE_CLI -> {
                     int mcpPort = resolveMcpPort();
                     AgentConfig config = resolveStartConfig();
-                    acpClient = new ClaudeClient(profile, config, ToolRegistry.getInstance(project), project, mcpPort);
+                    yield new ClaudeClient(profile, config, ToolRegistry.getInstance(project), project, mcpPort);
                 }
                 case CODEX_APP_SERVER -> {
                     int mcpPort = resolveMcpPort();
                     AgentConfig config = resolveStartConfig();
-                    acpClient = new CodexClient(profile, config, ToolRegistry.getInstance(project), project, mcpPort);
+                    yield new CodexClient(profile, config, ToolRegistry.getInstance(project), project, mcpPort);
                 }
-                case ACP, IN_PROCESS -> acpClient = createAcpClient(agentId);
-            }
+                case ACP, IN_PROCESS -> createAcpClient(agentId);
+            };
+            acpClient.set(client);
 
             // Apply persisted agent selection before start() builds the launch command.
-            // Must happen before acpClient.start() since buildCommand() reads getCurrentAgentSlug().
+            // Must happen before client.start() since buildCommand() reads getCurrentAgentSlug().
             String savedAgent = getSettings().getSelectedAgent();
             if (!savedAgent.isEmpty()) {
-                acpClient.setCurrentAgentSlug(savedAgent);
+                client.setCurrentAgentSlug(savedAgent);
             }
 
             // Apply persisted mode selection (e.g. an ACP session mode like an edit-approval
@@ -408,12 +409,12 @@ public final class ActiveAgentManager implements Disposable {
             // so the change is deferred to onSessionCreated.
             String savedMode = getSettings().getSelectedMode();
             if (!savedMode.isEmpty()) {
-                acpClient.setCurrentModeSlug(savedMode);
+                client.setCurrentModeSlug(savedMode);
             }
 
             // Bump before start(): a CLI agent can call MCP initialize while start() is still running.
             agentGeneration.incrementAndGet();
-            acpClient.start();
+            client.start();
             started = true;
 
             LOG.info(profile.getDisplayName() + " agent client started");
@@ -431,8 +432,7 @@ public final class ActiveAgentManager implements Disposable {
     public synchronized void stop() {
         if (!started) return;
         started = false;
-        AbstractClient clientToStop = acpClient;
-        acpClient = null;
+        AbstractClient clientToStop = acpClient.getAndSet(null);
         if (clientToStop != null) {
             try {
                 clientToStop.close();
@@ -691,7 +691,7 @@ public final class ActiveAgentManager implements Disposable {
      * where auto-starting a new process would be undesirable.
      */
     public boolean isClientHealthy() {
-        return started && acpClient != null && acpClient.isHealthy();
+        return getClientIfRunning() != null;
     }
 
     public void setConnected(boolean connected) {
