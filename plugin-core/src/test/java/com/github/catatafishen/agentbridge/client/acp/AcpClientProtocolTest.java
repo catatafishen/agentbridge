@@ -18,7 +18,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -984,34 +983,13 @@ class AcpClientProtocolTest {
         }
 
         @Override
-        protected void beforeCreateSession(String cwd) {
+        protected void beforeCreateSession() {
             // no-op for tests
         }
 
         @Override
         protected void tryBranchSessionAtStartup() {
             // no-op for tests
-        }
-
-        // Expose protected methods for test access
-        void setUpdateConsumer(Consumer<SessionUpdate> consumer) {
-            try {
-                var field = AcpClient.class.getDeclaredField("updateConsumer");
-                field.setAccessible(true);
-                ((AtomicReference<Consumer<SessionUpdate>>) field.get(this)).set(consumer);
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        }
-
-        Consumer<SessionUpdate> getUpdateConsumerForTest() {
-            try {
-                var field = AcpClient.class.getDeclaredField("updateConsumer");
-                field.setAccessible(true);
-                return ((AtomicReference<Consumer<SessionUpdate>>) field.get(this)).get();
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
         }
     }
 }

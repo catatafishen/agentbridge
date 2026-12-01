@@ -782,28 +782,14 @@ class AcpClientTest {
         }
 
         @Test
-        void modeSlugsCoverOptionValuesIsFilteredOut() {
+        void modeOptionIsKeptWhenNoModelOrAgentListCoversIt() {
             var opt = makeOpt("mode", "Session Mode", "agent", "plan");
 
             List<SessionOption> result = AcpClient.filterSessionOptionsStatic(
-                List.of(opt), Collections.emptySet(), Collections.emptySet(),
-                Set.of("agent", "plan", "ask"));
+                List.of(opt), Set.of("gpt-5"), Set.of("reviewer"));
 
-            // mode slugs no longer suppress; option should be included
             assertEquals(1, result.size());
             assertEquals("mode", result.getFirst().key());
-        }
-
-        @Test
-        void modeSlugsPartialOverlapIsIncluded() {
-            var opt = makeOpt("foo", "Foo", "x", "y");
-
-            List<SessionOption> result = AcpClient.filterSessionOptionsStatic(
-                List.of(opt), Collections.emptySet(), Collections.emptySet(),
-                Set.of("agent", "plan"));
-
-            assertEquals(1, result.size());
-            assertEquals("foo", result.getFirst().key());
         }
     }
 
@@ -1034,7 +1020,7 @@ class AcpClientTest {
         }
 
         @Override
-        protected void beforeCreateSession(String cwd) {
+        protected void beforeCreateSession() {
             // Custom MCP registration needs a live platform.
         }
 
