@@ -146,6 +146,24 @@ class CopilotAuthTest {
         }
 
         @Test
+        fun `enterprise sign in and polling use the same configured host`() {
+            val host = CopilotHost.parse("abc.ghe.com")
+            val poster = ScriptedPoster(
+                """{"device_code":"d","user_code":"U","verification_uri":"https://abc.ghe.com/login/device"}""",
+                """{"access_token":"enterprise-token"}""",
+            )
+            val enterpriseCode = CopilotAuth.start("client-1", poster, host)
+
+            val token = CopilotAuth.awaitToken("client-1", enterpriseCode, poster, {}, host = host)
+
+            assertEquals("enterprise-token", token)
+            assertEquals(
+                listOf("https://abc.ghe.com/login/device/code", "https://abc.ghe.com/login/oauth/access_token"),
+                poster.urls,
+            )
+        }
+
+        @Test
         fun `pending then token returns the token after waiting the interval plus the safety margin`() {
             val poster = ScriptedPoster("""{"error":"authorization_pending"}""", """{"access_token":"gho_ok"}""")
             val sleeps = mutableListOf<Long>()
