@@ -106,8 +106,8 @@ object CopilotAuth {
 
     /** Requests a device code. The caller shows [DeviceCode.userCode] and opens [DeviceCode.verificationUri]. */
     @JvmStatic
-    fun start(clientId: String, http: JsonPoster): DeviceCode =
-        parseDeviceCode(http.post(DEVICE_CODE_URL, deviceCodeRequest(clientId)))
+    fun start(clientId: String, http: JsonPoster, host: CopilotHost = CopilotHost.parse("")): DeviceCode =
+        parseDeviceCode(http.post(host.deviceCodeUrl, deviceCodeRequest(clientId)))
 
     /**
      * Polls until the user finishes (or fails) the sign-in and returns the access token.
@@ -123,6 +123,7 @@ object CopilotAuth {
         sleeper: (Long) -> Unit,
         isCancelled: () -> Boolean = { false },
         nowMillis: () -> Long = System::currentTimeMillis,
+        host: CopilotHost = CopilotHost.parse(""),
     ): String {
         var interval = code.intervalSeconds.coerceAtLeast(1)
         val deadline = nowMillis() + code.expiresInSeconds * 1000L
@@ -134,7 +135,7 @@ object CopilotAuth {
             // cancelled or expired sign-in never sends one more request that could still yield a token.
             if (isCancelled()) throw AuthException("Sign-in cancelled")
             if (nowMillis() > deadline) throw AuthException("The sign-in code expired. Start again.")
-            when (val result = parsePoll(http.post(ACCESS_TOKEN_URL, pollRequest(clientId, code.deviceCode)))) {
+            when (val result = parsePoll(http.post(host.accessTokenUrl, pollRequest(clientId, code.deviceCode)))) {
                 is PollResult.Token -> return result.accessToken
                 PollResult.Pending -> Unit
                 is PollResult.SlowDown -> interval = result.newIntervalSeconds ?: (interval + SLOW_DOWN_INCREMENT_S)

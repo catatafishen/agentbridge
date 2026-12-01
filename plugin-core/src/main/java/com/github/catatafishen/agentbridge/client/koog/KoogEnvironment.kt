@@ -82,6 +82,8 @@ interface KoogEnvironment {
 class IdeKoogEnvironment(private val project: Project) : KoogEnvironment {
 
     override val tools: ToolBackend by lazy { McpToolBackend(project) }
+    @Volatile
+    private var copilotHost = CopilotHost.parse(KoogSettings.copilotHost)
 
     override fun nestedTools(sessionKey: String): ToolBackend = McpToolBackend(
         project,
@@ -89,12 +91,17 @@ class IdeKoogEnvironment(private val project: Project) : KoogEnvironment {
         excludedTools = NestedSessionPolicy.FORBIDDEN_TOOLS,
     )
 
-    override fun configurationProblem(): String? = KoogSettings.configurationProblem()
+    override fun configurationProblem(): String? {
+        copilotHost = CopilotHost.parse(KoogSettings.copilotHost)
+        return KoogSettings.problem(
+            provider(), credential(KoogProviderKind.COPILOT), KoogSettings.openAiApiKey, KoogSettings.modelId,
+        )
+    }
 
     override fun provider(): KoogProviderKind = KoogSettings.provider
 
     override fun credential(kind: KoogProviderKind): String? =
-        if (kind == KoogProviderKind.COPILOT) KoogSettings.copilotToken else KoogSettings.openAiApiKey
+        if (kind == KoogProviderKind.COPILOT) KoogSettings.copilotToken(copilotHost) else KoogSettings.openAiApiKey
 
     override fun preferredModelId(): String = KoogSettings.modelId
 
@@ -183,14 +190,16 @@ class IdeKoogEnvironment(private val project: Project) : KoogEnvironment {
 
     private fun copilotIdentity(): Map<String, String> = CopilotHeaders.identity(userAgent(), editorVersion())
 
-    private var cachedSessions: Pair<String, CopilotSessions>? = null
+    private var cachedSessions: Triple<String, CopilotHost, CopilotSessions>? = null
 
     /** One session cache per sign-in token, shared by the model list and the chat executor. */
     @Synchronized
-    private fun copilotSessions(githubToken: String): CopilotSessions =
-        cachedSessions?.takeIf { it.first == githubToken }?.second
-            ?: CopilotSessions({ KoogNetwork.fetchCopilotSession(githubToken, copilotIdentity()) })
-                .also { cachedSessions = githubToken to it }
+    private fun copilotSessions(githubToken: String): CopilotSessions {
+        val host = copilotHost
+        return cachedSessions?.takeIf { it.first == githubToken && it.second == host }?.third
+            ?: CopilotSessions({ KoogNetwork.fetchCopilotSession(githubToken, copilotIdentity(), host) })
+                .also { cachedSessions = Triple(githubToken, host, it) }
+    }
 
     private fun bundled(resource: String): String =
         IdeKoogEnvironment::class.java.getResourceAsStream(resource)?.use { it.readBytes().decodeToString().trim() }

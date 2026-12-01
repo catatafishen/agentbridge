@@ -31,8 +31,8 @@ object KoogNetwork {
      * [identity] must be the same headers later sent on chat requests: the session is scoped to them.
      */
     @JvmStatic
-    fun fetchCopilotSession(githubToken: String, identity: Map<String, String>): String = try {
-        HttpRequests.request(CopilotAuth.SESSION_URL)
+    fun fetchCopilotSession(githubToken: String, identity: Map<String, String>, host: CopilotHost): String = try {
+        HttpRequests.request(host.sessionUrl)
             .accept(JsonContentType.MEDIA_TYPE)
             .connectTimeout(TIMEOUT_MS)
             .readTimeout(TIMEOUT_MS)

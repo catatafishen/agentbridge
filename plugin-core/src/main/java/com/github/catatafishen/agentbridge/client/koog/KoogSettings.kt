@@ -19,6 +19,7 @@ object KoogSettings {
     private const val PREFIX = "agentbridge.koog."
     private const val KEY_PROVIDER = PREFIX + "provider"
     private const val KEY_BASE_URL = PREFIX + "openaiBaseUrl"
+    private const val KEY_COPILOT_HOST = PREFIX + "copilotHost"
     private const val KEY_MODEL = PREFIX + "model"
     private const val KEY_CONTEXT_WINDOW = PREFIX + "openaiContextWindow"
 
@@ -44,18 +45,20 @@ object KoogSettings {
         get() = props.getInt(KEY_CONTEXT_WINDOW, 0)
         set(value) = props.setValue(KEY_CONTEXT_WINDOW, value.coerceAtLeast(0), 0)
 
-    var copilotToken: String?
-        get() = secret("copilot.oauth-token")
-        set(value) = setSecret("copilot.oauth-token", value)
+    var copilotHost: String
+        get() = props.getValue(KEY_COPILOT_HOST, CopilotHost.DEFAULT_HOST)
+        set(value) = props.setValue(KEY_COPILOT_HOST, CopilotHost.parse(value).host, CopilotHost.DEFAULT_HOST)
+
+    internal fun copilotTokenKey(host: CopilotHost): String =
+        if (host.host == CopilotHost.DEFAULT_HOST) "copilot.oauth-token" else "copilot.oauth-token.${host.host}"
+
+    fun copilotToken(host: CopilotHost): String? = secret(copilotTokenKey(host))
+
+    fun setCopilotToken(host: CopilotHost, value: String?) = setSecret(copilotTokenKey(host), value)
 
     var openAiApiKey: String?
         get() = secret("openai.api-key")
         set(value) = setSecret("openai.api-key", value)
-
-    /**
-     * What stops the agent from starting, or null when it is ready. Phrased as the next step to take.
-     */
-    fun configurationProblem(): String? = problem(provider, copilotToken, openAiApiKey, modelId)
 
     /** Pure so it can be tested: the rules for "is this configuration usable". */
     @JvmStatic

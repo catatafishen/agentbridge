@@ -18,7 +18,9 @@ directly and runs every tool call through AgentBridge's tool layer, inside the I
 
 1. Open **Settings → Tools → AgentBridge → Agents → Built-in Agent (Koog)**.
 2. Pick a provider:
-    - **GitHub Copilot subscription**: press **Sign in with GitHub…**. A window shows a code in large type (it is also
+    - **GitHub Copilot subscription**: leave **GitHub host** as `github.com`, or enter your enterprise host (for example
+      `abc.ghe.com`) before pressing **Sign in with GitHub…**. Sign in separately for each host; the existing
+      `github.com` sign-in remains available. A window shows a code in large type (it is also
       copied to the clipboard) and GitHub opens in your browser; enter the code there and click Authorize. The window
       stays open while it waits and closes itself when you are signed in. The token is kept in the IDE's password safe.
       Models are listed from your subscription.

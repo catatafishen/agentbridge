@@ -2,6 +2,7 @@ package com.github.catatafishen.agentbridge.settings
 
 import com.github.catatafishen.agentbridge.BuildInfo
 import com.github.catatafishen.agentbridge.client.koog.CopilotAuth
+import com.github.catatafishen.agentbridge.client.koog.CopilotHost
 import com.github.catatafishen.agentbridge.client.koog.KoogNetwork
 import com.github.catatafishen.agentbridge.client.koog.KoogProviderKind
 import com.github.catatafishen.agentbridge.client.koog.KoogSettings
@@ -9,6 +10,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.Configurable
 import com.intellij.openapi.options.ConfigurableProvider
+import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
@@ -18,6 +20,8 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPasswordField
+import com.intellij.ui.components.JBTextField
+import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.bindIntText
@@ -28,6 +32,7 @@ import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.intellij.util.ui.UIUtil
 import java.io.IOException
 import javax.swing.SwingUtilities
+import javax.swing.event.DocumentEvent
 
 /**
  * Registers the Koog settings page. Where the agent can run it is the real page; everywhere else (Kotlin runtime
@@ -58,6 +63,7 @@ class KoogClientConfigurable(private val project: Project) :
     SearchableConfigurable {
 
     private val copilotStatus = JBLabel()
+    private val copilotHostField = JBTextField()
     private val apiKeyField = JBPasswordField()
     private var apiKeyLoaded = false
 
@@ -83,6 +89,12 @@ class KoogClientConfigurable(private val project: Project) :
         }
 
         group("GitHub Copilot subscription") {
+            row("GitHub host:") {
+                cell(copilotHostField)
+                    .align(AlignX.FILL)
+                    .comment("Use github.com or your enterprise host, e.g. abc.ghe.com. Sign in separately for each host.")
+                    .bindText({ KoogSettings.copilotHost }, { KoogSettings.copilotHost = it })
+            }
             row("Status:") { cell(copilotStatus) }
             row {
                 button("Sign in with GitHub…") { signIn() }
@@ -158,6 +170,11 @@ class KoogClientConfigurable(private val project: Project) :
         super<BoundConfigurable>.isModified() || (apiKeyLoaded && String(apiKeyField.password) != cachedApiKey)
 
     override fun apply() {
+        try {
+            CopilotHost.parse(copilotHostField.text)
+        } catch (e: IllegalArgumentException) {
+            throw ConfigurationException(e.message ?: "Invalid GitHub host.")
+        }
         super<BoundConfigurable>.apply()
         if (apiKeyLoaded) {
             val key = String(apiKeyField.password)
@@ -170,13 +187,22 @@ class KoogClientConfigurable(private val project: Project) :
     private var cachedApiKey: String = ""
 
     private fun refreshCopilotStatus() {
+        val host = try {
+            CopilotHost.parse(copilotHostField.text)
+        } catch (_: IllegalArgumentException) {
+            copilotStatus.text = "Invalid GitHub host"
+            copilotStatus.foreground = UIUtil.getLabelForeground()
+            return
+        }
         copilotStatus.text = "Checking…"
         copilotStatus.foreground = UIUtil.getLabelForeground()
         ApplicationManager.getApplication().executeOnPooledThread {
-            val signedIn = !KoogSettings.copilotToken.isNullOrBlank()
+            val signedIn = !KoogSettings.copilotToken(host).isNullOrBlank()
             SwingUtilities.invokeLater {
+                val current = runCatching { CopilotHost.parse(copilotHostField.text) }.getOrNull()
+                if (current != host) return@invokeLater
                 if (signedIn) {
-                    copilotStatus.text = "✓ Signed in to GitHub Copilot"
+                    copilotStatus.text = "✓ Signed in to ${host.host}"
                     copilotStatus.foreground = JBColor(0x008000, 0x4EC94E)
                 } else {
                     copilotStatus.text = "Not signed in"
@@ -187,21 +213,40 @@ class KoogClientConfigurable(private val project: Project) :
     }
 
     private fun signOut() {
+        val host = selectedHost() ?: return
         ApplicationManager.getApplication().executeOnPooledThread {
-            KoogSettings.copilotToken = null
-            refreshCopilotStatus()
+            KoogSettings.setCopilotToken(host, null)
+            SwingUtilities.invokeLater { refreshCopilotStatus() }
         }
     }
 
     private fun signIn() {
-        ProgressManager.getInstance().run(RequestCodeTask(project, CopilotAuth.CLIENT_ID) { refreshCopilotStatus() })
+        val host = selectedHost() ?: return
+        ProgressManager.getInstance().run(RequestCodeTask(project, CopilotAuth.CLIENT_ID, host) { refreshCopilotStatus() })
+    }
+
+    private fun selectedHost(): CopilotHost? {
+        return try {
+            CopilotHost.parse(copilotHostField.text)
+        } catch (e: IllegalArgumentException) {
+            Messages.showErrorDialog(project, e.message ?: "Invalid GitHub host.", SIGN_IN_TITLE)
+            null
+        }
+    }
+
+    init {
+        copilotHostField.document.addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) = refreshCopilotStatus()
+        })
     }
 
     /**
      * Asks GitHub for a device code (a quick call, so a small modal progress), then hands over to
      * [CopilotSignInDialog], which shows the code and waits for the user to authorize it.
      */
-    private class RequestCodeTask(project: Project, private val clientId: String, private val onDone: () -> Unit) :
+    private class RequestCodeTask(
+        project: Project, private val clientId: String, private val host: CopilotHost, private val onDone: () -> Unit,
+    ) :
         Task.Modal(project, SIGN_IN_TITLE, true) {
 
         private val http = KoogNetwork.jsonPoster("AgentBridge/" + BuildInfo.getVersion())
@@ -211,7 +256,7 @@ class KoogClientConfigurable(private val project: Project) :
         override fun run(indicator: ProgressIndicator) {
             indicator.text = "Requesting a sign-in code from GitHub…"
             try {
-                code = CopilotAuth.start(clientId, http)
+                code = CopilotAuth.start(clientId, http, host)
             } catch (e: CopilotAuth.AuthException) {
                 error = e.message
             } catch (e: IOException) {
@@ -233,9 +278,10 @@ class KoogClientConfigurable(private val project: Project) :
                         clientId, deviceCode, http,
                         sleeper = { millis -> sleepUnlessCancelled(millis, isCancelled) },
                         isCancelled = isCancelled,
+                        host = host,
                     )
                 },
-                onToken = { KoogSettings.copilotToken = it },
+                onToken = { KoogSettings.setCopilotToken(host, it) },
             )
             dialog.show()
             onDone()
