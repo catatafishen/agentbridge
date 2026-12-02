@@ -4,8 +4,10 @@ import com.github.catatafishen.agentbridge.bridge.EntryData;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.util.SystemProperties;
 import org.jetbrains.annotations.NotNull;
@@ -198,82 +200,30 @@ public final class OpenCodeClientExporter {
         String lastUserMessageId = null;
         long prevTime = startTime;
         int messageCount = 0;
-
-        List<JsonObject> pendingParts = null;
-        String pendingAgent = null;
-        String pendingModel = null;
+        PendingAssistant pending = new PendingAssistant();
 
         for (EntryData entry : entries) {
             switch (entry) {
                 case EntryData.Prompt prompt -> {
                     // Flush any pending assistant message before a new user message
-                    if (pendingParts != null && !pendingParts.isEmpty()) {
+                    if (!pending.isEmpty()) {
                         prevTime++;
-                        applyForeignAgentPrefix(pendingParts, pendingAgent);
-                        flushMessage(conn, sessionId,
-                            new MessageInsert(ROLE_ASSISTANT, pendingAgent, pendingModel,
-                                pendingParts, prevTime, projectDir, lastUserMessageId));
-                        pendingParts = null;
-                        pendingAgent = null;
-                        pendingModel = null;
+                        flushMessage(conn, sessionId, pending.take(prevTime, projectDir, lastUserMessageId));
                         messageCount++;
                     }
-
-                    // Insert user message
                     prevTime++;
-                    JsonObject userPart = new JsonObject();
-                    userPart.addProperty("type", "text");
-                    userPart.addProperty("text", prompt.getText());
-
                     lastUserMessageId = flushMessage(conn, sessionId,
-                        new MessageInsert("user", "", "", List.of(userPart),
+                        new MessageInsert("user", "", "", List.of(textPart(prompt.getText())),
                             prevTime, projectDir, null));
                     messageCount++;
                 }
-                case EntryData.Text text -> {
-                    JsonObject part = new JsonObject();
-                    part.addProperty("type", "text");
-                    part.addProperty("text", text.getRaw());
-                    if (pendingParts == null) {
-                        pendingParts = new ArrayList<>();
-                        pendingAgent = text.getAgent();
-                        pendingModel = text.getModel();
-                    }
-                    pendingParts.add(part);
-                }
-                case EntryData.Thinking thinking -> {
-                    JsonObject part = new JsonObject();
-                    part.addProperty("type", REASONING);
-                    part.addProperty("text", thinking.getRaw());
-                    JsonObject time = new JsonObject();
-                    time.addProperty("start", prevTime);
-                    time.addProperty("end", prevTime);
-                    part.add("time", time);
-                    if (pendingParts == null) {
-                        pendingParts = new ArrayList<>();
-                        pendingAgent = thinking.getAgent();
-                        pendingModel = thinking.getModel();
-                    }
-                    pendingParts.add(part);
-                }
-                case EntryData.ToolCall toolCall -> {
-                    JsonObject part = buildToolInvocationPart(toolCall, prevTime);
-                    if (pendingParts == null) {
-                        pendingParts = new ArrayList<>();
-                        pendingAgent = toolCall.getAgent();
-                        pendingModel = toolCall.getModel();
-                    }
-                    pendingParts.add(part);
-                }
-                case EntryData.SubAgent subAgent -> {
-                    JsonObject part = buildSubAgentPart(subAgent);
-                    if (pendingParts == null) {
-                        pendingParts = new ArrayList<>();
-                        pendingAgent = subAgent.getAgent();
-                        pendingModel = subAgent.getModel();
-                    }
-                    pendingParts.add(part);
-                }
+                case EntryData.Text text -> pending.add(textPart(text.getRaw()), text.getAgent(), text.getModel());
+                case EntryData.Thinking thinking -> pending.add(
+                    reasoningPart(thinking.getRaw(), prevTime), thinking.getAgent(), thinking.getModel());
+                case EntryData.ToolCall toolCall -> pending.add(
+                    buildToolInvocationPart(toolCall, prevTime), toolCall.getAgent(), toolCall.getModel());
+                case EntryData.SubAgent subAgent -> pending.add(
+                    buildSubAgentPart(subAgent), subAgent.getAgent(), subAgent.getModel());
                 default -> {
                     // Skip: Status, TurnStats, ContextFiles, SessionSeparator
                 }
@@ -281,23 +231,90 @@ public final class OpenCodeClientExporter {
         }
 
         // Flush trailing assistant message
-        if (pendingParts != null && !pendingParts.isEmpty()) {
+        if (!pending.isEmpty()) {
             prevTime++;
-            applyForeignAgentPrefix(pendingParts, pendingAgent);
-            flushMessage(conn, sessionId,
-                new MessageInsert(ROLE_ASSISTANT, pendingAgent, pendingModel,
-                    pendingParts, prevTime, projectDir, lastUserMessageId));
+            flushMessage(conn, sessionId, pending.take(prevTime, projectDir, lastUserMessageId));
             messageCount++;
         }
 
         return messageCount;
     }
 
-    private static JsonObject buildSubAgentPart(@NotNull EntryData.SubAgent subAgent) {
+    /**
+     * The parts of the assistant message being built, with the agent and model of its first entry.
+     */
+    private static final class PendingAssistant {
+        private List<JsonObject> parts = new ArrayList<>();
+        private String agent;
+        private String model;
+
+        void add(@NotNull JsonObject part, @Nullable String agent, @Nullable String model) {
+            if (parts.isEmpty()) {
+                this.agent = agent;
+                this.model = model;
+            }
+            parts.add(part);
+        }
+
+        boolean isEmpty() {
+            return parts.isEmpty();
+        }
+
+        /**
+         * The parts, with the foreign-agent note applied; starts an empty message.
+         */
+        @NotNull
+        List<JsonObject> takeParts() {
+            List<JsonObject> taken = parts;
+            applyForeignAgentPrefix(taken, agent);
+            parts = new ArrayList<>();
+            return taken;
+        }
+
+        /**
+         * The message as a legacy {@link MessageInsert}; starts an empty message.
+         */
+        @NotNull
+        MessageInsert take(long time, @NotNull String projectDir, @Nullable String parentMessageId) {
+            String takenAgent = agent;
+            String takenModel = model;
+            return new MessageInsert(
+                ROLE_ASSISTANT, takenAgent, takenModel, takeParts(), time, projectDir, parentMessageId);
+        }
+
+        /**
+         * The message as v2 {@code data}; starts an empty message.
+         */
+        @NotNull
+        JsonObject takeV2(long time) {
+            String takenAgent = agent;
+            String takenModel = model;
+            return buildV2AssistantData(takenAgent, takenModel, takeParts(), time);
+        }
+    }
+
+    @NotNull
+    private static JsonObject textPart(@NotNull String text) {
         JsonObject part = new JsonObject();
         part.addProperty("type", "text");
-        part.addProperty("text", SubAgentReport.exportText(subAgent));
+        part.addProperty("text", text);
         return part;
+    }
+
+    @NotNull
+    private static JsonObject reasoningPart(@NotNull String text, long time) {
+        JsonObject part = new JsonObject();
+        part.addProperty("type", REASONING);
+        part.addProperty("text", text);
+        JsonObject timeRange = new JsonObject();
+        timeRange.addProperty("start", time);
+        timeRange.addProperty("end", time);
+        part.add("time", timeRange);
+        return part;
+    }
+
+    private static JsonObject buildSubAgentPart(@NotNull EntryData.SubAgent subAgent) {
+        return textPart(SubAgentReport.exportText(subAgent));
     }
 
     // ── ID generation ─────────────────────────────────────────────────────────
@@ -359,10 +376,7 @@ public final class OpenCodeClientExporter {
             }
         }
         // No text part found — prepend a dedicated text note
-        JsonObject notePart = new JsonObject();
-        notePart.addProperty("type", "text");
-        notePart.addProperty("text", note.strip());
-        parts.add(0, notePart);
+        parts.add(0, textPart(note.strip()));
     }
 
     /**
@@ -678,22 +692,14 @@ public final class OpenCodeClientExporter {
         long prevTime = startTime;
         int seq = 0;
         int messageCount = 0;
-
-        List<JsonObject> pendingContent = null;
-        String pendingAgent = null;
-        String pendingModel = null;
+        PendingAssistant pending = new PendingAssistant();
 
         for (EntryData entry : entries) {
             switch (entry) {
                 case EntryData.Prompt prompt -> {
-                    if (pendingContent != null && !pendingContent.isEmpty()) {
+                    if (!pending.isEmpty()) {
                         prevTime++;
-                        applyForeignAgentPrefix(pendingContent, pendingAgent);
-                        insertSessionMessage(conn, sessionId, ROLE_ASSISTANT, seq++,
-                            buildV2AssistantData(pendingAgent, pendingModel, pendingContent, prevTime), prevTime);
-                        pendingContent = null;
-                        pendingAgent = null;
-                        pendingModel = null;
+                        insertSessionMessage(conn, sessionId, ROLE_ASSISTANT, seq++, pending.takeV2(prevTime), prevTime);
                         messageCount++;
                     }
                     prevTime++;
@@ -701,53 +707,22 @@ public final class OpenCodeClientExporter {
                         buildV2UserData(prompt.getText(), prevTime), prevTime);
                     messageCount++;
                 }
-                case EntryData.Text text -> {
-                    JsonObject content = new JsonObject();
-                    content.addProperty("type", "text");
-                    content.addProperty("text", text.getRaw());
-                    if (pendingContent == null) {
-                        pendingContent = new ArrayList<>();
-                        pendingAgent = text.getAgent();
-                        pendingModel = text.getModel();
-                    }
-                    pendingContent.add(content);
-                }
-                case EntryData.Thinking thinking -> {
-                    if (pendingContent == null) {
-                        pendingContent = new ArrayList<>();
-                        pendingAgent = thinking.getAgent();
-                        pendingModel = thinking.getModel();
-                    }
-                    pendingContent.add(buildV2ReasoningContent(thinking.getRaw(), prevTime));
-                }
-                case EntryData.ToolCall toolCall -> {
-                    if (pendingContent == null) {
-                        pendingContent = new ArrayList<>();
-                        pendingAgent = toolCall.getAgent();
-                        pendingModel = toolCall.getModel();
-                    }
-                    pendingContent.add(buildV2ToolContent(toolCall, prevTime));
-                }
-                case EntryData.SubAgent subAgent -> {
-                    JsonObject content = buildSubAgentPart(subAgent);
-                    if (pendingContent == null) {
-                        pendingContent = new ArrayList<>();
-                        pendingAgent = subAgent.getAgent();
-                        pendingModel = subAgent.getModel();
-                    }
-                    pendingContent.add(content);
-                }
+                case EntryData.Text text -> pending.add(textPart(text.getRaw()), text.getAgent(), text.getModel());
+                case EntryData.Thinking thinking -> pending.add(
+                    buildV2ReasoningContent(thinking.getRaw(), prevTime), thinking.getAgent(), thinking.getModel());
+                case EntryData.ToolCall toolCall -> pending.add(
+                    buildV2ToolContent(toolCall, prevTime), toolCall.getAgent(), toolCall.getModel());
+                case EntryData.SubAgent subAgent -> pending.add(
+                    buildSubAgentPart(subAgent), subAgent.getAgent(), subAgent.getModel());
                 default -> {
                     // Skip: Status, TurnStats, ContextFiles, SessionSeparator
                 }
             }
         }
 
-        if (pendingContent != null && !pendingContent.isEmpty()) {
+        if (!pending.isEmpty()) {
             prevTime++;
-            applyForeignAgentPrefix(pendingContent, pendingAgent);
-            insertSessionMessage(conn, sessionId, ROLE_ASSISTANT, seq,
-                buildV2AssistantData(pendingAgent, pendingModel, pendingContent, prevTime), prevTime);
+            insertSessionMessage(conn, sessionId, ROLE_ASSISTANT, seq, pending.takeV2(prevTime), prevTime);
             messageCount++;
         }
 
@@ -795,8 +770,8 @@ public final class OpenCodeClientExporter {
     static JsonObject buildV2UserData(@NotNull String text, long time) {
         JsonObject data = new JsonObject();
         data.addProperty("text", text);
-        data.add("files", new com.google.gson.JsonArray());
-        data.add("agents", new com.google.gson.JsonArray());
+        data.add("files", new JsonArray());
+        data.add("agents", new JsonArray());
         JsonObject timeObj = new JsonObject();
         timeObj.addProperty(FIELD_CREATED, time);
         data.add("time", timeObj);
@@ -816,7 +791,7 @@ public final class OpenCodeClientExporter {
         modelObj.addProperty("id", modelId);
         modelObj.addProperty("variant", "default");
         data.add("model", modelObj);
-        com.google.gson.JsonArray contentArray = new com.google.gson.JsonArray();
+        JsonArray contentArray = new JsonArray();
         content.forEach(contentArray::add);
         data.add("content", contentArray);
         data.addProperty("cost", 0);
@@ -865,11 +840,8 @@ public final class OpenCodeClientExporter {
         state.add(FIELD_INPUT, parseToolInput(toolCall.getArguments()));
         if (toolCall.getResult() != null) {
             state.addProperty(FIELD_STATUS, COMPLETED);
-            com.google.gson.JsonArray outputContent = new com.google.gson.JsonArray();
-            JsonObject textEntry = new JsonObject();
-            textEntry.addProperty("type", "text");
-            textEntry.addProperty("text", toolCall.getResult());
-            outputContent.add(textEntry);
+            JsonArray outputContent = new JsonArray();
+            outputContent.add(textPart(toolCall.getResult()));
             state.add("content", outputContent);
         } else {
             state.addProperty(FIELD_STATUS, "error");
@@ -895,7 +867,7 @@ public final class OpenCodeClientExporter {
     static JsonObject parseToolInput(@Nullable String argsStr) {
         if (argsStr != null && !argsStr.isBlank()) {
             try {
-                JsonElement parsed = com.google.gson.JsonParser.parseString(argsStr);
+                JsonElement parsed = JsonParser.parseString(argsStr);
                 if (parsed.isJsonObject()) return parsed.getAsJsonObject();
             } catch (Exception ignored) {
                 // fall through to the raw wrapper below

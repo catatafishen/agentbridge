@@ -6,6 +6,9 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -494,59 +497,23 @@ class OpenCodeClientExporterTest {
         assertTrue(text.contains("The answer is 42."), "Original text should be preserved");
     }
 
-    @Test
-    void applyForeignAgentPrefix_selfAgent_noChange() {
-        // EntryData.Text.getAgent() stores the display name ("OpenCode"), not the profile ID ("opencode").
-        // The comparison is case-insensitive so both forms are recognised as self.
+    /**
+     * EntryData.Text.getAgent() stores the display name ("OpenCode"), not the profile ID ("opencode"). The
+     * comparison is case-insensitive, so both are recognised as self; no agent at all is not foreign either.
+     */
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"OpenCode", "opencode"})
+    void applyForeignAgentPrefix_selfOrNoAgent_noChange(String agent) {
         JsonObject part = new JsonObject();
         part.addProperty("type", "text");
         part.addProperty("text", "My own response.");
         List<JsonObject> parts = new ArrayList<>();
         parts.add(part);
 
-        OpenCodeClientExporter.applyForeignAgentPrefix(parts, "OpenCode");
+        OpenCodeClientExporter.applyForeignAgentPrefix(parts, agent);
 
         assertEquals("My own response.", parts.get(0).get("text").getAsString());
-    }
-
-    @Test
-    void applyForeignAgentPrefix_selfAgentProfileId_noChange() {
-        // Profile ID ("opencode") is also accepted as self-agent via case-insensitive match
-        JsonObject part = new JsonObject();
-        part.addProperty("type", "text");
-        part.addProperty("text", "My own response.");
-        List<JsonObject> parts = new ArrayList<>();
-        parts.add(part);
-
-        OpenCodeClientExporter.applyForeignAgentPrefix(parts, "opencode");
-
-        assertEquals("My own response.", parts.get(0).get("text").getAsString());
-    }
-
-    @Test
-    void applyForeignAgentPrefix_nullAgent_noChange() {
-        JsonObject part = new JsonObject();
-        part.addProperty("type", "text");
-        part.addProperty("text", "text");
-        List<JsonObject> parts = new ArrayList<>();
-        parts.add(part);
-
-        OpenCodeClientExporter.applyForeignAgentPrefix(parts, null);
-
-        assertEquals("text", parts.get(0).get("text").getAsString());
-    }
-
-    @Test
-    void applyForeignAgentPrefix_emptyAgent_noChange() {
-        JsonObject part = new JsonObject();
-        part.addProperty("type", "text");
-        part.addProperty("text", "text");
-        List<JsonObject> parts = new ArrayList<>();
-        parts.add(part);
-
-        OpenCodeClientExporter.applyForeignAgentPrefix(parts, "");
-
-        assertEquals("text", parts.get(0).get("text").getAsString());
     }
 
     @Test

@@ -31,7 +31,6 @@ public final class CopilotClientExporter {
     private static final String RESULT_KEY = "result";
     private static final String INTERACTION_ID_KEY = "interactionId";
     private static final String TURN_ID_KEY = "turnId";
-    private static final String EVT_TURN_START = "assistant.turn_start";
 
     private CopilotClientExporter() {
     }
@@ -76,48 +75,21 @@ public final class CopilotClientExporter {
             sb.append(chain.emit("session.model_change", modelData)).append('\n');
         }
 
-        boolean inTurn = false;
-        String turnId = null;
-        String interactionId = null;
+        AssistantTurn turn = new AssistantTurn(sb, chain);
 
         for (EntryData entry : entries) {
             if (entry instanceof EntryData.Prompt prompt) {
-                if (inTurn) {
-                    sb.append(chain.emit("assistant.turn_end", turnEndData(turnId))).append('\n');
-                    inTurn = false;
-                }
+                turn.end();
                 writePromptEntry(prompt, sb, chain);
             } else if (entry instanceof EntryData.Thinking thinking) {
-                if (!inTurn) {
-                    interactionId = UUID.randomUUID().toString();
-                    turnId = UUID.randomUUID().toString();
-                    sb.append(chain.emit(EVT_TURN_START, turnStartData(turnId, interactionId))).append('\n');
-                    inTurn = true;
-                }
+                turn.start();
                 writeThinkingEntry(thinking, sb, chain);
             } else if (entry instanceof EntryData.Text text) {
-                if (!inTurn) {
-                    interactionId = UUID.randomUUID().toString();
-                    turnId = UUID.randomUUID().toString();
-                    sb.append(chain.emit(EVT_TURN_START, turnStartData(turnId, interactionId))).append('\n');
-                    inTurn = true;
-                }
-                writeTextEntry(text, sb, chain, interactionId);
+                writeTextEntry(text, sb, chain, turn.start());
             } else if (entry instanceof EntryData.ToolCall toolCall) {
-                if (!inTurn) {
-                    interactionId = UUID.randomUUID().toString();
-                    turnId = UUID.randomUUID().toString();
-                    sb.append(chain.emit(EVT_TURN_START, turnStartData(turnId, interactionId))).append('\n');
-                    inTurn = true;
-                }
-                writeToolCallEntry(toolCall, sb, chain, interactionId);
+                writeToolCallEntry(toolCall, sb, chain, turn.start());
             } else if (entry instanceof EntryData.SubAgent subAgent) {
-                if (!inTurn) {
-                    interactionId = UUID.randomUUID().toString();
-                    turnId = UUID.randomUUID().toString();
-                    sb.append(chain.emit(EVT_TURN_START, turnStartData(turnId, interactionId))).append('\n');
-                    inTurn = true;
-                }
+                String interactionId = turn.start();
                 writeSubAgentEntry(subAgent, sb, chain);
                 // The sub-agent events carry no report; the main agent reads it as its own message.
                 writeTextEntry(SubAgentReport.asText(subAgent), sb, chain, interactionId);
@@ -125,9 +97,7 @@ public final class CopilotClientExporter {
             // Skip Status, TurnStats, ContextFiles, SessionSeparator
         }
 
-        if (inTurn) {
-            sb.append(chain.emit("assistant.turn_end", turnEndData(turnId))).append('\n');
-        }
+        turn.end();
 
         Path parent = targetPath.getParent();
         if (parent != null) {
@@ -178,19 +148,47 @@ public final class CopilotClientExporter {
         return Instant.now();
     }
 
-    @NotNull
-    private static JsonObject turnStartData(@NotNull String turnId, @NotNull String interactionId) {
-        JsonObject data = new JsonObject();
-        data.addProperty(TURN_ID_KEY, turnId);
-        data.addProperty(INTERACTION_ID_KEY, interactionId);
-        return data;
-    }
+    /**
+     * The assistant turn the events are written in: started by the first assistant entry after a prompt, ended by
+     * the next prompt or the end of the conversation.
+     */
+    private static final class AssistantTurn {
+        private final StringBuilder sb;
+        private final EventChain chain;
+        private String turnId;
+        private String interactionId;
 
-    @NotNull
-    private static JsonObject turnEndData(@NotNull String turnId) {
-        JsonObject data = new JsonObject();
-        data.addProperty(TURN_ID_KEY, turnId);
-        return data;
+        AssistantTurn(@NotNull StringBuilder sb, @NotNull EventChain chain) {
+            this.sb = sb;
+            this.chain = chain;
+        }
+
+        /**
+         * Starts a turn unless one is open, and returns its interaction id.
+         */
+        @NotNull
+        String start() {
+            if (turnId == null) {
+                turnId = UUID.randomUUID().toString();
+                interactionId = UUID.randomUUID().toString();
+                JsonObject data = new JsonObject();
+                data.addProperty(TURN_ID_KEY, turnId);
+                data.addProperty(INTERACTION_ID_KEY, interactionId);
+                sb.append(chain.emit("assistant.turn_start", data)).append('\n');
+            }
+            return interactionId;
+        }
+
+        /**
+         * Ends the open turn, if there is one.
+         */
+        void end() {
+            if (turnId == null) return;
+            JsonObject data = new JsonObject();
+            data.addProperty(TURN_ID_KEY, turnId);
+            sb.append(chain.emit("assistant.turn_end", data)).append('\n');
+            turnId = null;
+        }
     }
 
     private static void writePromptEntry(
