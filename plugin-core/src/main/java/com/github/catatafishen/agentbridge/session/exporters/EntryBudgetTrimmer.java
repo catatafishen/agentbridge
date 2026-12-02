@@ -127,7 +127,8 @@ final class EntryBudgetTrimmer {
     }
 
     /**
-     * Returns the SHA-1 hex digest of the given string (UTF-8).
+     * Returns the SHA-1 hex digest of the given string (UTF-8). It is not for security: OpenCode's project ID is
+     * the SHA-1 of the worktree path, so another algorithm would not find the project.
      */
     @NotNull
     static String sha1Hex(@NotNull String input) {

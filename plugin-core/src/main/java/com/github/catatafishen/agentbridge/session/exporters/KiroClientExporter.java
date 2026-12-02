@@ -181,103 +181,17 @@ public final class KiroClientExporter {
     @NotNull
     static List<JsonObject> toKiroMessages(@NotNull List<EntryData> entries, int maxTotalChars) {
         List<JsonObject> result = new ArrayList<>();
-        List<JsonObject> assistantBlocks = new ArrayList<>();
-        List<ToolPair> pendingTools = new ArrayList<>();
-        boolean seenToolUse = false;
+        AssistantTurn turn = new AssistantTurn();
 
         for (EntryData entry : SubAgentReport.withReportsAsText(entries)) {
             if (entry instanceof EntryData.Prompt prompt) {
-                // Flush pending assistant blocks
-                if (!assistantBlocks.isEmpty()) {
-                    emitAssistantTurn(assistantBlocks, pendingTools, result);
-                    assistantBlocks = new ArrayList<>();
-                    pendingTools = new ArrayList<>();
-                    seenToolUse = false;
-                }
-                // Add user message
+                turn.flush(result);
                 String text = prompt.getText();
-                if (!text.isEmpty()) {
-                    JsonArray content = new JsonArray();
-                    content.add(textContentBlock(text));
-                    result.add(wrapMessage(KIND_PROMPT, UUID.randomUUID().toString(), content));
-                }
-
+                if (!text.isEmpty()) result.add(textMessage(KIND_PROMPT, text));
             } else if (entry instanceof EntryData.Text text) {
-                String content = text.getRaw();
-                if (content.isEmpty()) continue;
-
-                if (seenToolUse) {
-                    // Text after tool use = turn boundary
-                    emitAssistantTurn(assistantBlocks, pendingTools, result);
-                    assistantBlocks = new ArrayList<>();
-                    pendingTools = new ArrayList<>();
-                    seenToolUse = false;
-                }
-                assistantBlocks.add(textContentBlock(content));
-
+                if (!text.getRaw().isEmpty()) turn.addText(text.getRaw(), result);
             } else if (entry instanceof EntryData.ToolCall toolCall) {
-                String toolCallId = UUID.randomUUID().toString();
-                String canonicalToolName = ExportUtils.canonicalToolName(toolCall);
-                String toolName = ExportUtils.isAgentBridgeTool(toolCall)
-                    ? ExportUtils.normalizeToolNameForKiro(canonicalToolName)
-                    : ExportUtils.sanitizeToolName(canonicalToolName);
-                String argsStr = toolCall.getArguments() != null ? toolCall.getArguments() : "{}";
-                String resultStr = toolCall.getResult() != null ? toolCall.getResult() : "";
-
-                // Replace oversized tool results with an omission placeholder. Truncating
-                // mid-content would corrupt the semantic meaning of the history; a clear
-                // placeholder tells the agent what happened without misleading it.
-                if (resultStr.length() > MAX_TOOL_RESULT_CHARS) {
-                    resultStr = "[result omitted: " + resultStr.length()
-                        + " chars exceeds single-result limit of " + MAX_TOOL_RESULT_CHARS + "]";
-                }
-
-                JsonObject inputObj;
-                try {
-                    inputObj = JsonParser.parseString(argsStr).getAsJsonObject();
-                } catch (Exception e) {
-                    inputObj = new JsonObject();
-                    inputObj.addProperty("_raw", argsStr);
-                }
-
-                // Build tool_use block
-                JsonObject toolUseData = new JsonObject();
-                toolUseData.addProperty(KEY_TOOL_USE_ID, toolCallId);
-                toolUseData.addProperty("name", toolName);
-                toolUseData.add("input", inputObj);
-
-                JsonObject toolUseBlock = new JsonObject();
-                toolUseBlock.addProperty("kind", CONTENT_KIND_TOOL_USE);
-                toolUseBlock.add("data", toolUseData);
-
-                // Build tool_result block
-                boolean isError = "error".equals(toolCall.getStatus());
-                JsonObject resultContent = parseResultContent(resultStr);
-                if (!resultContent.has("isError")) {
-                    resultContent.addProperty("isError", isError);
-                }
-
-                JsonObject jsonContentBlock = new JsonObject();
-                jsonContentBlock.addProperty("kind", CONTENT_KIND_JSON);
-                jsonContentBlock.add("data", resultContent);
-
-                JsonArray resultContentArray = new JsonArray();
-                resultContentArray.add(jsonContentBlock);
-
-                JsonObject toolResultData = new JsonObject();
-                toolResultData.addProperty(KEY_TOOL_USE_ID, toolCallId);
-                toolResultData.add(KEY_CONTENT, resultContentArray);
-                toolResultData.addProperty("status", isError ? "error" : "success");
-
-                JsonObject toolResultBlock = new JsonObject();
-                toolResultBlock.addProperty("kind", CONTENT_KIND_TOOL_RESULT);
-                toolResultBlock.add("data", toolResultData);
-
-                assistantBlocks.add(toolUseBlock);
-                pendingTools.add(new ToolPair(toolCallId, toolName, inputObj,
-                    toolUseBlock, toolResultBlock, resultContent, isError));
-                seenToolUse = true;
-
+                turn.addTool(toToolPair(toolCall));
             }
             // Skip Thinking, Status, TurnStats, ContextFiles, SessionSeparator, Nudge.
             // Note: Thinking is intentionally excluded — Anthropic rejects conversation history
@@ -287,24 +201,9 @@ public final class KiroClientExporter {
             // Nudge entries represent mid-turn user guidance injected into tool results; they are
             // not standalone user messages and must not be included in exported history.
         }
+        turn.flush(result);
 
-        // Flush remaining
-        if (!assistantBlocks.isEmpty()) {
-            emitAssistantTurn(assistantBlocks, pendingTools, result);
-        }
-
-        // Kiro requires conversation history to begin with a Prompt (user message).
-        // If the first message is not a Prompt, prepend a placeholder to avoid a panic.
-        if (!result.isEmpty()
-            && !KIND_PROMPT.equals(result.getFirst().get("kind").getAsString())) {
-            LOG.warn("Kiro export: first message is not a Prompt ("
-                + result.getFirst().get("kind").getAsString()
-                + "); prepending placeholder to prevent crash");
-
-            JsonArray content = new JsonArray();
-            content.add(textContentBlock("(continued from previous session)"));
-            result.addFirst(wrapMessage(KIND_PROMPT, UUID.randomUUID().toString(), content));
-        }
+        ensureStartsWithPrompt(result);
 
         // Kiro rejects consecutive Prompt messages ("invalid conversation history").
         mergeConsecutivePrompts(result);
@@ -312,16 +211,7 @@ public final class KiroClientExporter {
         // Kiro may also reject consecutive AssistantMessages. Merge them by concatenating content.
         mergeConsecutiveAssistantMessages(result);
 
-        // If history ends with ToolResults, a new session/prompt would produce consecutive user-role
-        // messages (ToolResults + new Prompt), which Anthropic rejects as invalid conversation history.
-        // Insert a placeholder AssistantMessage to close the tool round cleanly.
-        if (!result.isEmpty()
-            && KIND_TOOL_RESULTS.equals(result.getLast().get("kind").getAsString())) {
-            LOG.warn("Kiro export: history ends with ToolResults; inserting placeholder AssistantMessage");
-            JsonArray content = new JsonArray();
-            content.add(textContentBlock("(Tool calls completed)"));
-            result.add(wrapMessage(KIND_ASSISTANT_MESSAGE, UUID.randomUUID().toString(), content));
-        }
+        ensureDoesNotEndWithToolResults(result);
 
         // Drop oldest user-turn blocks if the total history exceeds the context-window budget.
         // Each tool result was already truncated per-item above; this handles sessions that have
@@ -329,6 +219,189 @@ public final class KiroClientExporter {
         trimToSizeBudget(result, maxTotalChars);
 
         return result;
+    }
+
+    /**
+     * The assistant blocks and tool calls since the last turn boundary. Text after a tool call starts a new turn.
+     */
+    private static final class AssistantTurn {
+        private final List<JsonObject> blocks = new ArrayList<>();
+        private final List<ToolPair> tools = new ArrayList<>();
+        private boolean seenToolUse;
+
+        void addText(@NotNull String text, @NotNull List<JsonObject> out) {
+            if (seenToolUse) flush(out);
+            blocks.add(textContentBlock(text));
+        }
+
+        void addTool(@NotNull ToolPair tool) {
+            blocks.add(tool.toolUseBlock());
+            tools.add(tool);
+            seenToolUse = true;
+        }
+
+        /**
+         * Emits the turn, if it has any blocks: its assistant message, then the results of its tool calls. Then
+         * starts an empty one.
+         */
+        void flush(@NotNull List<JsonObject> out) {
+            if (blocks.isEmpty()) return;
+            JsonArray content = new JsonArray();
+            blocks.forEach(content::add);
+            out.add(wrapMessage(KIND_ASSISTANT_MESSAGE, UUID.randomUUID().toString(), content));
+            if (!tools.isEmpty()) out.add(buildToolResultsMessage(tools));
+            blocks.clear();
+            tools.clear();
+            seenToolUse = false;
+        }
+
+        @NotNull
+        private static JsonObject buildToolResultsMessage(@NotNull List<ToolPair> tools) {
+            String messageId = UUID.randomUUID().toString();
+
+            JsonArray content = new JsonArray();
+            JsonObject results = new JsonObject();
+
+            for (ToolPair pair : tools) {
+                content.add(pair.toolResultBlock);
+
+                JsonObject mcpInfo = new JsonObject();
+                mcpInfo.addProperty(KEY_TOOL_NAME, pair.toolName);
+                mcpInfo.addProperty("serverName", "agentbridge");
+                mcpInfo.add("params", pair.input);
+
+                JsonObject toolKind = new JsonObject();
+                toolKind.add("Mcp", mcpInfo);
+
+                JsonObject toolDescription = new JsonObject();
+                toolDescription.add("kind", toolKind);
+
+                JsonObject toolMeta = new JsonObject();
+                toolMeta.add("tool", toolDescription);
+
+                JsonArray items = new JsonArray();
+                JsonObject jsonItem = new JsonObject();
+                jsonItem.add("Json", pair.resultContent);
+                items.add(jsonItem);
+
+                JsonObject successWrapper = new JsonObject();
+                successWrapper.add("items", items);
+
+                JsonObject resultWrapper = new JsonObject();
+                if (pair.isError) {
+                    resultWrapper.add("Error", successWrapper);
+                } else {
+                    resultWrapper.add("Success", successWrapper);
+                }
+                toolMeta.add(STATE_RESULT, resultWrapper);
+
+                results.add(pair.toolCallId, toolMeta);
+            }
+
+            JsonObject data = new JsonObject();
+            data.addProperty(KEY_MESSAGE_ID, messageId);
+            data.add(KEY_CONTENT, content);
+            data.add("results", results);
+
+            JsonObject envelope = new JsonObject();
+            envelope.addProperty(KEY_VERSION, KIRO_FORMAT_VERSION);
+            envelope.addProperty("kind", KIND_TOOL_RESULTS);
+            envelope.add("data", data);
+            return envelope;
+        }
+    }
+
+    @NotNull
+    private static ToolPair toToolPair(@NotNull EntryData.ToolCall toolCall) {
+        String toolCallId = UUID.randomUUID().toString();
+        String canonicalToolName = ExportUtils.canonicalToolName(toolCall);
+        String toolName = ExportUtils.isAgentBridgeTool(toolCall)
+            ? ExportUtils.normalizeToolNameForKiro(canonicalToolName)
+            : ExportUtils.sanitizeToolName(canonicalToolName);
+        String argsStr = toolCall.getArguments() != null ? toolCall.getArguments() : "{}";
+        String resultStr = toolCall.getResult() != null ? toolCall.getResult() : "";
+
+        // Replace oversized tool results with an omission placeholder. Truncating
+        // mid-content would corrupt the semantic meaning of the history; a clear
+        // placeholder tells the agent what happened without misleading it.
+        if (resultStr.length() > MAX_TOOL_RESULT_CHARS) {
+            resultStr = "[result omitted: " + resultStr.length()
+                + " chars exceeds single-result limit of " + MAX_TOOL_RESULT_CHARS + "]";
+        }
+
+        JsonObject inputObj;
+        try {
+            inputObj = JsonParser.parseString(argsStr).getAsJsonObject();
+        } catch (Exception e) {
+            inputObj = new JsonObject();
+            inputObj.addProperty("_raw", argsStr);
+        }
+
+        // Build tool_use block
+        JsonObject toolUseData = new JsonObject();
+        toolUseData.addProperty(KEY_TOOL_USE_ID, toolCallId);
+        toolUseData.addProperty("name", toolName);
+        toolUseData.add("input", inputObj);
+
+        JsonObject toolUseBlock = new JsonObject();
+        toolUseBlock.addProperty("kind", CONTENT_KIND_TOOL_USE);
+        toolUseBlock.add("data", toolUseData);
+
+        // Build tool_result block
+        boolean isError = "error".equals(toolCall.getStatus());
+        JsonObject resultContent = parseResultContent(resultStr);
+        if (!resultContent.has("isError")) {
+            resultContent.addProperty("isError", isError);
+        }
+
+        JsonObject jsonContentBlock = new JsonObject();
+        jsonContentBlock.addProperty("kind", CONTENT_KIND_JSON);
+        jsonContentBlock.add("data", resultContent);
+
+        JsonArray resultContentArray = new JsonArray();
+        resultContentArray.add(jsonContentBlock);
+
+        JsonObject toolResultData = new JsonObject();
+        toolResultData.addProperty(KEY_TOOL_USE_ID, toolCallId);
+        toolResultData.add(KEY_CONTENT, resultContentArray);
+        toolResultData.addProperty("status", isError ? "error" : "success");
+
+        JsonObject toolResultBlock = new JsonObject();
+        toolResultBlock.addProperty("kind", CONTENT_KIND_TOOL_RESULT);
+        toolResultBlock.add("data", toolResultData);
+
+        return new ToolPair(toolCallId, toolName, inputObj, toolUseBlock, toolResultBlock, resultContent, isError);
+    }
+
+    @NotNull
+    private static JsonObject textMessage(@NotNull String kind, @NotNull String text) {
+        JsonArray content = new JsonArray();
+        content.add(textContentBlock(text));
+        return wrapMessage(kind, UUID.randomUUID().toString(), content);
+    }
+
+    /**
+     * Kiro requires conversation history to begin with a Prompt (user message). If the first message is not a
+     * Prompt, prepends a placeholder to avoid a panic.
+     */
+    private static void ensureStartsWithPrompt(@NotNull List<JsonObject> messages) {
+        if (messages.isEmpty()) return;
+        String firstKind = messages.getFirst().get("kind").getAsString();
+        if (KIND_PROMPT.equals(firstKind)) return;
+        LOG.warn("Kiro export: first message is not a Prompt (" + firstKind
+            + "); prepending placeholder to prevent crash");
+        messages.addFirst(textMessage(KIND_PROMPT, "(continued from previous session)"));
+    }
+
+    /**
+     * If history ends with ToolResults, a new session/prompt would produce consecutive user-role messages
+     * (ToolResults + new Prompt), which Anthropic rejects as invalid conversation history. Appends a placeholder
+     * AssistantMessage to close the tool round cleanly.
+     */
+    private static void ensureDoesNotEndWithToolResults(@NotNull List<JsonObject> messages) {
+        if (messages.isEmpty() || !KIND_TOOL_RESULTS.equals(messages.getLast().get("kind").getAsString())) return;
+        LOG.warn("Kiro export: history ends with ToolResults; inserting placeholder AssistantMessage");
+        messages.add(textMessage(KIND_ASSISTANT_MESSAGE, "(Tool calls completed)"));
     }
 
     /**
@@ -471,77 +544,6 @@ public final class KiroClientExporter {
             chars += GSON.toJson(messages.get(i)).length();
         }
         return chars;
-    }
-
-    private static void emitAssistantTurn(
-        @NotNull List<JsonObject> assistantBlocks,
-        @NotNull List<ToolPair> pendingTools,
-        @NotNull List<JsonObject> out) {
-
-        if (assistantBlocks.isEmpty()) return;
-
-        JsonArray content = new JsonArray();
-        assistantBlocks.forEach(content::add);
-        out.add(wrapMessage(KIND_ASSISTANT_MESSAGE, UUID.randomUUID().toString(), content));
-
-        if (!pendingTools.isEmpty()) {
-            out.add(buildToolResultsMessage(pendingTools));
-        }
-    }
-
-    @NotNull
-    private static JsonObject buildToolResultsMessage(@NotNull List<ToolPair> tools) {
-        String messageId = UUID.randomUUID().toString();
-
-        JsonArray content = new JsonArray();
-        JsonObject results = new JsonObject();
-
-        for (ToolPair pair : tools) {
-            content.add(pair.toolResultBlock);
-
-            JsonObject mcpInfo = new JsonObject();
-            mcpInfo.addProperty(KEY_TOOL_NAME, pair.toolName);
-            mcpInfo.addProperty("serverName", "agentbridge");
-            mcpInfo.add("params", pair.input);
-
-            JsonObject toolKind = new JsonObject();
-            toolKind.add("Mcp", mcpInfo);
-
-            JsonObject toolDescription = new JsonObject();
-            toolDescription.add("kind", toolKind);
-
-            JsonObject toolMeta = new JsonObject();
-            toolMeta.add("tool", toolDescription);
-
-            JsonArray items = new JsonArray();
-            JsonObject jsonItem = new JsonObject();
-            jsonItem.add("Json", pair.resultContent);
-            items.add(jsonItem);
-
-            JsonObject successWrapper = new JsonObject();
-            successWrapper.add("items", items);
-
-            JsonObject resultWrapper = new JsonObject();
-            if (pair.isError) {
-                resultWrapper.add("Error", successWrapper);
-            } else {
-                resultWrapper.add("Success", successWrapper);
-            }
-            toolMeta.add(STATE_RESULT, resultWrapper);
-
-            results.add(pair.toolCallId, toolMeta);
-        }
-
-        JsonObject data = new JsonObject();
-        data.addProperty(KEY_MESSAGE_ID, messageId);
-        data.add(KEY_CONTENT, content);
-        data.add("results", results);
-
-        JsonObject envelope = new JsonObject();
-        envelope.addProperty(KEY_VERSION, KIRO_FORMAT_VERSION);
-        envelope.addProperty("kind", KIND_TOOL_RESULTS);
-        envelope.add("data", data);
-        return envelope;
     }
 
     @NotNull
