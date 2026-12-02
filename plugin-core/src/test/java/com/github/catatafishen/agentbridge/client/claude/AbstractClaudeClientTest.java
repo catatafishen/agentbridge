@@ -5,9 +5,14 @@ import com.github.catatafishen.agentbridge.acp.protocol.PromptRequest;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.client.ClientException;
+import com.github.catatafishen.agentbridge.services.ToolDefinition;
+import com.github.catatafishen.agentbridge.services.ToolRegistry;
 import com.github.catatafishen.agentbridge.settings.ProjectFilesSettings;
+import com.google.gson.JsonObject;
+import com.intellij.openapi.project.Project;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -27,11 +32,14 @@ class AbstractClaudeClientTest {
 
     /**
      * Minimal concrete subclass for testing.
-     * normalizeToolName is a public instance method that doesn't use the registry field.
      */
     private static class TestableClient extends AbstractClaudeClient {
         TestableClient() {
             super(null);
+        }
+
+        TestableClient(ToolRegistry registry) {
+            super(registry);
         }
 
         @Override
@@ -93,6 +101,10 @@ class AbstractClaudeClientTest {
 
         public void testEmitToolCallEnd(String id, String result, boolean success, Consumer<SessionUpdate> onUpdate) {
             emitToolCallEnd(id, result, success, onUpdate);
+        }
+
+        public void testEmitToolCallStart(String id, String toolName, Consumer<SessionUpdate> onUpdate) {
+            emitToolCallStart(id, toolName, new JsonObject(), onUpdate);
         }
 
         public void setStarted(boolean value) {
@@ -275,6 +287,49 @@ class AbstractClaudeClientTest {
             List<SessionUpdate> captured = new ArrayList<>();
             client.testEmitThought("", captured::add);
             assertTrue(captured.isEmpty());
+        }
+    }
+
+    // ── emitToolCallStart ───────────────────────────────────────────────
+
+    @Nested
+    class EmitToolCallStartTest {
+
+        private static ToolDefinition tool(String id, ToolDefinition.Kind kind, ToolRegistry.Category category) {
+            ToolDefinition def = Mockito.mock(ToolDefinition.class);
+            Mockito.when(def.id()).thenReturn(id);
+            Mockito.when(def.kind()).thenReturn(kind);
+            Mockito.when(def.category()).thenReturn(category);
+            return def;
+        }
+
+        private SessionUpdate.ToolKind kindOf(String toolName, ToolDefinition def) {
+            ToolRegistry registry = new ToolRegistry(Mockito.mock(Project.class));
+            registry.register(def);
+            List<SessionUpdate> captured = new ArrayList<>();
+            new TestableClient(registry).testEmitToolCallStart("t1", toolName, captured::add);
+            return ((SessionUpdate.ToolCall) captured.get(0)).kind();
+        }
+
+        @Test
+        void agentBridgeToolGetsItsDeclaredKindNotOneFromItsCategory() {
+            ToolDefinition runCommand = tool("run_command", ToolDefinition.Kind.EXECUTE, ToolRegistry.Category.INFRASTRUCTURE);
+            assertEquals(SessionUpdate.ToolKind.EXECUTE, kindOf("mcp__agentbridge__run_command", runCommand));
+
+            ToolDefinition readFile = tool("read_file", ToolDefinition.Kind.READ, ToolRegistry.Category.FILE);
+            assertEquals(SessionUpdate.ToolKind.READ, kindOf("mcp__agentbridge__read_file", readFile));
+        }
+
+        @Test
+        void writeKindShowsAsEdit() {
+            ToolDefinition gitInit = tool("git_init", ToolDefinition.Kind.WRITE, ToolRegistry.Category.GIT);
+            assertEquals(SessionUpdate.ToolKind.EDIT, kindOf("mcp__agentbridge__git_init", gitInit));
+        }
+
+        @Test
+        void unknownToolIsOther() {
+            ToolDefinition readFile = tool("read_file", ToolDefinition.Kind.READ, ToolRegistry.Category.FILE);
+            assertEquals(SessionUpdate.ToolKind.OTHER, kindOf("Bash", readFile));
         }
     }
 

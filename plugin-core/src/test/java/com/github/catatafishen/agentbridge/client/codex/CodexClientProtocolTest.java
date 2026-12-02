@@ -4,8 +4,11 @@ import com.github.catatafishen.agentbridge.bridge.AgentConfig;
 import com.github.catatafishen.agentbridge.bridge.ProfileBasedAgentConfig;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
+import com.github.catatafishen.agentbridge.services.ToolDefinition;
+import com.github.catatafishen.agentbridge.services.ToolRegistry;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.intellij.openapi.project.Project;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -115,6 +118,33 @@ class CodexClientProtocolTest {
             assertInstanceOf(SessionUpdate.ToolCall.class, updates.get(0));
             SessionUpdate.ToolCall tc = (SessionUpdate.ToolCall) updates.get(0);
             assertEquals("read_file", tc.title());
+        }
+
+        @Test
+        void mcpToolCallGetsTheKindTheToolDeclares() {
+            ToolDefinition runCommand = mock(ToolDefinition.class);
+            when(runCommand.id()).thenReturn("run_command");
+            when(runCommand.kind()).thenReturn(ToolDefinition.Kind.EXECUTE);
+            when(runCommand.category()).thenReturn(ToolRegistry.Category.INFRASTRUCTURE);
+            ToolRegistry registry = new ToolRegistry(mock(Project.class));
+            registry.register(runCommand);
+            AgentProfile profile = CodexClient.createDefaultProfile();
+            client = new CodexClient(profile, new ProfileBasedAgentConfig(profile, null), registry, null, 0,
+                mockTransport, mockApprovalHandler);
+            setActiveTurn();
+            List<SessionUpdate> updates = captureUpdates();
+
+            client.onNotification(JsonParser.parseString("""
+                {"method": "item/started", "params": {
+                  "item": {"id": "item-1", "type": "mcpToolCall", "tool": "agentbridge_run_command"}
+                }}""").getAsJsonObject());
+            client.onNotification(JsonParser.parseString("""
+                {"method": "item/started", "params": {
+                  "item": {"id": "item-2", "type": "mcpToolCall", "tool": "agentbridge_not_a_tool"}
+                }}""").getAsJsonObject());
+
+            assertEquals(SessionUpdate.ToolKind.EXECUTE, ((SessionUpdate.ToolCall) updates.get(0)).kind());
+            assertEquals(SessionUpdate.ToolKind.OTHER, ((SessionUpdate.ToolCall) updates.get(1)).kind());
         }
 
         @Test
@@ -355,6 +385,7 @@ class CodexClientProtocolTest {
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
+    @SuppressWarnings("unchecked") // the field's generic type is lost through reflection
     private CompletableFuture<String> setActiveTurn() {
         CompletableFuture<String> future = new CompletableFuture<>();
         try {
@@ -367,6 +398,7 @@ class CodexClientProtocolTest {
         return future;
     }
 
+    @SuppressWarnings("unchecked") // the field's generic type is lost through reflection
     private List<SessionUpdate> captureUpdates() {
         List<SessionUpdate> updates = new ArrayList<>();
         try {

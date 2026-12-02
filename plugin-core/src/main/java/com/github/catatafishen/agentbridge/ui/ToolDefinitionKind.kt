@@ -7,7 +7,8 @@ import com.github.catatafishen.agentbridge.services.ToolDefinition
  * Maps a [ToolDefinition.Kind] to the canonical CSS / chip kind string used everywhere
  * the agent UI needs to choose a kind color.
  *
- * This is the single classifier for `Kind` → kind-name. Both
+ * This is the single classifier for `Kind` → colour kind-name; [ToolDefinition.toolCallKind] gives the ACP kind a
+ * client reports instead. Both
  * [com.github.catatafishen.agentbridge.settings.ToolsConfigurable] (tool cards in
  * Settings) and [NativeChatPanel] (chat chips) call this, so the same `ToolDefinition`
  * is always painted with the same color in every surface.

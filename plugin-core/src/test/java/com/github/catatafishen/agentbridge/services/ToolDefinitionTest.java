@@ -1,5 +1,7 @@
 package com.github.catatafishen.agentbridge.services;
 
+import com.github.catatafishen.agentbridge.model.SessionUpdate.ToolKind;
+import com.github.catatafishen.agentbridge.services.ToolDefinition.Kind;
 import com.google.gson.JsonObject;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.DisplayName;
@@ -11,6 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests for {@link ToolDefinition} default method contracts —
@@ -198,6 +202,39 @@ class ToolDefinitionTest {
             String question = tool.resolvePermissionQuestion(null);
             assertNotNull(question);
             assertFalse(question.contains("{command}"));
+        }
+    }
+
+    @Nested
+    @DisplayName("toolCallKind")
+    class ToolCallKind {
+
+        private static ToolDefinition ofKind(Kind kind) {
+            ToolDefinition tool = mock(ToolDefinition.class);
+            when(tool.kind()).thenReturn(kind);
+            return tool;
+        }
+
+        @Test
+        void eachKindMapsToTheToolCallKindOfTheSameName() {
+            assertEquals(ToolKind.READ, ToolDefinition.toolCallKind(ofKind(Kind.READ)));
+            assertEquals(ToolKind.SEARCH, ToolDefinition.toolCallKind(ofKind(Kind.SEARCH)));
+            assertEquals(ToolKind.EDIT, ToolDefinition.toolCallKind(ofKind(Kind.EDIT)));
+            assertEquals(ToolKind.DELETE, ToolDefinition.toolCallKind(ofKind(Kind.DELETE)));
+            assertEquals(ToolKind.MOVE, ToolDefinition.toolCallKind(ofKind(Kind.MOVE)));
+            assertEquals(ToolKind.EXECUTE, ToolDefinition.toolCallKind(ofKind(Kind.EXECUTE)));
+            assertEquals(ToolKind.OTHER, ToolDefinition.toolCallKind(ofKind(Kind.OTHER)));
+        }
+
+        @Test
+        void writeHasNoToolCallKindOfItsOwnAndBecomesEdit() {
+            assertEquals(ToolKind.EDIT, ToolDefinition.toolCallKind(ofKind(Kind.WRITE)));
+        }
+
+        @Test
+        void unknownToolOrMissingKindIsOther() {
+            assertEquals(ToolKind.OTHER, ToolDefinition.toolCallKind(null));
+            assertEquals(ToolKind.OTHER, ToolDefinition.toolCallKind(ofKind(null)));
         }
     }
 }

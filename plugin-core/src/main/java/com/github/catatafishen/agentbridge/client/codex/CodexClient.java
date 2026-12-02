@@ -977,11 +977,7 @@ public final class CodexClient extends AbstractClient implements JsonRpcTranspor
         JsonObject args = item.has(F_ARGUMENTS) && item.get(F_ARGUMENTS).isJsonObject()
             ? item.getAsJsonObject(F_ARGUMENTS) : new JsonObject();
 
-        SessionUpdate.ToolKind kind = SessionUpdate.ToolKind.OTHER;
-        if (registry != null) {
-            ToolDefinition def = registry.findById(toolName);
-            if (def != null) kind = SessionUpdate.ToolKind.fromCategory(def.category());
-        }
+        SessionUpdate.ToolKind kind = ToolDefinition.toolCallKind(registry != null ? registry.findById(toolName) : null);
         cb.accept(new SessionUpdate.ToolCall(id, toolName, toolName, kind, args.toString(), null, null, null, null, null));
     }
 

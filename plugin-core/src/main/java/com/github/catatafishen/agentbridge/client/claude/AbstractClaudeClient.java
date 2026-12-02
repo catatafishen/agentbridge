@@ -120,7 +120,7 @@ abstract class AbstractClaudeClient extends AbstractClient {
                                      @Nullable Consumer<SessionUpdate> onUpdate) {
         if (onUpdate == null) return;
         String normalized = normalizeToolName(toolName);
-        String args = (!input.isEmpty()) ? input.toString() : null;
+        String args = input.isEmpty() ? null : input.toString();
         // "subagent_type" is the current field name (Claude Code >= 2.1.63 / Task tool renamed to Agent)
         // "agent_type" is the legacy field name; keep checking both for backwards compatibility
         String agentType = null;
@@ -131,13 +131,7 @@ abstract class AbstractClaudeClient extends AbstractClient {
         }
         String subAgentDesc = agentType != null && input.has("description") ? input.get("description").getAsString() : null;
         String subAgentPrompt = agentType != null && input.has("prompt") ? input.get("prompt").getAsString() : null;
-        SessionUpdate.ToolKind kind = SessionUpdate.ToolKind.OTHER;
-        if (registry != null) {
-            ToolDefinition tool = registry.findById(normalized);
-            if (tool != null) {
-                kind = SessionUpdate.ToolKind.fromCategory(tool.category());
-            }
-        }
+        SessionUpdate.ToolKind kind = ToolDefinition.toolCallKind(registry != null ? registry.findById(normalized) : null);
         onUpdate.accept(new SessionUpdate.ToolCall(
             toolUseId, normalized, normalized, kind, args, null,
             agentType, subAgentDesc, subAgentPrompt, null));

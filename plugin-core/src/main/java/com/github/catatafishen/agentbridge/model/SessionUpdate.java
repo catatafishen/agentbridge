@@ -61,17 +61,6 @@ public sealed interface SessionUpdate
             }
             return OTHER;
         }
-
-        public static ToolKind fromCategory(@Nullable Object category) {
-            if (category == null) return OTHER;
-            return switch (category.toString()) {
-                case "SEARCH" -> SEARCH;
-                case "FILE", "EDITOR", "REFACTOR" -> EDIT;
-                case "BUILD", "RUN", "TERMINAL", "SHELL", "GIT" -> EXECUTE;
-                case "CODE_QUALITY", "TESTING", "IDE", "PROJECT", "INFRASTRUCTURE" -> READ;
-                default -> OTHER;
-            };
-        }
     }
 
     enum ToolCallStatus {
