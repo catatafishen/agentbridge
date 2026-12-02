@@ -4,12 +4,10 @@ import com.github.catatafishen.agentbridge.bridge.MessageFormatter;
 import com.github.catatafishen.agentbridge.services.ToolCallRecord;
 import com.github.catatafishen.agentbridge.services.ToolCallTracker;
 import com.google.gson.JsonObject;
-import com.intellij.openapi.project.Project;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.mock;
 
 class StoppedToolCallTest {
 
@@ -19,7 +17,7 @@ class StoppedToolCallTest {
 
     @BeforeEach
     void setUp() {
-        tracker = new ToolCallTracker(mock(Project.class));
+        tracker = new ToolCallTracker();
     }
 
     private ToolCallRecord toolCall(String path) {

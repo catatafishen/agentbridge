@@ -1,7 +1,6 @@
 package com.github.catatafishen.agentbridge.services;
 
 import com.google.gson.JsonObject;
-import com.intellij.openapi.project.Project;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 
 /**
  * Unit tests for {@link ToolCallTracker}.
@@ -27,7 +25,7 @@ class ToolCallTrackerTest {
 
     @BeforeEach
     void setUp() {
-        tracker = new ToolCallTracker(mock(Project.class));
+        tracker = new ToolCallTracker();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -687,5 +685,41 @@ class ToolCallTrackerTest {
         ToolCallRecord rec = tracker.acpRegister("acp-k2", null, "t", a, null,
             ToolCallRecord.RoutingType.REGULAR, null);
         assertNull(rec.getKind());
+    }
+
+    // ── isInFlight ───────────────────────────────────────────────────────────
+
+    @Test
+    void isInFlight_registeredCallIsInFlight() {
+        tracker.acpRegister("acp-f1", null, "Sleep", null, null, ToolCallRecord.RoutingType.SUB_AGENT_INTERNAL, null);
+        assertTrue(tracker.isInFlight("acp-f1"));
+    }
+
+    @Test
+    void isInFlight_callTheAgentCompletedIsNotInFlight() {
+        tracker.acpRegister("acp-f2", null, "ToolSearch", null, null, ToolCallRecord.RoutingType.SUB_AGENT_INTERNAL, null);
+        tracker.acpComplete("acp-f2", true);
+        assertFalse(tracker.isInFlight("acp-f2"));
+    }
+
+    @Test
+    void isInFlight_callTheAgentFailedIsNotInFlight() {
+        tracker.acpRegister("acp-f3", null, "Bash", null, null, ToolCallRecord.RoutingType.SUB_AGENT_INTERNAL, null);
+        tracker.acpComplete("acp-f3", false);
+        assertFalse(tracker.isInFlight("acp-f3"));
+    }
+
+    @Test
+    void isInFlight_callWhoseMcpSideFinishedIsNotInFlight() {
+        JsonObject a = argsReadFile("/src/Done.java");
+        ToolCallRecord mcp = tracker.mcpRegister("read_file", a, "read", null);
+        tracker.acpRegister("acp-f4", null, "read_file", a, null, ToolCallRecord.RoutingType.REGULAR, null);
+        tracker.mcpComplete(mcp.getRecordId(), "contents", true);
+        assertFalse(tracker.isInFlight("acp-f4"));
+    }
+
+    @Test
+    void isInFlight_unknownCallIsNotInFlight() {
+        assertFalse(tracker.isInFlight("acp-unknown"));
     }
 }

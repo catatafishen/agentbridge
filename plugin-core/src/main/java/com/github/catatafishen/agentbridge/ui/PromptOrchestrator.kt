@@ -1359,15 +1359,16 @@ class PromptOrchestrator(
 
     /**
      * Ends a background sub-agent's chip with [status] and replaces its "working in the background" note
-     * with [note]. Its tool calls end with the same status unless the agent already completed them.
+     * with [note]. Its tool calls still in flight end with the same status, and a failed one gets [note] as its
+     * result.
      */
     private fun finishBackgroundSubAgent(sub: SubAgentSessions.Finished, status: String, note: String) {
         val tracker = ToolCallTracker.getInstance(project)
         val success = status == MessageFormatter.ChipStatus.COMPLETE
+        val details = note.takeUnless { success }
         for (child in sub.children) {
-            val state = tracker.findByAcpId(child.acpId)?.state
-            if (state == ToolCallRecord.State.COMPLETED || state == ToolCallRecord.State.FAILED) continue
-            consolePanel().updateSubAgentToolCall(child.recordId, status, null, null, false, null)
+            if (!tracker.isInFlight(child.acpId)) continue
+            consolePanel().updateSubAgentToolCall(child.recordId, status, details, null, false, null)
             tracker.acpComplete(child.acpId, success)
         }
         consolePanel().updateSubAgentResult(sub.recordId, status, note)
