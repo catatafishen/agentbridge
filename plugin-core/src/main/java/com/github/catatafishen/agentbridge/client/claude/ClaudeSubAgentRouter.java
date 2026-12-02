@@ -39,6 +39,7 @@ final class ClaudeSubAgentRouter {
     private static final Set<String> AGENT_TOOLS = Set.of("Agent", "Task");
     private static final String HANDBACK_FRAME = "[Subagent hand-back]";
     private static final String REPORT_INDENT = "  ";
+    private static final String NOTES_START = "agentId: ";
 
     private static final String ASYNC_LAUNCH_PREFIX = "Async agent launched successfully";
     private static final Pattern AGENT_ID = Pattern.compile("agentId:\\s*([\\w-]+)");
@@ -135,20 +136,31 @@ final class ClaudeSubAgentRouter {
 
     /**
      * The report in a sub-agent's {@code result}. Claude Code puts it below a line starting with
-     * {@value #HANDBACK_FRAME} at column 0 and indents each of its lines by two spaces; a result without that line
-     * is the report itself.
+     * {@value #HANDBACK_FRAME} at column 0 and indents each of its lines by two spaces. Below it may follow the CLI's
+     * notes for the main agent, from a line starting with {@value #NOTES_START} at column 0 (with a {@code <usage>}
+     * block), which are left out. A result without the frame is the report itself.
      */
     @NotNull
     private static String report(@NotNull String result) {
         String[] lines = result.split("\\R", -1);
         for (int i = 0; i < lines.length; i++) {
             if (lines[i].startsWith(HANDBACK_FRAME)) {
-                return Arrays.stream(lines, i + 1, lines.length)
+                return Arrays.stream(lines, i + 1, reportEnd(lines, i + 1))
                     .map(line -> line.startsWith(REPORT_INDENT) ? line.substring(REPORT_INDENT.length()) : line)
                     .collect(Collectors.joining("\n"));
             }
         }
         return result;
+    }
+
+    /** Where the report starting at {@code start} ends: at the CLI's notes, less the blank lines before them. */
+    private static int reportEnd(@NotNull String[] lines, int start) {
+        int notes = start;
+        while (notes < lines.length && !lines[notes].startsWith(NOTES_START)) notes++;
+        if (notes == lines.length) return notes;
+        int end = notes;
+        while (end > start && lines[end - 1].isBlank()) end--;
+        return end;
     }
 
     /**
