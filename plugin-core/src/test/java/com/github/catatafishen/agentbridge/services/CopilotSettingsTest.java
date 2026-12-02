@@ -23,7 +23,8 @@ public class CopilotSettingsTest extends BasePlatformTestCase {
             "copilot.selectedModel", "copilot.selectedAgent",
             "copilot.monthlyRequests", "copilot.monthlyCost", "copilot.usageResetMonth",
             "copilot.contextHistoryLimit", "copilot.maxToolCallsPerTurn",
-            "copilot.resumeSessionId", "copilot.sessionOpt.effort"}) {
+            "copilot.resumeSessionId", "copilot.sessionOpt.effort",
+            "copilot.sessionOpt.effort@p/fast", "copilot.sessionOpt.effort@p/strong"}) {
             props.unsetValue(key);
         }
         // Tool permission keys are NOT prefixed — they're global across all profiles
@@ -178,6 +179,27 @@ public class CopilotSettingsTest extends BasePlatformTestCase {
     public void testSetAndGetSessionOptionValue() {
         settings.setSessionOptionValue("effort", "high");
         assertEquals("high", settings.getSessionOptionValue("effort"));
+    }
+
+    public void testModelSessionOptionValueIsNullWhenNeverSet() {
+        assertNull(settings.getModelSessionOptionValue("effort", "p/fast"));
+    }
+
+    public void testModelSessionOptionValueIsKeptPerModelApartFromTheAgentValue() {
+        settings.setSessionOptionValue("effort", "low");
+        settings.setModelSessionOptionValue("effort", "p/fast", "high");
+        settings.setModelSessionOptionValue("effort", "p/strong", "max");
+
+        assertEquals("high", settings.getModelSessionOptionValue("effort", "p/fast"));
+        assertEquals("max", settings.getModelSessionOptionValue("effort", "p/strong"));
+        assertEquals("low", settings.getSessionOptionValue("effort"));
+    }
+
+    public void testModelSessionOptionValueKeepsTheDefaultPickedOnPurpose() {
+        settings.setModelSessionOptionValue("effort", "p/fast", "high");
+        settings.setModelSessionOptionValue("effort", "p/fast", "");
+
+        assertEquals("", settings.getModelSessionOptionValue("effort", "p/fast"));
     }
 
     public void testActiveAgentLabelDefaultNull() {

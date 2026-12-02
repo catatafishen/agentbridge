@@ -57,6 +57,16 @@ final class GenericAgentUiSettings implements AgentUiSettings {
     }
 
     @Override
+    public @Nullable String getModelSessionOptionValue(@NotNull String optionKey, @NotNull String modelId) {
+        return settings.getModelSessionOptionValue(optionKey, modelId);
+    }
+
+    @Override
+    public void setModelSessionOptionValue(@NotNull String optionKey, @NotNull String modelId, @NotNull String value) {
+        settings.setModelSessionOptionValue(optionKey, modelId, value);
+    }
+
+    @Override
     public @Nullable String getResumeSessionId() {
         return settings.getResumeSessionId();
     }

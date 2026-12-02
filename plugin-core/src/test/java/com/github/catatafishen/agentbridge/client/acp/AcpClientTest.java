@@ -701,6 +701,19 @@ class AcpClientTest {
         }
 
         @Test
+        void onlyAThoughtLevelOptionDependsOnTheModel() {
+            var effort = new AbstractClient.AgentConfigOption("effort", "Effort", null,
+                List.of(new AbstractClient.AgentConfigOptionValue("high", "High")), "high", "thought_level");
+            var other = makeOpt("o1", "Opt1", "a");
+
+            List<SessionOption> result = AcpClient.filterSessionOptionsStatic(
+                List.of(effort, other), Collections.emptySet(), Collections.emptySet());
+
+            assertTrue(result.get(0).dependsOnModel());
+            assertFalse(result.get(1).dependsOnModel());
+        }
+
+        @Test
         void exactMatchIsFilteredOut() {
             var opt = makeOpt("models", "Model", "m1", "m2");
 

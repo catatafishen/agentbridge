@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConfigOptionLookupTest {
@@ -77,5 +78,13 @@ class ConfigOptionLookupTest {
         assertEquals("mode", ConfigOptionLookup.findAgentOption(
             List.of(agent("mode", null, "x")), ConfigOptionLookup.MODE).orElseThrow().id());
         assertTrue(ConfigOptionLookup.findAgentOption(List.of(), ConfigOptionLookup.MODE).isEmpty());
+    }
+
+    @Test
+    void playsTheRoleByCategoryOrByIdWhenNoCategoryIsSent() {
+        assertTrue(ConfigOptionLookup.plays(agent("effort", "thought_level", "low"), ConfigOptionLookup.THOUGHT_LEVEL));
+        assertTrue(ConfigOptionLookup.plays(agent("thought_level", null, "low"), ConfigOptionLookup.THOUGHT_LEVEL));
+        assertFalse(ConfigOptionLookup.plays(agent("thought_level", "mode", "low"), ConfigOptionLookup.THOUGHT_LEVEL));
+        assertFalse(ConfigOptionLookup.plays(agent("effort", null, "low"), ConfigOptionLookup.THOUGHT_LEVEL));
     }
 }

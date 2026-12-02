@@ -307,11 +307,12 @@ public final class ClaudeClient extends AbstractClaudeClient {
     // ── Session options ──────────────────────────────────────────────────────
 
     /**
-     * Effort levels supported by the {@code --effort} flag.
+     * Effort levels supported by the {@code --effort} flag. Saved per model: the same level costs differently on
+     * each model, so a user may want a different one on each.
      */
-    private static final SessionOption EFFORT_OPTION = new SessionOption(
+    private static final SessionOption EFFORT_OPTION = SessionOption.perModel(
         "effort", "Effort",
-        List.of("", "low", "medium", "high", "max")
+        List.of("", "low", "medium", "high", "max"), null
     );
 
     @Override

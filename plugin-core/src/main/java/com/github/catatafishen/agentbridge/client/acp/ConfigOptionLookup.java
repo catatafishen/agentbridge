@@ -26,6 +26,8 @@ final class ConfigOptionLookup {
 
     static final String MODE = "mode";
     static final String MODEL = "model";
+    /** Reasoning effort: its levels and their cost differ per model, so the user's pick is saved per model. */
+    static final String THOUGHT_LEVEL = "thought_level";
 
     private ConfigOptionLookup() {
     }
@@ -44,6 +46,14 @@ final class ConfigOptionLookup {
             AbstractClient.AgentConfigOption::category,
             AbstractClient.AgentConfigOption::id,
             o -> !o.values().isEmpty());
+    }
+
+    /**
+     * Whether {@code option} plays the role of {@code category}: it carries that category, or carries none and has
+     * it as its id. Unlike {@link #findAgentOption}, every option that plays it counts, not only the first.
+     */
+    static boolean plays(@NotNull AbstractClient.AgentConfigOption option, @NotNull String category) {
+        return category.equals(option.category()) || (option.category() == null && category.equals(option.id()));
     }
 
     private static <T> Optional<T> find(List<T> options, String category, Function<T, String> categoryOf,
