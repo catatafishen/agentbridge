@@ -52,6 +52,15 @@ public interface AgentUiSettings {
 
     void setSessionOptionValue(@NotNull String optionKey, @NotNull String value);
 
+    /**
+     * Returns the value saved for a session option that depends on the model (e.g. effort) on {@code modelId}, or
+     * {@code null} when the user never picked one there. An empty value is the agent's default, picked on purpose.
+     */
+    @Nullable
+    String getModelSessionOptionValue(@NotNull String optionKey, @NotNull String modelId);
+
+    void setModelSessionOptionValue(@NotNull String optionKey, @NotNull String modelId, @NotNull String value);
+
     // ── Session resumption ───────────────────────────────────────────────────
 
     /**

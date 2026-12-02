@@ -19,9 +19,13 @@ import java.util.Map;
  * has been stored (i.e. when the stored value is empty). This allows dynamic options like
  * "model" to display the agent's current selection rather than "Default".</p>
  *
+ * <p>If {@link #dependsOnModel} is set, the user's pick is saved per model as well as per agent (see
+ * {@code ModelSessionOptions}): reasoning effort is the case, since models offer different levels and a level
+ * costs differently on each. Options such as a mode or autopilot apply whatever the model and stay per agent.</p>
+ *
  * <p>Examples:</p>
  * <ul>
- *   <li>Claude CLI: {@code ("effort", "Effort", ["", "low", "medium", "high", "max"])}</li>
+ *   <li>Claude CLI: {@code ("effort", "Effort", ["", "low", "medium", "high", "max"])}, depends on the model</li>
  *   <li>Copilot modes: values are URL slugs; labels maps each slug to a short name.</li>
  * </ul>
  */
@@ -30,7 +34,8 @@ public record SessionOption(
     @NotNull String displayName,
     @NotNull List<String> values,
     @Nullable Map<String, String> labels,
-    @Nullable String initialValue
+    @Nullable String initialValue,
+    boolean dependsOnModel
 ) {
     /**
      * Convenience constructor for options without custom labels or initial value.
@@ -45,6 +50,22 @@ public record SessionOption(
     public SessionOption(@NotNull String key, @NotNull String displayName, @NotNull List<String> values,
                          @Nullable Map<String, String> labels) {
         this(key, displayName, values, labels, null);
+    }
+
+    /**
+     * An option whose pick is saved per model ({@link #dependsOnModel}), such as reasoning effort.
+     */
+    public static @NotNull SessionOption perModel(@NotNull String key, @NotNull String displayName,
+                                                  @NotNull List<String> values, @Nullable Map<String, String> labels) {
+        return new SessionOption(key, displayName, values, labels, null, true);
+    }
+
+    /**
+     * Constructor for an option that applies whatever the model is.
+     */
+    public SessionOption(@NotNull String key, @NotNull String displayName, @NotNull List<String> values,
+                         @Nullable Map<String, String> labels, @Nullable String initialValue) {
+        this(key, displayName, values, labels, initialValue, false);
     }
 
     /**
@@ -79,5 +100,12 @@ public record SessionOption(
             if (label != null) return label;
         }
         return Character.toUpperCase(value.charAt(0)) + value.substring(1);
+    }
+
+    /**
+     * Whether {@code value} is one this option offers.
+     */
+    public boolean offers(@Nullable String value) {
+        return value != null && values.contains(value);
     }
 }

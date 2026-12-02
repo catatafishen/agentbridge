@@ -1639,6 +1639,9 @@ public abstract class AcpClient extends AbstractClient {
      * it was given as a config option).</p>
      *
      * <p>Options covered by the mode list stay, so an agent's custom modes remain selectable.</p>
+     *
+     * <p>An option that plays the {@code thought_level} role (reasoning effort) is marked as depending on the
+     * model, so the user's pick is saved per model.</p>
      */
     static List<SessionOption> filterSessionOptionsStatic(
         @NotNull List<AbstractClient.AgentConfigOption> configOptions,
@@ -1664,7 +1667,8 @@ public abstract class AcpClient extends AbstractClient {
                         AbstractClient.AgentConfigOptionValue::label,
                         (a, b) -> a,
                         LinkedHashMap::new));
-                return new SessionOption(opt.id(), opt.label(), valueIds, labels, opt.selectedValueId());
+                return new SessionOption(opt.id(), opt.label(), valueIds, labels, opt.selectedValueId(),
+                    ConfigOptionLookup.plays(opt, ConfigOptionLookup.THOUGHT_LEVEL));
             })
             .toList();
     }

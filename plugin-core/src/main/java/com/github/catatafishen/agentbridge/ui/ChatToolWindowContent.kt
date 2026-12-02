@@ -9,6 +9,7 @@ import com.github.catatafishen.agentbridge.model.Model
 import com.github.catatafishen.agentbridge.model.SessionUpdate
 import com.github.catatafishen.agentbridge.psi.review.AgentEditSession
 import com.github.catatafishen.agentbridge.services.*
+import com.github.catatafishen.agentbridge.session.ModelSessionOptions
 import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.github.catatafishen.agentbridge.settings.ChatInputSettings
 import com.intellij.icons.AllIcons
@@ -344,7 +345,13 @@ class ChatToolWindowContent(
                         // immediately after selection, without waiting for the first prompt.
                         val sessionId = promptOrchestrator.currentSessionId
                             ?: agentManager.client.activeSessionId
-                        if (sessionId != null) agentManager.client.setModel(sessionId, modelId)
+                        if (sessionId != null) {
+                            agentManager.client.setModel(sessionId, modelId)
+                            // Effort is saved per model, and an agent may reset it on a switch.
+                            ModelSessionOptions.applyAfterModelSwitch(
+                                agentManager.client, sessionId, modelId, agentManager.settings
+                            )
+                        }
                     } catch (e: Exception) {
                         LOG.warn("Failed to set model $modelId via web", e)
                     }
@@ -2399,9 +2406,11 @@ class ChatToolWindowContent(
             emptyList()
         }
         if (options.isEmpty()) return false
+        val settings = agentManager.settings
         for (option in options) {
             group.addSeparator(option.displayName)
-            val stored = agentManager.settings.getSessionOptionValue(option.key)
+            // The value the selected model gets: for effort its own pick (saved per model), else the agent's.
+            val stored = ModelSessionOptions.valueFor(option, settings.selectedModel, settings)
             // Prefer the agent-reported live value over the stored pick: the
             // set_config_option echo (the only state channel on OpenCode v2)
             // carries cross-effects such as effort resetting to the model
@@ -2426,7 +2435,7 @@ class ChatToolWindowContent(
         }
 
         override fun actionPerformed(e: AnActionEvent) {
-            agentManager.settings.setSessionOptionValue(option.key, value)
+            ModelSessionOptions.remember(option, agentManager.settings.selectedModel, value, agentManager.settings)
             if (option.key == "agent") {
                 agentManager.settings.setSelectedAgent(value)
             }

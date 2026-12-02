@@ -27,6 +27,13 @@ public final class GenericSettings {
     private static final String CONTEXT_HISTORY_LIMIT = "contextHistoryLimit";
     private static final String MAX_TOOL_CALLS_PER_TURN = "maxToolCallsPerTurn";
     private static final String TOOL_PERMISSION_PREFIX = "tool.perm.";
+    private static final String MODEL_OPTION_SEPARATOR = "@";
+
+    /**
+     * Put before a per-model option value, so an empty value (the agent's default, picked on purpose) is still
+     * stored: {@code PropertiesComponent} drops a value equal to its default.
+     */
+    private static final String MODEL_OPTION_VALUE_MARK = "=";
 
     /**
      * The one session option every agent has a fixed key for. Agents that report their own options over ACP
@@ -161,6 +168,26 @@ public final class GenericSettings {
 
     public void setSessionOptionValue(@NotNull String optionKey, @NotNull String value) {
         getProperties().setValue(key(SESSION_OPTION_PREFIX + optionKey), value, "");
+    }
+
+    /**
+     * Returns the value saved for a session option on one model, or {@code null} when none was saved for that model.
+     * Unlike {@link #getSessionOptionValue}, an empty value (the agent's default, picked on purpose) is told apart
+     * from no value.
+     */
+    @Nullable
+    public String getModelSessionOptionValue(@NotNull String optionKey, @NotNull String modelId) {
+        String stored = getProperties().getValue(modelOptionKey(optionKey, modelId));
+        if (stored == null) return null;
+        return stored.startsWith(MODEL_OPTION_VALUE_MARK) ? stored.substring(MODEL_OPTION_VALUE_MARK.length()) : stored;
+    }
+
+    public void setModelSessionOptionValue(@NotNull String optionKey, @NotNull String modelId, @NotNull String value) {
+        getProperties().setValue(modelOptionKey(optionKey, modelId), MODEL_OPTION_VALUE_MARK + value);
+    }
+
+    private String modelOptionKey(@NotNull String optionKey, @NotNull String modelId) {
+        return key(SESSION_OPTION_PREFIX + optionKey + MODEL_OPTION_SEPARATOR + modelId);
     }
 
     // ── Active agent label (runtime-only) ────────────────────────────────────

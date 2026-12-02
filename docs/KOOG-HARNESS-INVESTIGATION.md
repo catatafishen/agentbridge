@@ -212,7 +212,9 @@ The model picker shows each model's context and output limits.
 Copilot's catalog lists the effort levels a model accepts (`capabilities.supports.reasoning_effort`). Models that list
 some get a "Reasoning effort" option in the chat's options menu (Default, then the listed levels); models that list none
 get no option. The choice is sent as `reasoning_effort` on every following request, including mid-conversation, and only
-if the selected model lists that level. Default sends nothing.
+if the selected model lists that level. Default sends nothing. The choice is saved per model, as for every agent's
+effort (`ModelSessionOptions`): switching back to a model brings back what was picked there, and a model never set
+starts from the effort in use.
 
 Koog only writes `reasoning_effort` into a chat-completions request when the model declares `LLMCapability.Thinking`,
 and drops it silently otherwise, so `toLLModel` declares it for exactly those models. A wire test pins this.

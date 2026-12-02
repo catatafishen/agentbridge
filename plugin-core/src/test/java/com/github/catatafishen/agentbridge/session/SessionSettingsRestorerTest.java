@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,7 +42,8 @@ class SessionSettingsRestorerTest {
     private final AtomicInteger newSessions = new AtomicInteger();
 
     private static SessionSettingsRestorer.Saved saved(String model, Map<String, String> options) {
-        return new SessionSettingsRestorer.Saved(model, key -> options.getOrDefault(key, ""));
+        return new SessionSettingsRestorer.Saved(model, (option, onModel) -> options.getOrDefault(option.key(), ""),
+            (option, value) -> { /* the tests that need it pass their own */ });
     }
 
     private boolean restore(FakeClient client, String sessionId, SessionSettingsRestorer.Saved saved) {
@@ -58,6 +60,39 @@ class SessionSettingsRestorerTest {
         assertTrue(applied);
         assertEquals(List.of("model s1 p/m2", "option s1 effort=high", "option s1 mode=plan"), client.calls);
         assertEquals(1, newSessions.get());
+    }
+
+    @Test
+    @DisplayName("each value in effect is reported as applied, the agent's default unsent; a null value is left alone")
+    void valuesInEffectAreReportedAsApplied() {
+        FakeClient client = new FakeClient(List.of("p/m1"), List.of(EFFORT, MODE));
+        List<String> applied = new ArrayList<>();
+        SessionSettingsRestorer.Saved saved = new SessionSettingsRestorer.Saved("p/m1",
+            (option, model) -> option == EFFORT ? "" : null,
+            (option, value) -> applied.add(option.key() + "=" + value));
+
+        restore(client, "s1", saved);
+
+        assertEquals(List.of("effort="), applied);
+        assertEquals(List.of("model s1 p/m1"), client.calls);
+    }
+
+    @Test
+    @DisplayName("option values are looked up on the saved model, or on the agent's own when the saved one is gone")
+    void optionsFollowTheModelTheSessionRuns() {
+        FakeClient client = new FakeClient(List.of("p/m1"), List.of(EFFORT));
+        client.currentModel = "p/m1";
+        List<String> models = new ArrayList<>();
+        Function<String, SessionSettingsRestorer.Saved> savedFor = model ->
+            new SessionSettingsRestorer.Saved(model, (option, onModel) -> {
+                models.add(onModel);
+                return null;
+            }, (option, value) -> { /* not needed */ });
+
+        restore(client, "s1", savedFor.apply("p/m1"));
+        restore(client, "s2", savedFor.apply("p/gone"));
+
+        assertEquals(List.of("p/m1", "p/m1"), models);
     }
 
     @Test
@@ -250,6 +285,7 @@ class SessionSettingsRestorerTest {
         private final List<SessionOption> options;
         boolean failSetModel;
         String failingOption;
+        String currentModel;
 
         FakeClient(List<String> modelIds, List<SessionOption> options) {
             this.models = modelIds.stream().map(id -> new Model(id, id, null, null)).toList();
@@ -299,6 +335,11 @@ class SessionSettingsRestorerTest {
         @Override
         public List<Model> getAvailableModels() {
             return models;
+        }
+
+        @Override
+        public String getCurrentModelId() {
+            return currentModel;
         }
 
         @Override

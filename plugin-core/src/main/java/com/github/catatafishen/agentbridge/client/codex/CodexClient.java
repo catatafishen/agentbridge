@@ -109,9 +109,12 @@ public final class CodexClient extends AbstractClient implements JsonRpcTranspor
 
     // ── Session options ──────────────────────────────────────────────────────
 
-    private static final SessionOption EFFORT_OPTION = new SessionOption(
+    /**
+     * Reasoning effort, sent with each turn. Saved per model: the same level costs differently on each model.
+     */
+    private static final SessionOption EFFORT_OPTION = SessionOption.perModel(
         "effort", "Effort",
-        List.of("", "low", "medium", "high")
+        List.of("", "low", "medium", "high"), null
     );
 
     // ── Profile ──────────────────────────────────────────────────────────────

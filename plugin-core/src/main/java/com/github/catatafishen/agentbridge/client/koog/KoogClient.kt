@@ -251,7 +251,10 @@ class KoogClient(
         val levels = KoogProviders.sendableEfforts(runtime?.choices?.get(selectedModel)?.reasoningEfforts.orEmpty())
         if (levels.isEmpty()) return emptyList()
         val labels = (listOf("" to "Default") + levels.map { it to it.replaceFirstChar(Char::uppercase) }).toMap()
-        return listOf(SessionOption(KoogProviders.EFFORT_OPTION_KEY, "Reasoning effort", listOf("") + levels, labels))
+        // Saved per model: the levels come from each model's catalog entry.
+        return listOf(
+            SessionOption.perModel(KoogProviders.EFFORT_OPTION_KEY, "Reasoning effort", listOf("") + levels, labels)
+        )
     }
 
     override fun setSessionOption(sessionId: String, key: String, value: String) {

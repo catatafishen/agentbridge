@@ -9,15 +9,15 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
-import java.util.function.UnaryOperator;
 
 /**
  * Applies the user's saved model and session options (effort, mode, ...) to an agent session, once per
- * session id.
+ * session id. An option that depends on the model gets its value on the saved model ({@link ModelSessionOptions}).
  *
  * <p>An agent starts a session with its own defaults; it does not know what the user last picked in
  * AgentBridge. Two callers share one instance so the settings reach the session exactly once: the chat
@@ -47,11 +47,19 @@ public final class SessionSettingsRestorer {
      * What the user saved for the active agent profile.
      *
      * @param model       the saved model id, or null/empty for none
-     * @param optionValue the saved value of a session option key, empty for none
+     * @param optionValue the value of a session option on a model (null when none is known): null to leave the
+     *                    option alone, empty for the agent's default, which a new session already has
+     * @param applied     told each option value once it is in effect, the agent's default included
      */
-    public record Saved(@Nullable String model, @NotNull UnaryOperator<String> optionValue) {
+    public record Saved(@Nullable String model, @NotNull BiFunction<SessionOption, String, String> optionValue,
+                        @NotNull BiConsumer<SessionOption, String> applied) {
+        /**
+         * The saved model, and each option's value on a model ({@link ModelSessionOptions#valueFor}).
+         */
         public static @NotNull Saved from(@NotNull AgentUiSettings settings) {
-            return new Saved(settings.getSelectedModel(), settings::getSessionOptionValue);
+            return new Saved(settings.getSelectedModel(),
+                (option, model) -> ModelSessionOptions.valueFor(option, model, settings),
+                (option, value) -> ModelSessionOptions.markApplied(option, value, settings));
         }
     }
 
@@ -78,8 +86,12 @@ public final class SessionSettingsRestorer {
         try {
             onNewSession.run();
             Saved values = saved.get();
-            restoreModel(client, sessionId, values.model());
-            restoreOptions(client, sessionId, values.optionValue());
+            // The options get their values on the model the session really runs: the saved one, unless it
+            // could not be set, then the agent's own.
+            String model = restoreModel(client, sessionId, values.model())
+                ? values.model()
+                : client.getCurrentModelId();
+            restoreOptions(client, sessionId, values, model);
             applied = true;
             return true;
         } finally {
@@ -127,9 +139,10 @@ public final class SessionSettingsRestorer {
         }
     }
 
-    private static void restoreModel(@NotNull AbstractClient client, @NotNull String sessionId,
-                                     @Nullable String savedModel) {
-        if (savedModel == null || savedModel.isEmpty()) return;
+    /** Sets the saved model; false when there is none, the agent does not offer it, or the agent refused it. */
+    private static boolean restoreModel(@NotNull AbstractClient client, @NotNull String sessionId,
+                                        @Nullable String savedModel) {
+        if (savedModel == null || savedModel.isEmpty()) return false;
         List<Model> available;
         try {
             available = client.getAvailableModels();
@@ -141,17 +154,19 @@ public final class SessionSettingsRestorer {
         if (!available.isEmpty() && available.stream().noneMatch(m -> savedModel.equals(m.id()))) {
             LOG.warn("Saved model '" + savedModel
                 + "' is not in the available models list — skipping setModel to avoid empty turn");
-            return;
+            return false;
         }
         try {
             client.setModel(sessionId, savedModel);
+            return true;
         } catch (Exception e) {
             LOG.warn("Failed to set model " + savedModel + " on new session", e);
+            return false;
         }
     }
 
     private static void restoreOptions(@NotNull AbstractClient client, @NotNull String sessionId,
-                                       @NotNull UnaryOperator<String> optionValue) {
+                                       @NotNull Saved saved, @Nullable String model) {
         List<SessionOption> options;
         try {
             options = client.listSessionOptions();
@@ -160,13 +175,19 @@ public final class SessionSettingsRestorer {
             return;
         }
         for (SessionOption option : options) {
-            String value = Objects.requireNonNullElse(optionValue.apply(option.key()), "");
-            if (value.isEmpty()) continue;
-            try {
-                client.setSessionOption(sessionId, option.key(), value);
-            } catch (Exception e) {
-                LOG.warn("Failed to restore session option " + option.key() + "=" + value, e);
-            }
+            String value = saved.optionValue().apply(option, model);
+            if (value != null) restoreOption(client, sessionId, saved, option, value);
+        }
+    }
+
+    /** Sends {@code value} unless it is the agent's default, which a new session already has. */
+    private static void restoreOption(@NotNull AbstractClient client, @NotNull String sessionId, @NotNull Saved saved,
+                                      @NotNull SessionOption option, @NotNull String value) {
+        try {
+            if (!value.isEmpty()) client.setSessionOption(sessionId, option.key(), value);
+            saved.applied().accept(option, value);
+        } catch (Exception e) {
+            LOG.warn("Failed to restore session option " + option.key() + "=" + value, e);
         }
     }
 }
