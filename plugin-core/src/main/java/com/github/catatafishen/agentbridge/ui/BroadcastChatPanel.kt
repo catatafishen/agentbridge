@@ -46,6 +46,7 @@ class BroadcastChatPanel(
      * Updates the entry store when MCP correlation arrives after chip creation.
      * This ensures [EntryData.ToolCall.pluginTool] is set for persistence,
      * so restored sessions show filled circles (not rings) for MCP-handled tools.
+     * A call ended by a stop is saved as ended, so a restored session does not show it running.
      */
     private val trackerListener = object : ToolCallTracker.Listener {
         override fun onCorrelated(record: ToolCallRecord) {
@@ -53,7 +54,7 @@ class BroadcastChatPanel(
         }
 
         override fun onAgentStopped(record: ToolCallRecord, reason: String) {
-            entryStore.updateToolCall(record.recordId, StoppedToolCall.status(record), StoppedToolCall.update(record, reason))
+            storeToolCallUpdate(record.recordId, StoppedToolCall.status(record), StoppedToolCall.update(record, reason))
         }
     }
 
@@ -173,14 +174,18 @@ class BroadcastChatPanel(
     }
 
     override fun updateToolCall(id: String, status: String, update: ChatPanelApi.ToolCallUpdate) {
+        storeToolCallUpdate(id, status, update)
+        dispatchUi { nativePanel.updateToolCall(id, status, update) }
+    }
+
+    private fun storeToolCallUpdate(id: String, status: String, update: ChatPanelApi.ToolCallUpdate) {
         entryStore.updateToolCall(id, status, update)
-        // Persist completion to DB — fixes the race where the entry was already INSERT'd with null result
+        // The call may already be saved as running, and saving the entry again does not update its row.
         if (status != MessageFormatter.ChipStatus.RUNNING) {
             ConversationService.getInstance(project).updateToolCallCompletionAsync(
                 id, update.details, status, update.autoDenied, update.denialReason
             )
         }
-        dispatchUi { nativePanel.updateToolCall(id, status, update) }
     }
 
     override fun addSubAgentEntry(
