@@ -257,6 +257,7 @@ public final class KiroClient extends AcpClient {
             LOG.debug("Kiro v3: _kiro/auth/getAccessToken — returned token (expires " + token.expiresAt()
                 + ", profileArn " + (token.profileArn() != null ? "present" : "absent") + ")");
         } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             LOG.warn("Kiro v3: _kiro/auth/getAccessToken — failed to read token: " + e.getMessage(), e);
             transport.sendError(id, -32000, "Auth refresh callback failed: " + e.getMessage());
         }
@@ -268,7 +269,7 @@ public final class KiroClient extends AcpClient {
      * if no token exists in the local DB. Used as the default {@link #tokenSupplier}.
      */
     @Nullable
-    private KiroTokenRecord defaultTokenSupplier() throws Exception {
+    private KiroTokenRecord defaultTokenSupplier() throws IOException, InterruptedException {
         KiroTokenRecord token = readKiroToken();
         // In ACP host-callback auth the CLI delegates token refresh to us. If the cached token
         // is expired or within Kiro's refresh buffer, returning it as-is makes KAS reject the
@@ -397,7 +398,7 @@ public final class KiroClient extends AcpClient {
      * Returns {@code null} if the DB or token row does not exist.
      */
     @Nullable
-    static KiroTokenRecord readKiroToken() throws Exception {
+    static KiroTokenRecord readKiroToken() throws IOException, InterruptedException {
         Path dbPath = resolveKiroDbPath();
         if (!Files.exists(dbPath)) {
             return null;
