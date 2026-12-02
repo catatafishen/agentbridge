@@ -194,6 +194,46 @@ class ClaudeSubAgentRouterTest {
         }
 
         @Test
+        void cliNotesBelowTheReportAreLeftOut() {
+            router.toolCalled(null, "Agent", AGENT_TOOL_USE);
+            String result = FRAME + "\n  45\n  \n  file_pattern used: `*.java`\n"
+                + "agentId: " + AGENT_ID + " (use SendMessage with to: '" + AGENT_ID + "' to continue this agent)\n"
+                + "<usage>subagent_tokens: 32237\ntool_uses: 2\nduration_ms: 3317</usage>";
+
+            assertEquals("45\n\nfile_pattern used: `*.java`", router.toolResult(AGENT_TOOL_USE, result));
+        }
+
+        @Test
+        void blankLinesBeforeTheCliNotesAreLeftOutToo() {
+            router.toolCalled(null, "Agent", AGENT_TOOL_USE);
+            String result = FRAME + "\r\n  45\r\n\r\n  \r\nagentId: " + AGENT_ID + " (use SendMessage)\r\n<usage>tool_uses: 2</usage>";
+
+            assertEquals("45", router.toolResult(AGENT_TOOL_USE, result));
+        }
+
+        @Test
+        void reportLinesThatAreNotIndentedAreKept() {
+            router.toolCalled(null, "Agent", AGENT_TOOL_USE);
+            String result = FRAME + "\n  # Files\n```\nA.java\n```\nagentId: " + AGENT_ID + "\n<usage>tool_uses: 2</usage>";
+
+            assertEquals("# Files\n```\nA.java\n```", router.toolResult(AGENT_TOOL_USE, result));
+        }
+
+        @Test
+        void indentedAgentIdIsPartOfTheReport() {
+            router.toolCalled(null, "Agent", AGENT_TOOL_USE);
+
+            assertEquals("agentId: from the report", router.toolResult(AGENT_TOOL_USE, FRAME + "\n  agentId: from the report"));
+        }
+
+        @Test
+        void frameFollowedOnlyByCliNotesIsAnEmptyReport() {
+            router.toolCalled(null, "Agent", AGENT_TOOL_USE);
+
+            assertEquals("", router.toolResult(AGENT_TOOL_USE, FRAME + "\nagentId: " + AGENT_ID + "\n<usage>tool_uses: 0</usage>"));
+        }
+
+        @Test
         void legacyTaskToolResultIsUnwrappedToo() {
             router.toolCalled(null, "Task", AGENT_TOOL_USE);
 
