@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.services;
 
+import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.google.gson.JsonObject;
 import org.jetbrains.annotations.NotNull;
@@ -82,6 +83,23 @@ public interface ToolDefinition {
         public String value() {
             return name().toLowerCase(java.util.Locale.ROOT);
         }
+    }
+
+    /**
+     * The ACP kind of a call to {@code tool}, which a client reports and the chat stores; OTHER for an unknown tool.
+     * ACP has no {@code write} kind, so WRITE becomes EDIT, as {@code cssKindName} paints it.
+     */
+    @NotNull
+    static SessionUpdate.ToolKind toolCallKind(@Nullable ToolDefinition tool) {
+        return switch (tool == null ? null : tool.kind()) {
+            case READ -> SessionUpdate.ToolKind.READ;
+            case SEARCH -> SessionUpdate.ToolKind.SEARCH;
+            case EDIT, WRITE -> SessionUpdate.ToolKind.EDIT;
+            case DELETE -> SessionUpdate.ToolKind.DELETE;
+            case MOVE -> SessionUpdate.ToolKind.MOVE;
+            case EXECUTE -> SessionUpdate.ToolKind.EXECUTE;
+            case null, default -> SessionUpdate.ToolKind.OTHER;
+        };
     }
 
     /**

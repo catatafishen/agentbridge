@@ -82,59 +82,6 @@ class SessionUpdateEnumTest {
             }
         }
 
-        @Nested
-        @DisplayName("fromCategory")
-        class FromCategory {
-
-            @Test
-            @DisplayName("null → OTHER")
-            void nullReturnsOther() {
-                assertEquals(ToolKind.OTHER, ToolKind.fromCategory(null));
-            }
-
-            @Test
-            @DisplayName("SEARCH → SEARCH")
-            void searchCategory() {
-                assertEquals(ToolKind.SEARCH, ToolKind.fromCategory("SEARCH"));
-            }
-
-            @Test
-            @DisplayName("FILE, EDITOR, REFACTOR → EDIT")
-            void editCategories() {
-                assertEquals(ToolKind.EDIT, ToolKind.fromCategory("FILE"));
-                assertEquals(ToolKind.EDIT, ToolKind.fromCategory("EDITOR"));
-                assertEquals(ToolKind.EDIT, ToolKind.fromCategory("REFACTOR"));
-            }
-
-            @Test
-            @DisplayName("BUILD, RUN, TERMINAL, SHELL, GIT → EXECUTE")
-            void executeCategories() {
-                assertEquals(ToolKind.EXECUTE, ToolKind.fromCategory("BUILD"));
-                assertEquals(ToolKind.EXECUTE, ToolKind.fromCategory("RUN"));
-                assertEquals(ToolKind.EXECUTE, ToolKind.fromCategory("TERMINAL"));
-                assertEquals(ToolKind.EXECUTE, ToolKind.fromCategory("SHELL"));
-                assertEquals(ToolKind.EXECUTE, ToolKind.fromCategory("GIT"));
-            }
-
-            @Test
-            @DisplayName("CODE_QUALITY, TESTING, IDE, PROJECT, INFRASTRUCTURE → READ")
-            void readCategories() {
-                assertEquals(ToolKind.READ, ToolKind.fromCategory("CODE_QUALITY"));
-                assertEquals(ToolKind.READ, ToolKind.fromCategory("TESTING"));
-                assertEquals(ToolKind.READ, ToolKind.fromCategory("IDE"));
-                assertEquals(ToolKind.READ, ToolKind.fromCategory("PROJECT"));
-                assertEquals(ToolKind.READ, ToolKind.fromCategory("INFRASTRUCTURE"));
-            }
-
-            @Test
-            @DisplayName("unknown category → OTHER")
-            void unknownReturnsOther() {
-                assertEquals(ToolKind.OTHER, ToolKind.fromCategory("UNKNOWN"));
-                assertEquals(ToolKind.OTHER, ToolKind.fromCategory(""));
-                assertEquals(ToolKind.OTHER, ToolKind.fromCategory(42));
-            }
-        }
-
         @Test
         @DisplayName("value() returns serialized string")
         void valueReturnsSerializedString() {

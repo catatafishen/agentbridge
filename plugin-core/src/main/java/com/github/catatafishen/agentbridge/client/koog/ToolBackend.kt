@@ -3,6 +3,7 @@ package com.github.catatafishen.agentbridge.client.koog
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy
 import com.github.catatafishen.agentbridge.psi.ToolImage
 import com.github.catatafishen.agentbridge.services.McpProtocolHandler
+import com.github.catatafishen.agentbridge.services.ToolDefinition
 import com.github.catatafishen.agentbridge.services.ToolRegistry
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -75,7 +76,7 @@ class McpToolBackend(
             .filter { it.name !in excludedTools }
             .map { spec ->
                 val definition = registry.findById(spec.name) ?: return@map spec
-                spec.copy(displayName = definition.displayName(), kind = definition.kind().value())
+                spec.copy(displayName = definition.displayName(), kind = ToolDefinition.toolCallKind(definition).value())
             }
     }
 
