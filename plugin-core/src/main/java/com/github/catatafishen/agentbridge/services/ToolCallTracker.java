@@ -33,7 +33,6 @@ public final class ToolCallTracker {
 
     private static final Logger LOG = Logger.getInstance(ToolCallTracker.class);
     private static final String LISTENER_ERROR_MSG = "Listener error";
-    private final Project project;
 
     /**
      * Listeners receive typed events about tool call lifecycle changes.
@@ -111,10 +110,6 @@ public final class ToolCallTracker {
     private int acpSequence = 0;
 
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
-
-    public ToolCallTracker(@NotNull Project project) {
-        this.project = project;
-    }
 
     // ── Static accessor ──────────────────────────────────────────────────────
 
@@ -344,6 +339,17 @@ public final class ToolCallTracker {
     public synchronized @Nullable ToolCallRecord findByAcpId(@NotNull String acpClientId) {
         String recordId = acpIdToRecordId.get(acpClientId);
         return recordId != null ? liveRecords.get(recordId) : null;
+    }
+
+    /**
+     * Whether neither the agent nor the MCP tool has reported this tool call finished. A call the agent finished is
+     * flushed, so an id the tracker no longer holds counts as finished.
+     */
+    public synchronized boolean isInFlight(@NotNull String acpClientId) {
+        ToolCallRecord callRecord = findByAcpId(acpClientId);
+        if (callRecord == null) return false;
+        ToolCallRecord.State state = callRecord.getState();
+        return state != ToolCallRecord.State.COMPLETED && state != ToolCallRecord.State.FAILED;
     }
 
     /**
