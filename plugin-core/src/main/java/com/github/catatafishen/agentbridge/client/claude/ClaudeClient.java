@@ -96,6 +96,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
     }
 
     public static final String PROP_CLI_RESUME_SESSION_ID = PROFILE_ID + ".cliResumeSessionId";
+    private static final String PROP_CLI_SESSION_COST = PROFILE_ID + ".cliSessionCostUsd";
     private static final String FIELD_SESSION_ID = "session_id";
     private static final String SUBTYPE_ERROR = "error";
     private static final String STOP_REASON_END_TURN = "end_turn";
@@ -172,6 +173,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
      * Maps plugin session ID → CLI session ID (for --resume).
      */
     private final Map<String, String> cliSessionIds = new ConcurrentHashMap<>();
+    private final ClaudeSessionCost sessionCost = new ClaudeSessionCost();
     private final Map<String, Process> activeProcesses = new ConcurrentHashMap<>();
     /**
      * Slash commands reported by the CLI in the {@code system/init} event.
@@ -240,9 +242,11 @@ public final class ClaudeClient extends AbstractClaudeClient {
         // Wipe the resume ID so the next createSession() starts a completely fresh Claude CLI
         // conversation without --resume.  Called when the user explicitly requests a new chat.
         cliSessionIds.clear();
+        sessionCost.clear();
         if (project != null) {
             // clearClaudeResumeState unsets both PropertiesComponent and the file-based fallback.
             SessionSwitchService.getInstance(project).clearClaudeResumeState();
+            PropertiesComponent.getInstance(project).unsetValue(PROP_CLI_SESSION_COST);
         }
     }
 
@@ -261,6 +265,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
             // can add --resume on the very first prompt of this session.
             PropertiesComponent props = PropertiesComponent.getInstance(project);
             String resumeId = props.getValue(PROP_CLI_RESUME_SESSION_ID);
+            sessionCost.restore(props.getValue(PROP_CLI_SESSION_COST));
 
             // Fall back to file-based resume ID — PropertiesComponent values set during
             // dispose() are lost on plugin hot-reload because IntelliJ flushes project state
@@ -813,8 +818,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
                                      @Nullable Consumer<SessionUpdate> onUpdate) {
         boolean isError = event.has(FIELD_SUBTYPE)
             && SUBTYPE_ERROR.equals(event.get(FIELD_SUBTYPE).getAsString());
-        if (event.has(FIELD_SESSION_ID)) {
-            String cliId = event.get(FIELD_SESSION_ID).getAsString();
+        String resumedFrom = cliSessionIds.get(sessionId);
+        String cliId = event.has(FIELD_SESSION_ID) ? event.get(FIELD_SESSION_ID).getAsString() : null;
+        if (cliId != null) {
             if (!isError) {
                 // Authoritative update: persist the CLI session ID so a reconnection can resume.
                 // On error, keep the last known-good ID — that way the next prompt still
@@ -827,11 +833,11 @@ public final class ClaudeClient extends AbstractClaudeClient {
                 }
             }
         }
+        // A failed run's cost is recorded too, so that it is not charged to the next turn.
+        emitUsageStats(event, cliId != null ? cliId : resumedFrom, resumedFrom, isError ? null : onUpdate);
         if (isError && event.has(SUBTYPE_ERROR)) {
             handleResultError(sessionId, event, onChunk, onUpdate);
         }
-        // Emit token/cost usage so the UI can display it in the toolbar
-        if (!isError) emitUsageStats(event, onUpdate);
         // Close stdin so profile-based sessions (which keep stdout open waiting
         // for the next message) receive the EOF signal and exit cleanly.
         stdin.closeQuietly();
@@ -969,21 +975,34 @@ public final class ClaudeClient extends AbstractClaudeClient {
     }
 
     /**
-     * Reads {@code total_input_tokens}, {@code total_output_tokens}, and {@code cost_usd}
-     * from a {@code result} event and emits a {@link SessionUpdate.TurnUsage} update so the UI
-     * layer can display per-prompt and session-aggregate token counts and dollar cost.
+     * Emits a {@code result} event's token counts ({@code usage}, this run only) and the turn's cost: the change in
+     * {@code total_cost_usd}, the CLI session's running total. With a null {@code onUpdate} the total is only
+     * recorded.
      */
-    private void emitUsageStats(@NotNull JsonObject resultEvent, @Nullable Consumer<SessionUpdate> onUpdate) {
-        if (onUpdate == null) return;
-        // Tokens are nested under "usage"; cost is top-level "total_cost_usd"
+    private void emitUsageStats(@NotNull JsonObject resultEvent, @Nullable String cliSessionId,
+                                @Nullable String resumedFrom, @Nullable Consumer<SessionUpdate> onUpdate) {
         if (!resultEvent.has(FIELD_USAGE) && !resultEvent.has(FIELD_TOTAL_COST_USD)) return;
         JsonObject usage = resultEvent.has(FIELD_USAGE) && resultEvent.get(FIELD_USAGE).isJsonObject()
             ? resultEvent.getAsJsonObject(FIELD_USAGE) : null;
         int inputTokens = usage != null ? safeGetInt(usage, FIELD_INPUT_TOKENS) : 0;
         int outputTokens = usage != null ? safeGetInt(usage, FIELD_OUTPUT_TOKENS) : 0;
-        double costUsd = safeGetDouble(resultEvent, FIELD_TOTAL_COST_USD);
-        if (inputTokens == 0 && outputTokens == 0 && costUsd == 0.0) return;
+        double costUsd = resultEvent.has(FIELD_TOTAL_COST_USD)
+            ? turnCostUsd(safeGetDouble(resultEvent, FIELD_TOTAL_COST_USD), cliSessionId, resumedFrom)
+            : 0.0;
+        if (onUpdate == null || (inputTokens == 0 && outputTokens == 0 && costUsd == 0.0)) return;
         onUpdate.accept(new SessionUpdate.TurnUsage(inputTokens, outputTokens, costUsd));
+    }
+
+    private double turnCostUsd(double sessionTotal, @Nullable String cliSessionId, @Nullable String resumedFrom) {
+        if (cliSessionId == null) {
+            LOG.warn("Claude CLI result without a session id: its total_cost_usd counts as this turn's cost");
+            return sessionTotal;
+        }
+        double turnCost = sessionCost.turnCost(cliSessionId, resumedFrom, sessionTotal);
+        if (project != null) {
+            PropertiesComponent.getInstance(project).setValue(PROP_CLI_SESSION_COST, sessionCost.save(cliSessionId));
+        }
+        return turnCost;
     }
 
     static int safeGetInt(@NotNull JsonObject obj, @NotNull String field) {

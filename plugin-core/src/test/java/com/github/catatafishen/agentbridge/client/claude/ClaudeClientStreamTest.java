@@ -145,6 +145,67 @@ class ClaudeClientStreamTest {
         }
 
         @Test
+        void eachTurnCostsTheDifferenceFromTheCliSessionsPreviousTotal() throws Exception {
+            String[] runs = {
+                """
+                {"type":"result","subtype":"success","session_id":"cli-cost","usage":{"input_tokens":2,"output_tokens":5},"total_cost_usd":0.0076}
+                """,
+                """
+                {"type":"result","subtype":"success","session_id":"cli-cost","usage":{"input_tokens":2,"output_tokens":5},"total_cost_usd":0.0102}
+                """
+            };
+            AtomicInteger run = new AtomicInteger();
+            client = createClient((cmd, env, workDir) -> new ClaudeCliTestFixtures.FakeProcess(
+                new ByteArrayInputStream(runs[run.getAndIncrement()].getBytes(StandardCharsets.UTF_8)),
+                new ByteArrayOutputStream(), new ByteArrayInputStream(new byte[0])));
+            String sessionId = client.createSession(null);
+            for (int i = 0; i < runs.length; i++) {
+                client.sendPrompt(new PromptRequest(
+                    sessionId, List.of(new ContentBlock.Text("turn " + i)), null, null), onUpdate);
+            }
+
+            List<Double> costs = updates.stream()
+                .filter(SessionUpdate.TurnUsage.class::isInstance)
+                .map(u -> ((SessionUpdate.TurnUsage) u).costUsd())
+                .toList();
+            assertEquals(2, costs.size());
+            assertEquals(0.0076, costs.get(0), 1e-9);
+            assertEquals(0.0026, costs.get(1), 1e-9);
+        }
+
+        @Test
+        void aFailedRunsCostIsNotChargedToTheNextTurn() throws Exception {
+            String[] runs = {
+                """
+                {"type":"result","subtype":"success","session_id":"cli-err","usage":{"input_tokens":2,"output_tokens":5},"total_cost_usd":0.10}
+                """,
+                """
+                {"type":"result","subtype":"error","session_id":"cli-err","error":"Something went wrong","total_cost_usd":0.15}
+                """,
+                """
+                {"type":"result","subtype":"success","session_id":"cli-err","usage":{"input_tokens":2,"output_tokens":5},"total_cost_usd":0.17}
+                """
+            };
+            AtomicInteger run = new AtomicInteger();
+            client = createClient((cmd, env, workDir) -> new ClaudeCliTestFixtures.FakeProcess(
+                new ByteArrayInputStream(runs[run.getAndIncrement()].getBytes(StandardCharsets.UTF_8)),
+                new ByteArrayOutputStream(), new ByteArrayInputStream(new byte[0])));
+            String sessionId = client.createSession(null);
+            for (int i = 0; i < runs.length; i++) {
+                client.sendPrompt(new PromptRequest(
+                    sessionId, List.of(new ContentBlock.Text("turn " + i)), null, null), onUpdate);
+            }
+
+            List<Double> costs = updates.stream()
+                .filter(SessionUpdate.TurnUsage.class::isInstance)
+                .map(u -> ((SessionUpdate.TurnUsage) u).costUsd())
+                .toList();
+            assertEquals(2, costs.size());
+            assertEquals(0.10, costs.get(0), 1e-9);
+            assertEquals(0.02, costs.get(1), 1e-9);
+        }
+
+        @Test
         void resultErrorEmitsChunk() throws Exception {
             String events = """
                 {"type":"system","session_id":"cli-sess-5"}
