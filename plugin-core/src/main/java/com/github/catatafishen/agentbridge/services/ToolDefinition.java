@@ -275,6 +275,9 @@ public interface ToolDefinition {
      * Returns the input schema with the optional {@code title} parameter injected if not already
      * defined by the tool. The {@code title} is used as the chip display text in the chat UI.
      * Tools that already declare {@code title} (e.g. {@code run_command}) keep their own description.
+     * <p>
+     * The injected property has no {@code description}: it would be repeated in every tool and cost tokens
+     * for each of them. It is explained once in {@code default-startup-instructions.md} instead.
      */
     default @Nullable JsonObject effectiveInputSchema() {
         JsonObject schema = inputSchema();
@@ -283,10 +286,6 @@ public interface ToolDefinition {
         if (props != null && !props.has("title")) {
             JsonObject titleProp = new JsonObject();
             titleProp.addProperty("type", "string");
-            titleProp.addProperty("description",
-                "Optional label shown as the tool chip display text in the chat UI. " +
-                    "Set this to a short, descriptive name for what this specific call does " +
-                    "(e.g. 'Check CI for PR 784', 'Fix auth bug').");
             props.add("title", titleProp);
         }
         return schema;

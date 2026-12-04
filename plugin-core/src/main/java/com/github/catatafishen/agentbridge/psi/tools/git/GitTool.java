@@ -82,9 +82,7 @@ public abstract class GitTool extends Tool {
      * Only shown/needed for multi-repo projects; benign extra field for single-repo.
      */
     static final String REPO_PARAM_DESCRIPTION =
-        "Optional: relative path of the git repository root to target (e.g. 'backend'). "
-            + "Only needed when the project contains multiple git repositories. "
-            + "Use git_status with no parameters to discover available repositories.";
+        "Optional repository root (relative path) for multi-repo projects; see git_status for the list.";
 
     // ── Auto-fetch throttling (per-repo) ─────────────────────
 
