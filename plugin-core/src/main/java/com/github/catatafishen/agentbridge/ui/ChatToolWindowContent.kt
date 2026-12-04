@@ -898,8 +898,11 @@ class ChatToolWindowContent(
 
         val status = StatusBanner(project)
         statusBanner = status
+        val ghBanner = createGhSetupBanner { billing.loadBillingData() }
+        val banners = listOf(copilotBanner!!, ghBanner)
+        com.intellij.openapi.util.Disposer.register(toolWindow.disposable) { banners.forEach { it.stopPolling() } }
         northStack.add(copilotBanner!!)
-        northStack.add(createGhSetupBanner { billing.loadBillingData() })
+        northStack.add(ghBanner)
         northStack.add(GitWarningBanner(project))
         northStack.add(status)
 

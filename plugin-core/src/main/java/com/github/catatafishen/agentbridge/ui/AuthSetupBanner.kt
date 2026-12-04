@@ -78,6 +78,9 @@ class AuthSetupBanner(
     private var pendingSignInFuture: ScheduledFuture<*>? = null
     private var wasDown = false
 
+    @Volatile
+    private var stopped = false
+
     init {
         isVisible = false
         isOpaque = false
@@ -199,7 +202,17 @@ class AuthSetupBanner(
 
     // ── Polling ───────────────────────────────────────────────────────────────
 
+    /**
+     * Permanently stops polling. Must be called when the owning tool window is disposed; otherwise a banner
+     * left behind by a dynamic plugin reload keeps polling through its stale classloader (ClassCastException).
+     */
+    fun stopPolling() {
+        stopped = true
+        cancelPoll()
+    }
+
     private fun scheduleNext(currentlyDown: Boolean) {
+        if (stopped) return
         val delay = if (currentlyDown) pollIntervalDown else pollIntervalUp
         scheduledFuture = AppExecutorUtil.getAppScheduledExecutorService().schedule(
             {
@@ -221,6 +234,7 @@ class AuthSetupBanner(
     }
 
     private fun runCheck() {
+        if (stopped) return
         cancelPoll()
         banner.setMessage("Checking\u2026")
         rebuildActions(showInstall = false, showSignIn = false)
