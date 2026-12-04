@@ -64,6 +64,8 @@ data class PromptOrchestratorCallbacks(
      * longer shown. The UI should drop the notice and the Stop button [onPostTurnBackgroundDetected] showed.
      */
     val onPostTurnBackgroundEnded: () -> Unit,
+    /** Live context-window occupancy (tokens used, window size); either may be null when unknown. */
+    val onContextUsage: (used: Long?, size: Long?) -> Unit,
 )
 
 /** Stored banner message to re-display at the start of the next prompt turn. */
@@ -904,6 +906,7 @@ class PromptOrchestrator(
                 turnCostFromSessionGauge = false
                 turnContextUsed = update.contextUsed()
                 turnContextSize = update.contextSize()
+                callbacks.onContextUsage(turnContextUsed, turnContextSize)
             }
 
             is SessionUpdate.SessionUsage -> {
@@ -915,6 +918,7 @@ class PromptOrchestrator(
                 // patch semantics).
                 turnContextUsed = update.used()
                 turnContextSize = update.size()
+                callbacks.onContextUsage(turnContextUsed, turnContextSize)
                 update.costUsd()?.let { cumulative ->
                     sessionCumulativeCostUsd = cumulative
                     val start = turnStartCumulativeCostUsd
@@ -1018,10 +1022,18 @@ class PromptOrchestrator(
     private fun endBackgroundSubAgent(finished: SubAgentSessions.Finished, end: SubAgentSessions.SessionEnd) {
         when (end.state) {
             SessionUpdate.ChildSessionState.COMPLETED ->
-                finishBackgroundSubAgent(finished, MessageFormatter.ChipStatus.COMPLETE, BackgroundSubAgentNotes.COMPLETED)
+                finishBackgroundSubAgent(
+                    finished,
+                    MessageFormatter.ChipStatus.COMPLETE,
+                    BackgroundSubAgentNotes.COMPLETED
+                )
 
             SessionUpdate.ChildSessionState.INTERRUPTED ->
-                finishBackgroundSubAgent(finished, MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.INTERRUPTED)
+                finishBackgroundSubAgent(
+                    finished,
+                    MessageFormatter.ChipStatus.FAILED,
+                    BackgroundSubAgentNotes.INTERRUPTED
+                )
 
             else -> finishBackgroundSubAgent(
                 finished, MessageFormatter.ChipStatus.FAILED,
@@ -1156,7 +1168,14 @@ class PromptOrchestrator(
         turnToolCallCount++
         callbacks.onTimerIncrementToolCalls()
         val record =
-            acpRegisterToolCall(toolCallId, acpName, title, arguments, kind, ToolCallRecord.RoutingType.SUB_AGENT_INTERNAL)
+            acpRegisterToolCall(
+                toolCallId,
+                acpName,
+                title,
+                arguments,
+                kind,
+                ToolCallRecord.RoutingType.SUB_AGENT_INTERNAL
+            )
         subAgentSessions.addChildTool(ownerRecordId, SubAgentSessions.ChildTool(toolCallId, record.recordId))
         consolePanel().addSubAgentToolCall(ownerRecordId, record.recordId, toolTitle, arguments, kind)
     }
@@ -1311,14 +1330,22 @@ class PromptOrchestrator(
         }
         if (backgroundSessionId != null) {
             // The chip's popup shows what the launch returned; the section shows the running note.
-            consolePanel().updateSubAgentToolCall(recordId, MessageFormatter.ChipStatus.RUNNING, update.result, null, false, null)
+            consolePanel().updateSubAgentToolCall(
+                recordId,
+                MessageFormatter.ChipStatus.RUNNING,
+                update.result,
+                null,
+                false,
+                null
+            )
             subAgentSessions.launchedInBackground(recordId, backgroundSessionId)?.let {
                 finishBackgroundSubAgent(it, MessageFormatter.ChipStatus.COMPLETE, BackgroundSubAgentNotes.CONTINUED)
             }
             consolePanel().updateSubAgentResult(
                 recordId, MessageFormatter.ChipStatus.RUNNING, BackgroundSubAgentNotes.RUNNING, update.description
             )
-            subAgentSessions.takeEndedBeforeLaunch(recordId)?.let { (finished, end) -> endBackgroundSubAgent(finished, end) }
+            subAgentSessions.takeEndedBeforeLaunch(recordId)
+                ?.let { (finished, end) -> endBackgroundSubAgent(finished, end) }
             return
         }
         subAgentSessions.forget(recordId)

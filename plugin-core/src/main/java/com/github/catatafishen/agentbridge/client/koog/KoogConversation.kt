@@ -121,6 +121,11 @@ class KoogConversation(
             contextUsed =
                 assistant.metaInfo.inputTokensCount?.let { it.toLong() + (assistant.metaInfo.outputTokensCount ?: 0) }
             lastContextUsed = contextUsed
+            // Live gauge: report the occupancy after every request, not only at the end of the turn.
+            val liveWindow = contextWindow()?.takeIf { it > 0 }
+            if (contextUsed != null && liveWindow != null) {
+                onUpdate(SessionUpdate.SessionUsage(contextUsed, liveWindow, null, null))
+            }
 
             val calls = assistant.parts.filterIsInstance<MessagePart.Tool.Call>()
             if (calls.isEmpty()) {

@@ -530,6 +530,7 @@ class ChatToolWindowContent(
         }
         agentManager.isConnected = false
         modelSelector.reset()
+        resetContextGauge()
         connectPanel.resetConnectButton()
         connectPanel.refreshMcpStatus()
         cardLayout.show(mainPanel, CARD_CONNECT)
@@ -890,6 +891,7 @@ class ChatToolWindowContent(
         copilotBanner = createCopilotSetupBanner {
             authService.pendingAuthError = null
             promptOrchestrator.currentSessionId = null
+            resetContextGauge()
             loadModels()
         }
         registerAgentSwitchBannerRefresh()
@@ -1292,7 +1294,71 @@ class ChatToolWindowContent(
         },
         onPostTurnBackgroundDetected = { showBackgroundAgentRunningBanner() },
         onPostTurnBackgroundEnded = { hideBackgroundAgentRunningBanner() },
+        onContextUsage = { used, size ->
+            contextGauge.update(used, size)
+            ActivityTracker.getInstance().inc()
+        },
     )
+
+    private val contextGauge = ContextGaugeState()
+
+    /** Clears the title-bar gauge; called whenever the agent session ends or restarts. */
+    private fun resetContextGauge() {
+        contextGauge.reset()
+        ActivityTracker.getInstance().inc()
+    }
+
+    /** Title-bar gauge showing how full the context window is; updated live while the agent works. */
+    private inner class ContextGaugeAction : AnAction(
+        "Context Window", "Context window: no usage reported yet", ContextGaugeIcon(null)
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+        override fun update(e: AnActionEvent) {
+            e.presentation.icon = ContextGaugeIcon(contextGauge.fraction())
+            e.presentation.description = contextGauge.tooltip()
+        }
+
+        private var openBalloon: com.intellij.openapi.ui.popup.Balloon? = null
+        private val toggleGuard = BalloonToggleGuard()
+
+        override fun actionPerformed(e: AnActionEvent) {
+            // Second click while the balloon is still showing closes it.
+            openBalloon?.takeUnless { it.isDisposed }?.let {
+                it.hide(true)
+                return
+            }
+            // An outside click closes the balloon on mouse press, before this action runs; do not reopen it.
+            if (!toggleGuard.shouldOpen()) return
+            val balloon = com.intellij.openapi.ui.popup.JBPopupFactory.getInstance()
+                .createHtmlTextBalloonBuilder(
+                    contextGauge.details(),
+                    com.intellij.openapi.ui.MessageType.INFO,
+                    null
+                )
+                // No fade animation: with one, onClosed fires only after the fade, so a click on the button
+                // during it would find the balloon gone but unrecorded and open a new one.
+                .setAnimationCycle(0)
+                .setFadeoutTime(8000)
+                .createBalloon()
+            balloon.addListener(object : com.intellij.openapi.ui.popup.JBPopupListener {
+                override fun onClosed(event: com.intellij.openapi.ui.popup.LightweightWindowEvent) {
+                    openBalloon = null
+                    toggleGuard.onClosed()
+                }
+            })
+            openBalloon = balloon
+            val component = e.inputEvent?.component
+            if (component != null) {
+                balloon.show(
+                    com.intellij.ui.awt.RelativePoint(component, java.awt.Point(component.width / 2, 0)),
+                    com.intellij.openapi.ui.popup.Balloon.Position.above
+                )
+            } else {
+                balloon.showInCenterOf(rootSplitter)
+            }
+        }
+    }
 
     private fun createInputRow(): JBPanel<JBPanel<*>> {
         val row = JBPanel<JBPanel<*>>(BorderLayout())
@@ -1329,6 +1395,7 @@ class ChatToolWindowContent(
                 override fun onStopAgent() = stopAgent()
                 override fun onNewConversation() {
                     promptOrchestrator.currentSessionId = null
+                    resetContextGauge()
                     consolePanel.addSessionSeparator(
                         java.time.Instant.now().toString(),
                         agentManager.activeProfile.displayName
@@ -1443,6 +1510,7 @@ class ChatToolWindowContent(
     private fun createInputFooterPanel(): JComponent {
         val footerGroup = DefaultActionGroup()
         footerGroup.add(ModelSelectorAction())
+        footerGroup.add(ContextGaugeAction())
         footerGroup.add(SendAction())
 
         innerInputToolbar = ActionManager.getInstance().createActionToolbar("AgentInputFooter", footerGroup, true)
@@ -2454,8 +2522,6 @@ class ChatToolWindowContent(
         }
     }
 
-
-
     private inner class StatisticsAction : AnAction(
         "Usage Statistics", "View usage statistics across agent sessions",
         AllIcons.Actions.ProfileCPU
@@ -3003,6 +3069,7 @@ class ChatToolWindowContent(
     fun getComponent(): JComponent = rootSplitter
 
     private fun resetSessionState() {
+        resetContextGauge()
         promptOrchestrator.currentSessionId = null
         promptOrchestrator.conversationSummaryInjected = false
         promptOrchestrator.resetCumulativeCostTracking()
