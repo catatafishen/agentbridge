@@ -10,6 +10,7 @@ import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.EditorTextField
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import java.awt.*
 import java.awt.event.KeyAdapter
@@ -48,6 +49,8 @@ internal class PromptEditorSetup(
         val authPendingError: Any?
     }
 
+    private val history = PromptHistory()
+
     private var autocompletePopup: com.intellij.openapi.ui.popup.JBPopup? = null
 
     fun setupKeyBindings(editor: EditorEx) {
@@ -58,8 +61,10 @@ internal class PromptEditorSetup(
         registerCtrlShiftEnterQueue(contentComponent)
         registerShowShortcutsPopup(contentComponent)
         registerUpArrowRecall(contentComponent)
+        registerDownArrowHistory(contentComponent)
         registerPasteIntercept(editor, contentComponent)
         registerTriggerCharDetection(editor)
+        registerHistoryIndicatorListeners(editor)
         registerEscStop(contentComponent)
     }
 
@@ -321,10 +326,17 @@ internal class PromptEditorSetup(
             override fun update(e: AnActionEvent) {
                 val empty = promptTextArea.text.isEmpty()
                 val hasPending = callbacks.activeBubbleId != null || callbacks.queuedTexts.isNotEmpty()
-                e.presentation.isEnabledAndVisible = empty && hasPending
+                e.presentation.isEnabledAndVisible =
+                    (empty && (hasPending || history.hasEntries)) || showingHistoryEntry()
             }
 
             override fun actionPerformed(e: AnActionEvent) {
+                val hasPending = callbacks.activeBubbleId != null || callbacks.queuedTexts.isNotEmpty()
+                if (showingHistoryEntry() || (promptTextArea.text.isEmpty() && !hasPending)) {
+                    if (!showingHistoryEntry()) history.reset()
+                    history.older()?.let { showHistoryText(it) }
+                    return
+                }
                 if (promptTextArea.text.isNotEmpty()) return
                 val nudgeId = callbacks.activeBubbleId
                 if (nudgeId != null) {
@@ -350,6 +362,80 @@ internal class PromptEditorSetup(
             contentComponent
         )
     }
+
+    /** True while the input still shows an unmodified history entry. */
+    private fun showingHistoryEntry(): Boolean =
+        history.isBrowsing && promptTextArea.text == history.current &&
+            promptTextArea.editor?.caretModel?.offset == recalledCaretOffset
+
+    /** Caret position right after a history entry was inserted; moving the caret ends history browsing. */
+    private var recalledCaretOffset = -1
+
+    private fun showHistoryText(text: String) {
+        promptTextArea.text = text
+        recalledCaretOffset = promptTextArea.editor?.caretModel?.offset ?: -1
+        updateHistoryIndicator()
+    }
+
+    /**
+     * Shows a banner above the prompt while a recalled history entry is displayed and
+     * hides it as soon as the user edits the text or moves the caret.
+     */
+    private fun updateHistoryIndicator() {
+        val editor = promptTextArea.editor as? EditorEx ?: return
+        if (showingHistoryEntry()) {
+            historyIndicator.text = PromptHistoryIndicatorText.format(history.position, history.size)
+            if (editor.headerComponent !== historyIndicator) editor.headerComponent = historyIndicator
+        } else if (editor.headerComponent === historyIndicator) {
+            editor.headerComponent = null
+        }
+    }
+
+    private val historyIndicator: JBLabel by lazy {
+        JBLabel().apply {
+            icon = AllIcons.Vcs.History
+            foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
+            border = com.intellij.util.ui.JBUI.Borders.empty(2, 8)
+        }
+    }
+
+    private fun registerHistoryIndicatorListeners(editor: EditorEx) {
+        editor.caretModel.addCaretListener(object : com.intellij.openapi.editor.event.CaretListener {
+            override fun caretPositionChanged(event: com.intellij.openapi.editor.event.CaretEvent) =
+                updateHistoryIndicator()
+        }, project)
+        editor.document.addDocumentListener(object : com.intellij.openapi.editor.event.DocumentListener {
+            override fun documentChanged(event: com.intellij.openapi.editor.event.DocumentEvent) =
+                updateHistoryIndicator()
+        }, project)
+    }
+
+    /** Down-arrow: moves forward through recalled history, ending with an empty input. */
+    private fun registerDownArrowHistory(contentComponent: JComponent) {
+        object : AnAction() {
+            override fun getActionUpdateThread(): ActionUpdateThread =
+                ActionUpdateThread.EDT
+
+            override fun update(e: AnActionEvent) {
+                e.presentation.isEnabledAndVisible = showingHistoryEntry()
+            }
+
+            override fun actionPerformed(e: AnActionEvent) {
+                history.newer()?.let { showHistoryText(it) }
+            }
+        }.registerCustomShortcutSet(
+            CustomShortcutSet(
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_DOWN, 0)
+            ),
+            contentComponent
+        )
+    }
+
+    /** Remembers a submitted prompt so it can be recalled with the up arrow. */
+    fun recordSubmittedPrompt(text: String) = history.record(text)
+
+    /** Forgets all recalled prompts, e.g. when the session is cleared. */
+    fun clearPromptHistory() = history.clear()
 
     private fun registerPasteIntercept(editor: EditorEx, contentComponent: JComponent) {
         val pasteStrokes = setOf(
