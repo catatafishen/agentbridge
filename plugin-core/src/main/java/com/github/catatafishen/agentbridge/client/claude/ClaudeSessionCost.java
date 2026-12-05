@@ -17,13 +17,15 @@ final class ClaudeSessionCost {
     private final Map<String, Double> totals = new ConcurrentHashMap<>();
 
     /**
-     * Records a session's new total and returns what the turn that produced it cost. A session the run resumed under
-     * another id takes that session's total as its previous one. With no previous total, or a total that went down,
+     * Records a session's new total and returns what the turn that produced it cost. The CLI usually keeps the id on
+     * {@code --resume}; a session the run resumed under another id takes that session's total as its previous one. With no previous total, or a total that went down,
      * the whole total is the turn's cost.
      */
     double turnCost(@NotNull String cliSessionId, @Nullable String resumedFrom, double sessionTotal) {
         Double previous = totals.put(cliSessionId, sessionTotal);
-        if (previous == null && resumedFrom != null) previous = totals.get(resumedFrom);
+        if (previous == null && resumedFrom != null && !resumedFrom.equals(cliSessionId)) {
+            previous = totals.get(resumedFrom);
+        }
         if (previous == null || sessionTotal < previous) return sessionTotal;
         return sessionTotal - previous;
     }
