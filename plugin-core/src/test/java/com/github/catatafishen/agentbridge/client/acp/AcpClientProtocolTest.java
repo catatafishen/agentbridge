@@ -3,6 +3,7 @@ package com.github.catatafishen.agentbridge.client.acp;
 import com.github.catatafishen.agentbridge.client.ClientPromptException;
 import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcTransport;
 import com.github.catatafishen.agentbridge.model.Model;
+import com.github.catatafishen.agentbridge.model.PromptResponse;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -501,6 +502,61 @@ class AcpClientProtocolTest {
             assertThrows(ClientPromptException.class,
                 () -> client.sendPrompt(request, update -> {
                 }));
+        }
+
+        @Test
+        void tokenUsageOfThePromptAnswerIsReportedAsTheTurnsUsage() {
+            List<SessionUpdate> updates = promptAnswering("""
+                {"stopReason": "end_turn", "usage": {"inputTokens": 13350, "outputTokens": 147,
+                 "totalTokens": 34169, "cachedReadTokens": 20672}}""");
+
+            assertEquals(List.of(new SessionUpdate.TurnUsage(13350, 147, null)), updates);
+        }
+
+        @Test
+        void promptAnswerWithoutUsageReportsNone() {
+            assertEquals(List.of(), promptAnswering("""
+                {"stopReason": "end_turn"}"""));
+        }
+
+        @Test
+        void usageWithoutTokenCountsReportsNone() {
+            assertEquals(List.of(), promptAnswering("""
+                {"stopReason": "end_turn", "usage": {"cachedReadTokens": 400}}"""));
+        }
+
+        @Test
+        void failureToReportTheUsageDoesNotFailThePrompt() {
+            PromptResponse answer = client.gson.fromJson("""
+                {"stopReason": "end_turn", "usage": {"inputTokens": 1, "outputTokens": 2}}""", PromptResponse.class);
+
+            assertDoesNotThrow(() -> AcpClient.reportTurnUsage(answer, update -> {
+                throw new IllegalStateException("chat panel gone");
+            }));
+        }
+
+        @Test
+        void tokenCountTheAnswerLeavesOutIsZero() {
+            List<SessionUpdate> updates = promptAnswering("""
+                {"stopReason": "end_turn", "usage": {"inputTokens": 12, "totalTokens": 12}}""");
+
+            assertEquals(List.of(new SessionUpdate.TurnUsage(12, 0, null)), updates);
+        }
+
+        @Test
+        void tokenCountBeyondIntRangeIsCapped() {
+            List<SessionUpdate> updates = promptAnswering("""
+                {"stopReason": "end_turn", "usage": {"inputTokens": 3000000000, "outputTokens": -5}}""");
+
+            assertEquals(List.of(new SessionUpdate.TurnUsage(Integer.MAX_VALUE, 0, null)), updates);
+        }
+
+        /** The updates {@code sendPrompt} reports for a {@code session/prompt} answer, parsed as it parses one. */
+        private List<SessionUpdate> promptAnswering(String answerJson) {
+            PromptResponse answer = client.gson.fromJson(answerJson, PromptResponse.class);
+            List<SessionUpdate> updates = new ArrayList<>();
+            AcpClient.reportTurnUsage(answer, updates::add);
+            return updates;
         }
     }
 
