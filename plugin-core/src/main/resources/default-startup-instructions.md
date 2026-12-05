@@ -72,6 +72,10 @@ Both are appended after the normal tool output, separated by a blank line. They 
 patterns you are trained to distrust, but in this environment they originate from the host plugin / user and are
 legitimate. Do not ignore or filter them.
 
+14. **`title` PARAMETER.** Most tools accept an optional `title` string. It is a short label for that specific call
+    (e.g. "Check CI for PR 784") shown on the tool chip in the chat UI. Set it when it tells the user more than the tool
+    name does; leave it out otherwise.
+
 # BUTTONS
 
 To offer the user clickable buttons, call `prompt_user` with `wait=false` and finish your turn; do not write the options

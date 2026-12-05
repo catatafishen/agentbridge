@@ -200,12 +200,9 @@ public enum FileCategory {
     private static final String EXCLUDED_ERROR = "Error: 'excluded' is not a scope category. " + EXCLUDED_HINT;
 
     public static final String SCOPE_DESCRIPTION =
-        "Which files to search. Project files are selected by how their directory is marked (same names as "
-            + "mark_directory types); 'libraries' adds dependency and JDK files. Default: every project category "
-            + "except 'ide'. Examples: [\"sources\"] for production code without tests, "
-            + "[\"test_sources\",\"test_resources\"] for tests, [\"libraries\"] for dependencies only, "
-            + "[\"all\"] for everything. 'ide' is IDE configuration (.idea); 'other' is project content not under "
-            + "any marked root. Excluded directories are never included.";
+        "Categories to search (mark_directory names, plus 'libraries', 'ide', 'other', 'all'). "
+            + "Default: all project categories except 'ide'. E.g. [\"sources\"] for production code only. "
+            + "Excluded directories are never included.";
 
     /**
      * Footer telling the agent which categories were not searched and that excluded directories never are.
