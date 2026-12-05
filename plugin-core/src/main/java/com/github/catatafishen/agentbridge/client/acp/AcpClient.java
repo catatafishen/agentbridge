@@ -1248,7 +1248,9 @@ public abstract class AcpClient extends AbstractClient {
             LOG.debug(displayName() + ": sending session/prompt, sessionId=" + request.sessionId());
             CompletableFuture<JsonElement> future = transport.sendRequest("session/prompt", params);
             JsonElement result = waitForPromptResult(future, turnStartNanos);
-            return gson.fromJson(result, PromptResponse.class);
+            PromptResponse response = gson.fromJson(result, PromptResponse.class);
+            reportTurnUsage(response, onUpdate);
+            return response;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ClientPromptException("Prompt interrupted for " + displayName(), e);
@@ -1273,6 +1275,26 @@ public abstract class AcpClient extends AbstractClient {
             messageBreaks.clear();
             afterPromptComplete();
         }
+    }
+
+    /**
+     * Passes on the token usage of a {@code session/prompt} answer, which ACP v1 defines (as unstable and optional)
+     * as the usage of this turn. Its cost and context come from {@code usage_update}. The prompt has succeeded by
+     * then, so a failure here is only logged.
+     */
+    static void reportTurnUsage(@Nullable PromptResponse response, @NotNull Consumer<SessionUpdate> onUpdate) {
+        PromptResponse.TurnUsage usage = response != null ? response.usage() : null;
+        if (usage == null || (usage.inputTokens() == null && usage.outputTokens() == null)) return;
+        try {
+            onUpdate.accept(new SessionUpdate.TurnUsage(
+                tokenCount(usage.inputTokens()), tokenCount(usage.outputTokens()), usage.costUsd()));
+        } catch (RuntimeException e) {
+            LOG.warn("Could not report the token usage of a prompt answer", e);
+        }
+    }
+
+    private static int tokenCount(@Nullable Long count) {
+        return count != null ? Math.clamp(count, 0, Integer.MAX_VALUE) : 0;
     }
 
     /**
