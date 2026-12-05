@@ -1572,6 +1572,7 @@ class ChatToolWindowContent(
         } else null
         val bubbleHtml = buildBubbleHtml(rawText, contextItems)
         val entryId = consolePanel.addPromptEntry(prompt, ctxFiles, bubbleHtml)
+        promptEditorSetup.recordSubmittedPrompt(rawText)
         promptTextArea.text = ""
 
         val selectedModelId = modelSelector.resolveSelectedModelId()
@@ -3094,6 +3095,7 @@ class ChatToolWindowContent(
         startNewAgentSession()
         consolePanel.clear()
         consolePanel.showPlaceholder("New conversation started.")
+        promptEditorSetup.clearPromptHistory()
         updateSessionInfo()
         persistenceManager.archiveConversation()
         // Delete .current-session-id so the next save creates a brand-new v2 session.
