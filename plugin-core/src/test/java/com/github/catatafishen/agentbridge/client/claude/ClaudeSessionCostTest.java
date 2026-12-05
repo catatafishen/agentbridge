@@ -73,6 +73,17 @@ class ClaudeSessionCostTest {
     }
 
     @Test
+    void aSessionResumedUnderTheSameIdWithNoKnownTotalCostsItsWholeTotal() {
+        assertEquals(0.0088, cost.turnCost("s1", "s1", 0.0088), DELTA);
+    }
+
+    @Test
+    void aSessionResumedUnderTheSameIdContinuesFromItsTotal() {
+        cost.turnCost("s1", null, 0.0035);
+        assertEquals(0.0027, cost.turnCost("s1", "s1", 0.0062), DELTA);
+    }
+
+    @Test
     void aFreshSessionAfterAResumeFailureCountsItsWholeTotal() {
         cost.turnCost("s1", null, 0.40);
         assertEquals(0.01, cost.turnCost("s2", "s1", 0.01), DELTA);
