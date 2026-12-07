@@ -1319,7 +1319,11 @@ class ChatToolWindowContent(
 
         override fun update(e: AnActionEvent) {
             e.presentation.icon = ContextGaugeIcon(contextGauge.fraction())
-            e.presentation.description = contextGauge.tooltip()
+            val usage = contextGauge.tooltip()
+            // A toolbar button's tooltip shows the action's text; the description only reaches the status bar. The
+            // usage therefore goes into the text too, so hovering shows it, as in a nested session's header.
+            e.presentation.text = usage
+            e.presentation.description = usage
         }
 
         private var openBalloon: com.intellij.openapi.ui.popup.Balloon? = null
