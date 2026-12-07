@@ -262,5 +262,10 @@ public final class NestedSessionJobs {
         public void onToolCallUpdate(@NotNull SessionUpdate.ToolCallUpdate update) {
             if (delegate != null) delegate.onToolCallUpdate(update);
         }
+
+        @Override
+        public void onUsage(@NotNull SessionUpdate update) {
+            if (delegate != null) delegate.onUsage(update);
+        }
     }
 }
