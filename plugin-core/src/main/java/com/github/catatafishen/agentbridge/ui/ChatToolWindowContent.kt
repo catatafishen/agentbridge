@@ -1342,7 +1342,11 @@ class ChatToolWindowContent(
             e.presentation.icon = icon
             // Supplied explicitly so the platform never derives and caches a disabled variant of our icon.
             e.presentation.disabledIcon = icon.disabled()
-            e.presentation.description = contextGauge.tooltip()
+            val usage = contextGauge.tooltip()
+            // A toolbar button's tooltip shows the action's text; the description only reaches the status bar. The
+            // usage therefore goes into the text too, so hovering shows it, as in a nested session's header.
+            e.presentation.text = usage
+            e.presentation.description = usage
         }
 
         private var openBalloon: com.intellij.openapi.ui.popup.Balloon? = null
