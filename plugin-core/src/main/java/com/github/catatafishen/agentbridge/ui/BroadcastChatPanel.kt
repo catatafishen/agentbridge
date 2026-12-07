@@ -3,6 +3,7 @@ package com.github.catatafishen.agentbridge.ui
 import com.github.catatafishen.agentbridge.bridge.*
 import com.github.catatafishen.agentbridge.services.ToolCallRecord
 import com.github.catatafishen.agentbridge.services.ToolCallTracker
+import com.github.catatafishen.agentbridge.session.BackgroundSubAgentNotes
 import com.github.catatafishen.agentbridge.session.ConversationEntryStore
 import com.github.catatafishen.agentbridge.session.SubAgentTranscripts
 import com.github.catatafishen.agentbridge.session.db.ConversationService
@@ -46,7 +47,7 @@ class BroadcastChatPanel(
      * Updates the entry store when MCP correlation arrives after chip creation.
      * This ensures [EntryData.ToolCall.pluginTool] is set for persistence,
      * so restored sessions show filled circles (not rings) for MCP-handled tools.
-     * A call ended by a stop is saved as ended, so a restored session does not show it running.
+     * A call or sub-agent ended by a stop is saved as ended, so a restored session shows how it ended.
      */
     private val trackerListener = object : ToolCallTracker.Listener {
         override fun onCorrelated(record: ToolCallRecord) {
@@ -54,7 +55,22 @@ class BroadcastChatPanel(
         }
 
         override fun onAgentStopped(record: ToolCallRecord, reason: String) {
-            storeToolCallUpdate(record.recordId, StoppedToolCall.status(record), StoppedToolCall.update(record, reason))
+            val id = record.recordId
+            val status = StoppedToolCall.status(record)
+            val update = StoppedToolCall.update(record, reason)
+            val owner = entryStore.subAgentOfToolCall(id)
+            when {
+                // Sub-agents and their tool calls are saved apart from the main agent's tool calls.
+                entryStore.isSubAgent(id) -> {
+                    // One that ended before the stop keeps how it ended.
+                    if (entryStore.isRunningSubAgent(id)) {
+                        updateSubAgentResult(id, status, BackgroundSubAgentNotes.forStop(reason), null, false, null)
+                    }
+                }
+
+                owner != null -> stopSubAgentToolCall(owner, id, status, update.details)
+                else -> storeToolCallUpdate(id, status, update)
+            }
         }
     }
 
@@ -188,6 +204,16 @@ class BroadcastChatPanel(
         }
     }
 
+    /** Stop ends a sub-agent before its tool calls, so its saved transcript is replaced with the ended call. */
+    private fun stopSubAgentToolCall(subAgentId: String, toolId: String, status: String, details: String?) {
+        entryStore.updateSubAgentToolCall(
+            toolId, SubAgentTranscripts.ToolCallChange(status, details, null, false, null, null)
+        )
+        entryStore.attachSubAgentTranscript(subAgentId)?.let {
+            ConversationService.getInstance(project).recordSubAgentChildrenAsync(subAgentId, it)
+        }
+    }
+
     override fun addSubAgentEntry(
         id: String,
         agentType: String,
@@ -208,7 +234,6 @@ class BroadcastChatPanel(
         denialReason: String?
     ) {
         entryStore.updateSubAgentResult(id, status, result, description, autoDenied, denialReason)
-        // Persist completion to DB — fixes the race where the entry was already INSERT'd with null result
         if (status != MessageFormatter.ChipStatus.RUNNING) {
             val service = ConversationService.getInstance(project)
             service.updateSubAgentCompletionAsync(id, result, status, autoDenied, denialReason)
