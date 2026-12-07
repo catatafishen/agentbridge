@@ -625,6 +625,10 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         val nested: Boolean = false,
         /** The status in a nested session's header, kept current by [updateSubAgentResult]. */
         var statusLabel: JBLabel? = null,
+        /** The context gauge in a nested session's header, kept current by [updateSubAgentContext]. */
+        var gaugeLabel: JBLabel? = null,
+        /** The latest context figures of a nested session, the same state the chat input's gauge uses. */
+        val contextGauge: ContextGaugeState = ContextGaugeState(),
     ) {
         /** Accent of the section's bubbles: the nested one, or the sub-agent's slot in [ChatTheme.SA_COLORS]. */
         val accent: Color
@@ -1350,8 +1354,13 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         val statusLabel = if (nested) JBLabel(NestedState.RUNNING.icon).apply {
             toolTipText = NestedState.RUNNING.description
         } else null
-        val sectionWrapper = if (statusLabel != null) {
-            createNestedFrame(accent, label, statusLabel, contentBox)
+        // Same icon and tooltip as the chat input's gauge; grey and "no usage reported yet" until figures arrive.
+        val gaugeLabel = if (nested) JBLabel(ContextGaugeIcon(null)).apply {
+            toolTipText = ContextGauge.tooltip(null, null)
+            border = JBUI.Borders.emptyRight(JBUI.scale(6))
+        } else null
+        val sectionWrapper = if (statusLabel != null && gaugeLabel != null) {
+            createNestedFrame(accent, label, statusLabel, gaugeLabel, contentBox)
         } else {
             JPanel(BorderLayout()).apply {
                 isOpaque = false
@@ -1363,7 +1372,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         val sectionRow = addRow(sectionWrapper)
         val section = SubAgentSection(
             colorIndex, label, description, subChipStrip, contentBox, sectionRow, promptRow,
-            nested = nested, statusLabel = statusLabel
+            nested = nested, statusLabel = statusLabel, gaugeLabel = gaugeLabel
         )
         subAgentSections[id] = section
         applySectionVisibility(section)
@@ -1380,17 +1389,25 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
      * The frame of a nested session's entry: a rounded border and tint in the nested accent around a header (icon,
      * title and live status) and the entry's content, so it reads as one unit apart from the chat's own agents.
      */
-    private fun createNestedFrame(accent: Color, label: String, status: JBLabel, content: JPanel): JPanel {
+    private fun createNestedFrame(
+        accent: Color, label: String, status: JBLabel, gauge: JBLabel, content: JPanel
+    ): JPanel {
         val title = JBLabel("Nested session \u00B7 $label", AllIcons.Hierarchy.Subtypes, SwingConstants.LEADING).apply {
             foreground = accent
             font = font.deriveFont(Font.BOLD)
             iconTextGap = JBUI.scale(6)
         }
+        // Top right: the context gauge, then the state of the session.
+        val indicators = JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
+            isOpaque = false
+            add(gauge)
+            add(status)
+        }
         val header = JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.emptyBottom(JBUI.scale(6))
             add(title, BorderLayout.WEST)
-            add(status, BorderLayout.EAST)
+            add(indicators, BorderLayout.EAST)
         }
         val frame = RoundedPanel(
             NativeChatColors.nestedFrameBg(accent), NativeChatColors.nestedFrameBorder(accent), JBUI.scale(12)
@@ -1458,6 +1475,19 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         applySectionVisibility(section)
         contentPanel.revalidate()
         if (autoScrollEnabled) scrollToBottom()
+    }
+
+    /**
+     * Shows a nested session's context fill in its header with the same gauge as the chat input: icon from
+     * [ContextGaugeIcon], tooltip from [ContextGauge.tooltip]. Other sub-agents have no gauge.
+     */
+    override fun updateSubAgentContext(id: String, used: Long?, size: Long?) {
+        val section = subAgentSections[id] ?: return
+        val label = section.gaugeLabel ?: return
+        section.contextGauge.update(used, size)
+        label.icon = ContextGaugeIcon(section.contextGauge.fraction())
+        label.toolTipText = section.contextGauge.tooltip()
+        label.repaint()
     }
 
     override fun updateSubAgentResult(
