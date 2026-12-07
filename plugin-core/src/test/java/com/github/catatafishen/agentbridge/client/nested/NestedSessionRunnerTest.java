@@ -226,6 +226,102 @@ class NestedSessionRunnerTest {
         assertFalse(result.text().isEmpty());
     }
 
+    @Test
+    void reportsTheContextUsageOfTheTurn() {
+        FakeClient client = new FakeClient((req, out) -> {
+            out.accept(chunk("ok"));
+            out.accept(new SessionUpdate.TurnUsage(1200, 300, 0.05, 40_000L, 1_000_000L));
+            return new PromptResponse("end_turn", null);
+        });
+
+        var result = runner.run(client, request("x", 5), null);
+
+        assertEquals(new NestedSessionRunner.Usage(1200, 300, 40_000L, 1_000_000L, 0.05), result.usage());
+    }
+
+    @Test
+    void aSessionUsageGaugeReplacesTheContextFigures() {
+        FakeClient client = new FakeClient((req, out) -> {
+            out.accept(chunk("ok"));
+            out.accept(new SessionUpdate.SessionUsage(10L, 200_000L, null, null));
+            out.accept(new SessionUpdate.SessionUsage(50L, 200_000L, null, null));
+            return new PromptResponse("end_turn", null);
+        });
+
+        var usage = runner.run(client, request("x", 5), null).usage();
+
+        assertNotNull(usage);
+        assertEquals(50L, usage.contextUsed());
+        assertEquals(200_000L, usage.contextSize());
+        assertNull(usage.inputTokens());
+    }
+
+    @Test
+    void usageIsNullWhenTheAgentReportsNone() {
+        FakeClient client = new FakeClient((req, out) -> {
+            out.accept(chunk("ok"));
+            return new PromptResponse("end_turn", null);
+        });
+
+        assertNull(runner.run(client, request("x", 5), null).usage());
+    }
+
+    @Test
+    void aTimedOutTurnStillCarriesTheUsageSoFar() {
+        CountDownLatch cancelled = new CountDownLatch(1);
+        FakeClient client = new FakeClient((req, out) -> {
+            out.accept(chunk("partial"));
+            out.accept(new SessionUpdate.SessionUsage(7L, 100L, null, null));
+            try {
+                cancelled.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return new PromptResponse("cancelled", null);
+        });
+        client.onCancel = cancelled::countDown;
+
+        var result = runner.run(client, request("x", 1), null);
+
+        assertEquals(NestedSessionRunner.Status.TIMED_OUT, result.status());
+        assertNotNull(result.usage());
+        assertEquals(7L, result.usage().contextUsed());
+    }
+
+    @Test
+    void aRunnerForwardsUsageToTheListener() {
+        FakeClient client = new FakeClient((req, out) -> {
+            out.accept(chunk("ok"));
+            out.accept(new SessionUpdate.SessionUsage(7L, 100L, null, null));
+            return new PromptResponse("end_turn", null);
+        });
+        List<SessionUpdate> seen = new ArrayList<>();
+
+        runner.run(client, request("x", 5), new NestedSessionRunner.Listener() {
+            @Override
+            public void onText(@NotNull String text, @Nullable String messageId) {
+                // Not under test.
+            }
+
+            @Override
+            public void onToolCall(@NotNull SessionUpdate.ToolCall call) {
+                // Not under test.
+            }
+
+            @Override
+            public void onToolCallUpdate(@NotNull SessionUpdate.ToolCallUpdate update) {
+                // Not under test.
+            }
+
+            @Override
+            public void onUsage(@NotNull SessionUpdate update) {
+                seen.add(update);
+            }
+        });
+
+        assertEquals(List.of(new SessionUpdate.SessionUsage(7L, 100L, null, null)), seen);
+    }
+
     private interface Turn {
         PromptResponse run(PromptRequest request, Consumer<SessionUpdate> out) throws Exception;
     }

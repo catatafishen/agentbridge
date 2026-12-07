@@ -244,6 +244,10 @@ class BroadcastChatPanel(
         dispatchUi { nativePanel.updateSubAgentResult(id, status, result, description, autoDenied, denialReason) }
     }
 
+    override fun updateSubAgentContext(id: String, used: Long?, size: Long?) {
+        dispatchUi { nativePanel.updateSubAgentContext(id, used, size) }
+    }
+
     override fun updateSubAgentDetails(id: String, agentType: String?, description: String?, prompt: String?) {
         if (entryStore.updateSubAgentDetails(id, agentType, description, prompt)) {
             // The row may already be persisted without them; this queued UPDATE follows its INSERT.

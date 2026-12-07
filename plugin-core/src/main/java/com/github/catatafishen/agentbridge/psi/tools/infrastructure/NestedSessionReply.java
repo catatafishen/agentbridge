@@ -4,6 +4,11 @@ import com.github.catatafishen.agentbridge.client.nested.NestedSessionJobs;
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy;
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionRunner;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * What the nested-session tools answer. Kept apart from the tools so both say the same thing, and so the wording
@@ -20,11 +25,41 @@ final class NestedSessionReply {
      * The reply for a session that ended: its answer, or an error that says why there is none.
      */
     static @NotNull String finished(@NotNull NestedSessionRunner.Result result) {
+        String usage = usage(result.usage());
         if (result.status() == NestedSessionRunner.Status.COMPLETED) {
-            return result.text();
+            return result.text() + usage;
         }
         String partial = result.text().isEmpty() ? "" : "\n\nPartial answer:\n" + result.text();
-        return "Error: " + result.error() + partial;
+        return "Error: " + result.error() + partial + usage;
+    }
+
+    /**
+     * The usage footer, or an empty string when the agent reported nothing. Fields it did not report are left out,
+     * not shown as zero.
+     */
+    static @NotNull String usage(@Nullable NestedSessionRunner.Usage usage) {
+        if (usage == null) {
+            return "";
+        }
+        List<String> parts = new ArrayList<>();
+        if (usage.contextUsed() != null && usage.contextSize() != null && usage.contextSize() > 0) {
+            long percent = Math.round(100.0 * usage.contextUsed() / usage.contextSize());
+            parts.add("context " + usage.contextUsed() + " of " + usage.contextSize() + " tokens (" + percent + "%)");
+        } else if (usage.contextUsed() != null) {
+            parts.add("context " + usage.contextUsed() + " tokens");
+        } else if (usage.contextSize() != null) {
+            parts.add("context window " + usage.contextSize() + " tokens");
+        }
+        if (usage.inputTokens() != null) {
+            parts.add("input " + usage.inputTokens());
+        }
+        if (usage.outputTokens() != null) {
+            parts.add("output " + usage.outputTokens());
+        }
+        if (usage.costUsd() != null) {
+            parts.add(String.format(Locale.ROOT, "cost %.4f USD", usage.costUsd()));
+        }
+        return parts.isEmpty() ? "" : "\n\n[Nested session usage] " + String.join(", ", parts);
     }
 
     /**
@@ -39,7 +74,7 @@ final class NestedSessionReply {
             + (sofar.isEmpty() ? "" : "\n\nAnswer so far:\n" + sofar);
     }
 
-    static @NotNull String unknownSession(@NotNull String id, @NotNull java.util.List<String> running) {
+    static @NotNull String unknownSession(@NotNull String id, @NotNull List<String> running) {
         return "Error: No nested session with id '" + id + "'. Its result may have been dropped after an hour. "
             + (running.isEmpty() ? "None is running." : "Running: " + String.join(", ", running) + ".");
     }

@@ -46,6 +46,7 @@ public final class ReadNestedSessionTool extends InfrastructureTool {
             + McpRequestDeadline.MAX_TIMEOUT_SECONDS + ") passes; if it is still running, returns the answer so "
             + "far and the same id, so call it again. With `cancel: true` it stops the session instead and "
             + "returns what it had. A finished session can be read again for an hour. Returns the answer text, "
+            + "followed by a `[Nested session usage]` line when the agent reports its context use, "
             + "or an error that says why there is none.";
     }
 
