@@ -127,6 +127,13 @@ interface ChatPanelApi : Disposable {
     )
 
     /**
+     * Shows how full the context window of a nested session is, as a gauge in its header. Either figure may be null
+     * when the agent cannot tell. Live display only: it is not stored with the conversation.
+     */
+    fun updateSubAgentContext(id: String, used: Long?, size: Long?) { /* no-op default */
+    }
+
+    /**
      * Supplies the type, description and prompt of a sub-agent whose entry was created without them
      * (OpenCode reveals them in a later tool_call_update). Null or blank values keep what the entry has.
      * Safe to call repeatedly with the same values.
