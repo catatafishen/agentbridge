@@ -28,6 +28,7 @@ public final class ProjectToolFactory {
             tools.add(new BuildProjectTool(project));
         }
         tools.add(new GetIndexingStatusTool(project));
+        tools.add(new GetContextUsageTool(project));
         tools.add(new DownloadSourcesTool(project));
         tools.add(new MarkDirectoryTool(project));
         tools.add(new EditProjectStructureTool(project));

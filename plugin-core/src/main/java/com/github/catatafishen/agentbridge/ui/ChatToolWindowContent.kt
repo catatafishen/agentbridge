@@ -9,6 +9,7 @@ import com.github.catatafishen.agentbridge.model.Model
 import com.github.catatafishen.agentbridge.model.SessionUpdate
 import com.github.catatafishen.agentbridge.psi.review.AgentEditSession
 import com.github.catatafishen.agentbridge.services.*
+import com.github.catatafishen.agentbridge.session.ContextUsageService
 import com.github.catatafishen.agentbridge.session.ModelSessionOptions
 import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.github.catatafishen.agentbridge.settings.ChatInputSettings
@@ -1299,6 +1300,7 @@ class ChatToolWindowContent(
         onPostTurnBackgroundEnded = { hideBackgroundAgentRunningBanner() },
         onContextUsage = { used, size ->
             contextGauge.update(used, size)
+            ContextUsageService.getInstance(project).update(used, size)
             ActivityTracker.getInstance().inc()
         },
     )
@@ -1308,6 +1310,7 @@ class ChatToolWindowContent(
     /** Clears the title-bar gauge; called whenever the agent session ends or restarts. */
     private fun resetContextGauge() {
         contextGauge.reset()
+        ContextUsageService.getInstance(project).reset()
         ActivityTracker.getInstance().inc()
     }
 

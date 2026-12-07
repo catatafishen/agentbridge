@@ -142,6 +142,7 @@ class McpSchemaValidationTest {
         "com.github.catatafishen.agentbridge.psi.tools.project.GetProjectInfoTool",
         "com.github.catatafishen.agentbridge.psi.tools.project.BuildProjectTool",
         "com.github.catatafishen.agentbridge.psi.tools.project.GetIndexingStatusTool",
+        "com.github.catatafishen.agentbridge.psi.tools.project.GetContextUsageTool",
         "com.github.catatafishen.agentbridge.psi.tools.project.DownloadSourcesTool",
         "com.github.catatafishen.agentbridge.psi.tools.project.MarkDirectoryTool",
         "com.github.catatafishen.agentbridge.psi.tools.project.EditProjectStructureTool",

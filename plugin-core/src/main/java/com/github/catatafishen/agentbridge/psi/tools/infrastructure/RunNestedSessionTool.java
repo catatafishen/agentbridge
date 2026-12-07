@@ -6,8 +6,10 @@ import com.github.catatafishen.agentbridge.client.nested.NestedSessionChatView;
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionJobs;
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy;
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionRunner;
+import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.psi.tools.McpRequestDeadline;
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager;
+import com.github.catatafishen.agentbridge.session.ContextUsageService;
 import com.github.catatafishen.agentbridge.ui.BroadcastChatPanel;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -187,11 +189,52 @@ public final class RunNestedSessionTool extends InfrastructureTool {
             description = DEFAULT_DESCRIPTION;
         }
         NestedSessionChatView view = chatView(client, description, prompt);
+        String sessionKey = client.getNestedSessionKey();
+        NestedSessionRunner.Listener listener = withContextUsage(sessionKey, view);
         String cwd = project.getBasePath();
         NestedSessionRunner.Request request = new NestedSessionRunner.Request(
             prompt, cwd != null ? cwd : System.getProperty("user.home"), text(args.get(PARAM_MODEL)),
             runtimeSeconds);
-        return jobs.start(client, request, view, view == null ? null : view::finish);
+        return jobs.start(client, request, listener, result -> {
+            if (sessionKey != null) {
+                ContextUsageService.getInstance(project).clearNested(sessionKey);
+            }
+            if (view != null) {
+                view.finish(result);
+            }
+        });
+    }
+
+    /**
+     * Wraps {@code view} so that the session's context figures also reach {@link ContextUsageService} under the
+     * session's key, which is how {@code get_context_usage} called from inside the session finds them. The figures
+     * are recorded whether or not a chat view exists.
+     */
+    private @NotNull NestedSessionRunner.Listener withContextUsage(@Nullable String sessionKey,
+                                                                   @Nullable NestedSessionChatView view) {
+        return new NestedSessionRunner.Listener() {
+            @Override
+            public void onText(@NotNull String text, @Nullable String messageId) {
+                if (view != null) view.onText(text, messageId);
+            }
+
+            @Override
+            public void onToolCall(@NotNull SessionUpdate.ToolCall call) {
+                if (view != null) view.onToolCall(call);
+            }
+
+            @Override
+            public void onToolCallUpdate(@NotNull SessionUpdate.ToolCallUpdate update) {
+                if (view != null) view.onToolCallUpdate(update);
+            }
+
+            @Override
+            public void onContextUsage(long used, long size) {
+                if (sessionKey != null) {
+                    ContextUsageService.getInstance(project).updateNested(sessionKey, used, size);
+                }
+            }
+        };
     }
 
     private @Nullable NestedSessionChatView chatView(@NotNull AbstractClient client,
