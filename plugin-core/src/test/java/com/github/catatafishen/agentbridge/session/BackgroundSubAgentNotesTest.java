@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -45,5 +46,16 @@ class BackgroundSubAgentNotesTest {
         BackgroundSubAgentNotes.SESSION_ENDED, BackgroundSubAgentNotes.FAILED + ": rate limited"})
     void runningAndFailureNotesAreNotFinished(String note) {
         assertFalse(BackgroundSubAgentNotes.isFinishedNote(note));
+    }
+
+    @Test
+    void aSubAgentTheUserStoppedGetsTheStoppedNote() {
+        assertEquals(BackgroundSubAgentNotes.STOPPED,
+            BackgroundSubAgentNotes.forStop(BackgroundSubAgentNotes.STOPPED_BY_USER));
+    }
+
+    @Test
+    void aSubAgentEndedByAClosedConnectionGetsTheSessionEndedNote() {
+        assertEquals(BackgroundSubAgentNotes.SESSION_ENDED, BackgroundSubAgentNotes.forStop("agent stopped"));
     }
 }
