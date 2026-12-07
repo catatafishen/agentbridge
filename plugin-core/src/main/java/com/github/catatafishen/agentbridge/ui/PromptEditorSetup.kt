@@ -327,21 +327,7 @@ internal class PromptEditorSetup(
             override fun actionPerformed(e: AnActionEvent) {
                 if (promptTextArea.text.isNotEmpty()) return
                 val nudgeId = callbacks.activeBubbleId
-                if (nudgeId != null) {
-                    val nudgeText = AgentNudgeService.getInstance(project).getPendingNudgesText()
-                    if (!nudgeText.isNullOrEmpty()) promptTextArea.text = nudgeText
-                    callbacks.clearAndRemoveNudge(nudgeId)
-                    callbacks.refreshShortcutHints()
-                    return
-                }
-                val lastQueued = callbacks.queuedTexts.removeLastOrNull() ?: return
-                promptTextArea.text = lastQueued
-                val nudgeService = AgentNudgeService.getInstance(project)
-                nudgeService.removeQueuedMessage(lastQueued)
-                ApplicationManager.getApplication().invokeLater {
-                    callbacks.consolePanel.removeQueuedMessageByText(lastQueued)
-                    callbacks.refreshShortcutHints()
-                }
+                if (nudgeId != null) recallNudge(nudgeId) else recallLastQueued()
             }
         }.registerCustomShortcutSet(
             CustomShortcutSet(
@@ -349,6 +335,23 @@ internal class PromptEditorSetup(
             ),
             contentComponent
         )
+    }
+
+    private fun recallNudge(nudgeId: String) {
+        val nudgeText = AgentNudgeService.getInstance(project).getPendingNudgesText()
+        if (!nudgeText.isNullOrEmpty()) promptTextArea.text = nudgeText
+        callbacks.clearAndRemoveNudge(nudgeId)
+        callbacks.refreshShortcutHints()
+    }
+
+    private fun recallLastQueued() {
+        val lastQueued = callbacks.queuedTexts.removeLastOrNull() ?: return
+        promptTextArea.text = lastQueued
+        AgentNudgeService.getInstance(project).removeQueuedMessage(lastQueued)
+        ApplicationManager.getApplication().invokeLater {
+            callbacks.consolePanel.removeQueuedMessageByText(lastQueued)
+            callbacks.refreshShortcutHints()
+        }
     }
 
     private fun registerPasteIntercept(editor: EditorEx, contentComponent: JComponent) {
