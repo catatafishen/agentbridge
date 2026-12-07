@@ -325,35 +325,18 @@ internal class PromptEditorSetup(
 
             override fun update(e: AnActionEvent) {
                 val empty = promptTextArea.text.isEmpty()
-                val hasPending = callbacks.activeBubbleId != null || callbacks.queuedTexts.isNotEmpty()
                 e.presentation.isEnabledAndVisible =
-                    (empty && (hasPending || history.hasEntries)) || showingHistoryEntry()
+                    (empty && (hasPendingRecall() || history.hasEntries)) || showingHistoryEntry()
             }
 
             override fun actionPerformed(e: AnActionEvent) {
-                val hasPending = callbacks.activeBubbleId != null || callbacks.queuedTexts.isNotEmpty()
-                if (showingHistoryEntry() || (promptTextArea.text.isEmpty() && !hasPending)) {
-                    if (!showingHistoryEntry()) history.reset()
-                    history.older()?.let { showHistoryText(it) }
+                if (showingHistoryEntry() || (promptTextArea.text.isEmpty() && !hasPendingRecall())) {
+                    browseOlderHistory()
                     return
                 }
                 if (promptTextArea.text.isNotEmpty()) return
                 val nudgeId = callbacks.activeBubbleId
-                if (nudgeId != null) {
-                    val nudgeText = AgentNudgeService.getInstance(project).getPendingNudgesText()
-                    if (!nudgeText.isNullOrEmpty()) promptTextArea.text = nudgeText
-                    callbacks.clearAndRemoveNudge(nudgeId)
-                    callbacks.refreshShortcutHints()
-                    return
-                }
-                val lastQueued = callbacks.queuedTexts.removeLastOrNull() ?: return
-                promptTextArea.text = lastQueued
-                val nudgeService = AgentNudgeService.getInstance(project)
-                nudgeService.removeQueuedMessage(lastQueued)
-                ApplicationManager.getApplication().invokeLater {
-                    callbacks.consolePanel.removeQueuedMessageByText(lastQueued)
-                    callbacks.refreshShortcutHints()
-                }
+                if (nudgeId != null) recallNudge(nudgeId) else recallLastQueued()
             }
         }.registerCustomShortcutSet(
             CustomShortcutSet(
@@ -361,6 +344,31 @@ internal class PromptEditorSetup(
             ),
             contentComponent
         )
+    }
+
+    private fun hasPendingRecall(): Boolean =
+        callbacks.activeBubbleId != null || callbacks.queuedTexts.isNotEmpty()
+
+    private fun browseOlderHistory() {
+        if (!showingHistoryEntry()) history.reset()
+        history.older()?.let { showHistoryText(it) }
+    }
+
+    private fun recallNudge(nudgeId: String) {
+        val nudgeText = AgentNudgeService.getInstance(project).getPendingNudgesText()
+        if (!nudgeText.isNullOrEmpty()) promptTextArea.text = nudgeText
+        callbacks.clearAndRemoveNudge(nudgeId)
+        callbacks.refreshShortcutHints()
+    }
+
+    private fun recallLastQueued() {
+        val lastQueued = callbacks.queuedTexts.removeLastOrNull() ?: return
+        promptTextArea.text = lastQueued
+        AgentNudgeService.getInstance(project).removeQueuedMessage(lastQueued)
+        ApplicationManager.getApplication().invokeLater {
+            callbacks.consolePanel.removeQueuedMessageByText(lastQueued)
+            callbacks.refreshShortcutHints()
+        }
     }
 
     /** True while the input still shows an unmodified history entry. */
