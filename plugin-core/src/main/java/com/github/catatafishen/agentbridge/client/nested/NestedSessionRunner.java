@@ -82,6 +82,14 @@ public final class NestedSessionRunner {
         void onToolCall(@NotNull SessionUpdate.ToolCall call);
 
         void onToolCallUpdate(@NotNull SessionUpdate.ToolCallUpdate update);
+
+        /**
+         * The session's context window changed: {@code used} tokens of {@code size}. Both are the latest
+         * snapshot, never deltas. Does nothing unless overridden.
+         */
+        default void onContextUsage(long used, long size) {
+            // Not every listener cares about the context window.
+        }
     }
 
     private final Executor executor;
@@ -179,8 +187,17 @@ public final class NestedSessionRunner {
             case SessionUpdate.ToolCallUpdate toolUpdate -> {
                 if (listener != null) listener.onToolCallUpdate(toolUpdate);
             }
+            case SessionUpdate.SessionUsage usage -> {
+                if (listener != null) listener.onContextUsage(usage.used(), usage.size());
+            }
+            case SessionUpdate.TurnUsage usage -> {
+                // Only a turn that knows both figures says anything about the window.
+                if (listener != null && usage.contextUsed() != null && usage.contextSize() != null) {
+                    listener.onContextUsage(usage.contextUsed(), usage.contextSize());
+                }
+            }
             default -> {
-                // Reasoning, plans, usage and session settings are not part of the answer.
+                // Reasoning, plans and session settings are not part of the answer.
             }
         }
     }
