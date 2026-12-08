@@ -91,6 +91,10 @@ class PromptOrchestrator(
     companion object {
         /** How long the agent must send nothing before the conversation is saved; see [QuietSaveScheduler]. */
         private const val QUIET_SAVE_DELAY_MS = 2_000L
+
+        private const val SESSION_DROPPED_NOTE =
+            "⚠ The agent's session was closed after this error. Your next message starts a new session " +
+                "without the earlier conversation."
     }
 
     private val log = Logger.getInstance(PromptOrchestrator::class.java)
@@ -1378,21 +1382,25 @@ class PromptOrchestrator(
             return
         }
 
+        val dropSession = !c.isRecoverable && !c.isProcessCrashWithRecovery
         if (!c.isRecoverable) {
-            if (c.isProcessCrashWithRecovery) {
-                log.info("Agent process crashed but recovered — preserving session ...")
-            } else {
+            if (dropSession) {
                 agentManager.client.dropCurrentSession()
                 sessionSettings.forget()
                 // Fresh agent session next prompt: stop diffing cost against the dropped
                 // session's cumulative total.
                 resetCumulativeCostTracking()
+            } else {
+                log.info("Agent process crashed but recovered — preserving session ...")
             }
             callbacks.updateSessionInfo()
         }
 
         if (!stopped) {
             consolePanel().addErrorEntry("Error: ${c.displayMessage}")
+        }
+        if (dropSession) {
+            consolePanel().addErrorEntry(SESSION_DROPPED_NOTE)
         }
         if (!c.isCancelled) {
             val bannerMsg = if (c.shouldRestorePrompt)

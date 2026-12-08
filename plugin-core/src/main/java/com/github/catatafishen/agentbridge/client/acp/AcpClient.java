@@ -66,6 +66,7 @@ import org.jetbrains.annotations.VisibleForTesting;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -126,6 +127,9 @@ public abstract class AcpClient extends AbstractClient {
     private static final String VALUE_REJECT_ONCE = "reject_once";
     private static final String KEY_TOOL_CALL = "toolCall";
     private static final String ERR_PROMPT_FAILED_PREFIX = "Prompt failed for ";
+    private static final String ERR_PROMPT_INTERRUPTED_PREFIX = "Prompt interrupted for ";
+    /** How long a new prompt waits for the agent to end a stopped turn; a hung agent must not block the chat. */
+    private static final Duration STOPPED_TURN_WAIT = Duration.ofSeconds(10);
 
     protected final Gson gson = new GsonBuilder()
         .registerTypeAdapter(NewSessionResponse.class, new NewSessionResponseDeserializer())
@@ -303,6 +307,7 @@ public abstract class AcpClient extends AbstractClient {
      * Nanotime of the last {@code session/update} notification received; used for inactivity detection.
      */
     private volatile long lastActivityNanos = System.nanoTime();
+    private final RunningPrompt runningPrompt = new RunningPrompt();
 
     private final MessageBreaks messageBreaks = new MessageBreaks();
 
@@ -1225,17 +1230,19 @@ public abstract class AcpClient extends AbstractClient {
         }
     }
 
-    private int getTurnTimeoutSeconds() {
+    /** Package-private, like the timeout below, so tests can stub it without a live platform. */
+    int getTurnTimeoutSeconds() {
         return ActiveAgentManager.getInstance(project).getSharedTurnTimeoutSeconds();
     }
 
-    private int getInactivityTimeoutSeconds() {
+    int getInactivityTimeoutSeconds() {
         return ActiveAgentManager.getInstance(project).getSharedInactivityTimeoutSeconds();
     }
 
     @Override
     public final PromptResponse sendPrompt(PromptRequest request,
                                            Consumer<SessionUpdate> onUpdate) throws ClientPromptException {
+        boolean previousTurnEnded = awaitStoppedTurnEnd(request.sessionId());
         try {
             long turnStartNanos = System.nanoTime();
             lastActivityNanos = turnStartNanos;
@@ -1247,13 +1254,14 @@ public abstract class AcpClient extends AbstractClient {
             JsonObject params = gson.toJsonTree(effectiveRequest).getAsJsonObject();
             LOG.debug(displayName() + ": sending session/prompt, sessionId=" + request.sessionId());
             CompletableFuture<JsonElement> future = transport.sendRequest("session/prompt", params);
+            runningPrompt.started(request.sessionId(), future);
             JsonElement result = waitForPromptResult(future, turnStartNanos);
             PromptResponse response = gson.fromJson(result, PromptResponse.class);
             reportTurnUsage(response, onUpdate);
             return response;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new ClientPromptException("Prompt interrupted for " + displayName(), e);
+            throw new ClientPromptException(ERR_PROMPT_INTERRUPTED_PREFIX + displayName(), e);
         } catch (Exception e) {
             // On timeout, cancel the remote session so the agent stops working
             if (e instanceof java.util.concurrent.TimeoutException && currentSessionId != null) {
@@ -1269,12 +1277,31 @@ public abstract class AcpClient extends AbstractClient {
             String msg = rootMsg != null
                 ? ERR_PROMPT_FAILED_PREFIX + displayName() + ": " + rootMsg
                 : ERR_PROMPT_FAILED_PREFIX + displayName();
-            throw new ClientPromptException(msg, e);
+            // An agent still busy with a turn it was told to cancel cannot take prompts in that session.
+            throw new ClientPromptException(msg, e, previousTurnEnded && AcpPromptFailure.keepsSession(e));
         } finally {
             // The turn's last bubble is closed, so text the agent sends after it starts a bubble of its own.
             messageBreaks.clear();
             afterPromptComplete();
         }
+    }
+
+    /**
+     * A prompt sent right after Stop would reach the agent before it has ended the stopped turn, and OpenCode rejects
+     * a second prompt while one is running.
+     *
+     * @return false when the agent has still not ended it
+     */
+    private boolean awaitStoppedTurnEnd(String sessionId) throws ClientPromptException {
+        try {
+            if (runningPrompt.awaitEnd(sessionId, STOPPED_TURN_WAIT)) return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ClientPromptException(ERR_PROMPT_INTERRUPTED_PREFIX + displayName(), e);
+        }
+        LOG.warn(displayName() + ": the previous prompt has not ended after " + STOPPED_TURN_WAIT.toSeconds()
+            + " s; sending the next one anyway");
+        return false;
     }
 
     /**
@@ -1430,7 +1457,7 @@ public abstract class AcpClient extends AbstractClient {
             String msg = current.getMessage();
             if (msg != null && !msg.isBlank()
                 && !msg.startsWith(ERR_PROMPT_FAILED_PREFIX)
-                && !msg.startsWith("Prompt interrupted for ")) {
+                && !msg.startsWith(ERR_PROMPT_INTERRUPTED_PREFIX)) {
                 bestMsg = msg;
             }
             current = current.getCause();

@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.client.ClientException
+import com.github.catatafishen.agentbridge.client.ClientPromptException
 
 /**
  * Pure error classification for prompt errors.
@@ -70,6 +71,7 @@ object PromptErrorClassifier {
 
         val isRecoverable = isCancelled
             || (exception is ClientException && exception.isRecoverable)
+            || (exception is ClientPromptException && exception.isRecoverable)
 
         // Agent process crashed but already recovered — preserve session
         val isProcessCrashWithRecovery = !isCancelled
