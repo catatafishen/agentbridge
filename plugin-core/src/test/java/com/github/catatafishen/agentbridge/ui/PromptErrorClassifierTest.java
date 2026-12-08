@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.ui;
 
 import com.github.catatafishen.agentbridge.client.ClientException;
+import com.github.catatafishen.agentbridge.client.ClientPromptException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -114,6 +115,25 @@ class PromptErrorClassifierTest {
         var ex = new ClientException("fatal error", null, false);
         var result = classify(ex, false, NO_AUTH, true);
         assertTrue(result.getShouldRestorePrompt());
+    }
+
+    // ── classify: ClientPromptException ──────────────────────────────────
+
+    @Test
+    void aPromptFailureThatKeepsTheSessionIsRecoverable() {
+        var ex = new ClientPromptException("Prompt failed: session busy", null, true);
+        assertTrue(classify(ex, false, NO_AUTH, true).isRecoverable());
+    }
+
+    @Test
+    void aPromptFailureThatLosesTheSessionIsNotRecoverable() {
+        var ex = new ClientPromptException("Prompt failed: Agent process exited unexpectedly", null, false);
+        assertFalse(classify(ex, false, NO_AUTH, false).isRecoverable());
+    }
+
+    @Test
+    void aPromptFailureWithoutAFlagIsNotRecoverable() {
+        assertFalse(classify(new ClientPromptException("Prompt failed"), false, NO_AUTH, true).isRecoverable());
     }
 
     // ── classify: ClientException with auth error ────────────────────────
