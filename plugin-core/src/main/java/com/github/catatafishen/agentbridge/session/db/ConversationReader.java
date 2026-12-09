@@ -150,6 +150,23 @@ public final class ConversationReader {
         }
     }
 
+    /**
+     * Returns the session's turn count and summed turn statistics, or null when the database cannot be read.
+     */
+    @Nullable
+    public SessionTotals loadSessionTotals(@NotNull String sessionId) {
+        synchronized (database) {
+            Connection conn = database.getConnection();
+            if (conn == null) return null;
+            try {
+                return SessionTotals.read(conn, sessionId);
+            } catch (SQLException e) {
+                LOG.warn("ConversationReader: failed to sum turn statistics for session " + sessionId, e);
+                return null;
+            }
+        }
+    }
+
     @NotNull
     public List<PromptWithStats> loadAllPrompts() {
         synchronized (database) {

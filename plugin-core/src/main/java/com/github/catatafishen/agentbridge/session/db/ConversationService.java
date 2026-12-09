@@ -44,6 +44,8 @@ public final class ConversationService implements Disposable {
 
     private static final String CURRENT_SESSION_FILE = ".current-session-id";
     private static final int MAX_SESSION_NAME_LENGTH = 60;
+    /** Turns loaded when a conversation is restored; older ones load on demand. */
+    private static final int RECENT_TURNS_LIMIT = 50;
 
     private final Project project;
     /** Set only by the test constructor; production code reaches the database through {@link #project}. */
@@ -99,10 +101,13 @@ public final class ConversationService implements Disposable {
      *
      * @param entries       loaded entries in chronological order
      * @param hasMoreOnDisk {@code true} when older entries exist that were not loaded
+     * @param sessionTotals the turn count and summed statistics of all the session's turns, loaded or not;
+     *                      null when they could not be read
      */
     public record RecentEntriesResult(
         @NotNull List<EntryData> entries,
-        boolean hasMoreOnDisk) {
+        boolean hasMoreOnDisk,
+        @Nullable SessionTotals sessionTotals) {
     }
 
     /**
@@ -434,10 +439,10 @@ public final class ConversationService implements Disposable {
             String sessionId = readCurrentSessionId(basePath);
             if (sessionId.isEmpty()) return null;
 
-            List<EntryData> entries = reader.loadRecentEntries(sessionId, 50);
+            List<EntryData> entries = reader.loadRecentEntries(sessionId, RECENT_TURNS_LIMIT);
             if (entries.isEmpty()) return null;
-            boolean hasMore = reader.countTurns(sessionId) > 50;
-            return new RecentEntriesResult(entries, hasMore);
+            boolean hasMore = reader.countTurns(sessionId) > RECENT_TURNS_LIMIT;
+            return new RecentEntriesResult(entries, hasMore, reader.loadSessionTotals(sessionId));
         } catch (IOException e) {
             LOG.warn("Could not read current-session-id", e);
             return null;
