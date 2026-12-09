@@ -31,21 +31,10 @@ object PromptErrorClassifier {
         val isCancelled = exception is InterruptedException
             || exception.cause is InterruptedException
 
-        var msg = if (isCancelled) "Request cancelled"
-        else exception.message ?: "Unknown error"
-
-        // Walk the cause chain looking for an authentication error
-        var isAuthError = false
-        var cause: Throwable? = exception
-        while (cause != null) {
-            val causeMsg = cause.message ?: ""
-            if (isAuthenticationError(causeMsg)) {
-                msg = causeMsg
-                isAuthError = true
-                break
-            }
-            cause = cause.cause
-        }
+        val authErrorMessage = findAuthErrorMessage(exception, isAuthenticationError)
+        val isAuthError = authErrorMessage != null
+        var msg = authErrorMessage
+            ?: if (isCancelled) "Request cancelled" else exception.message ?: "Unknown error"
 
         // For ACP errors, ensure the message is descriptive
         if (exception is ClientException && !msg.startsWith("(")) {
@@ -56,41 +45,44 @@ object PromptErrorClassifier {
         // The raw node warning ("To load an ES module, set 'type': 'module'...") is cryptic;
         // it usually means package.json is missing from the CLI install directory
         // (e.g., after a sandboxed run or broken install) — not necessarily an old Node.js.
-        if (!isAuthError && !isCancelled) {
-            val esModuleError = generateSequence(exception as Throwable?) { it.cause }.any {
-                it.message?.contains("To load an ES module", ignoreCase = true) == true
-            }
-            if (esModuleError) {
-                msg = "The agent CLI failed to start as an ES module — this usually means " +
-                    "package.json is missing from the CLI install directory " +
-                    "(e.g., after a sandboxed run or broken install). " +
-                    "Try reinstalling the CLI. " +
-                    "If you are using an older Node.js version, upgrading Node.js may also help."
-            }
+        if (!isAuthError && !isCancelled && causeChainMentions(exception, "To load an ES module")) {
+            msg = "The agent CLI failed to start as an ES module — this usually means " +
+                "package.json is missing from the CLI install directory " +
+                "(e.g., after a sandboxed run or broken install). " +
+                "Try reinstalling the CLI. " +
+                "If you are using an older Node.js version, upgrading Node.js may also help."
         }
-
-        val isRecoverable = isCancelled
-            || (exception is ClientException && exception.isRecoverable)
-            || (exception is ClientPromptException && exception.isRecoverable)
 
         // Agent process crashed but already recovered — preserve session
         val isProcessCrashWithRecovery = !isCancelled
-            && generateSequence(exception as Throwable?) { it.cause }.any {
-            it.message?.contains("process exited unexpectedly", ignoreCase = true) == true
-        }
+            && causeChainMentions(exception, "process exited unexpectedly")
             && isClientHealthy
-
-        val shouldRestorePrompt = !turnHadContent && !isCancelled
 
         return Classification(
             isCancelled = isCancelled,
             isAuthError = isAuthError,
-            isRecoverable = isRecoverable,
+            isRecoverable = isCancelled || isRecoverableClientError(exception),
             isProcessCrashWithRecovery = isProcessCrashWithRecovery,
-            shouldRestorePrompt = shouldRestorePrompt,
+            shouldRestorePrompt = !turnHadContent && !isCancelled,
             displayMessage = msg,
         )
     }
+
+    /** The message of the first exception in the cause chain that is an authentication error, or null. */
+    private fun findAuthErrorMessage(exception: Exception, isAuthenticationError: (String) -> Boolean): String? =
+        causeChain(exception).map { it.message ?: "" }.firstOrNull(isAuthenticationError)
+
+    /** Whether any exception in the cause chain has a message containing [text], ignoring case. */
+    private fun causeChainMentions(exception: Exception, text: String): Boolean =
+        causeChain(exception).any { it.message?.contains(text, ignoreCase = true) == true }
+
+    private fun causeChain(exception: Exception): Sequence<Throwable> =
+        generateSequence(exception as Throwable) { it.cause }
+
+    /** Whether the client says the agent session survives this error. */
+    private fun isRecoverableClientError(exception: Exception): Boolean =
+        (exception is ClientException && exception.isRecoverable)
+            || (exception is ClientPromptException && exception.isRecoverable)
 
     /**
      * Returns true if the exception cause chain contains a non-recoverable [ClientException],
