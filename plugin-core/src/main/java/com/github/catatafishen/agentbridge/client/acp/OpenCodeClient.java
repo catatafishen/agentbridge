@@ -36,6 +36,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 
 /**
  * OpenCode ACP client.
@@ -113,27 +114,16 @@ public final class OpenCodeClient extends AcpClient {
     }
 
     /**
-     * OpenCode exposes its primary agents ({@code build}, {@code plan}, custom ones) as the
-     * {@code mode} config option, and switching it applies to the live session. Sub-agents such
-     * as {@code general} are not modes and are rejected with {@code -32602 mode not found}.
+     * OpenCode exposes its primary agents ({@code build}, {@code plan}, custom ones) as the {@code mode} config
+     * option, kept fresh by the set_config_option echo, and switching it applies to the live session. Sub-agents
+     * such as {@code general} are not modes and are rejected with {@code -32602 mode not found}.
      */
     @Override
-    public boolean canSwitchAgentLive(@Nullable String slug) {
-        return isSelectableOpenCodeMode(slug);
-    }
-
-    /**
-     * Whether {@code slug} is one of the mode values OpenCode advertised in its session-mode
-     * config option (kept fresh by the set_config_option echo). Only advertised values are
-     * valid arguments to a mode switch.
-     */
-    private boolean isSelectableOpenCodeMode(@Nullable String slug) {
-        if (slug == null || slug.isBlank()) {
-            return false;
-        }
+    protected @NotNull Set<String> liveSwitchableAgentSlugs() {
         return findConfigOption(ConfigOptionLookup.MODE).stream()
             .flatMap(o -> o.values().stream())
-            .anyMatch(v -> slug.equals(v.id()));
+            .map(AbstractClient.AgentConfigOptionValue::id)
+            .collect(Collectors.toUnmodifiableSet());
     }
 
     /**
@@ -142,7 +132,7 @@ public final class OpenCodeClient extends AcpClient {
      */
     @Override
     protected void onAgentSlugChanged(@Nullable String slug) {
-        if (!canSwitchAgentLive(slug)) {
+        if (slug == null || !canSwitchAgentLive(slug)) {
             return;
         }
         String sessionId = getCurrentSessionId();
@@ -181,7 +171,7 @@ public final class OpenCodeClient extends AcpClient {
     protected void onSessionCreated(String sessionId) {
         childSessions.clear();
         String slug = getCurrentAgentSlug();
-        if (!isSelectableOpenCodeMode(slug)) {
+        if (!canSwitchAgentLive(slug)) {
             if (slug != null && !slug.isBlank()) {
                 // The slug is the user's choice or, when there is none, defaultAgentSlug().
                 LOG.warn(displayName() + ": ignoring agent '" + slug
