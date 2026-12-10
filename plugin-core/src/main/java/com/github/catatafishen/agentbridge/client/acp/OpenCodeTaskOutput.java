@@ -16,24 +16,17 @@ import java.util.regex.Pattern;
  * &lt;/task_result&gt;
  * &lt;/task&gt;
  * </pre>
- * <p>
- * The {@code id} is the ID of the subagent's child session, which is what the OpenCode HTTP API
- * ({@link OpenCodeSessionHttpClient}) needs to load its transcript. The same ID is also sent in
- * {@code rawOutput.metadata.sessionId}; it is read from the text here because that is what reaches
- * the chat UI, and it keeps the ID available when a stored conversation is replayed.
  */
 public final class OpenCodeTaskOutput {
 
     private static final Pattern TASK_WRAPPER = Pattern.compile(
-        "\\A\\s*<task\\s+id=\"([^\"]+)\"[^>]*>(.*?)</task>\\s*\\z", Pattern.DOTALL);
+        "\\A\\s*<task\\s+id=\"[^\"]+\"[^>]*>(.*?)</task>\\s*\\z", Pattern.DOTALL);
     private static final Pattern RESULT_WRAPPER_LINE = Pattern.compile(
         "^[ \\t]*</?task_result>[ \\t]*\\r?\\n?", Pattern.MULTILINE);
 
-    private final String childSessionId;
     private final String body;
 
-    private OpenCodeTaskOutput(@NotNull String childSessionId, @NotNull String body) {
-        this.childSessionId = childSessionId;
+    private OpenCodeTaskOutput(@NotNull String body) {
         this.body = body;
     }
 
@@ -49,15 +42,7 @@ public final class OpenCodeTaskOutput {
         if (!matcher.find()) {
             return null;
         }
-        String body = RESULT_WRAPPER_LINE.matcher(matcher.group(2)).replaceAll("").trim();
-        return new OpenCodeTaskOutput(matcher.group(1), body);
-    }
-
-    /**
-     * ID of the subagent's child session.
-     */
-    public @NotNull String childSessionId() {
-        return childSessionId;
+        return new OpenCodeTaskOutput(RESULT_WRAPPER_LINE.matcher(matcher.group(1)).replaceAll("").trim());
     }
 
     /**

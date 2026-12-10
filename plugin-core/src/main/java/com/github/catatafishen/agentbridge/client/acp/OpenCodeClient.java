@@ -1,7 +1,6 @@
 package com.github.catatafishen.agentbridge.client.acp;
 
 import com.github.catatafishen.agentbridge.acp.protocol.InitializeRequest;
-import com.github.catatafishen.agentbridge.bridge.EntryData;
 import com.github.catatafishen.agentbridge.client.AbstractClient;
 import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcErrorCodes;
 import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcException;
@@ -10,7 +9,6 @@ import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
 import com.github.catatafishen.agentbridge.services.AutopilotPolicy;
-import com.github.catatafishen.agentbridge.settings.ShellEnvironment;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -19,7 +17,6 @@ import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
-import com.intellij.util.net.NetUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -41,7 +38,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 
 /**
  * OpenCode ACP client.
@@ -104,19 +100,6 @@ public final class OpenCodeClient extends AcpClient {
     static List<String> v2ActionsToDeny() {
         return V2_ACTIONS_TO_DENY;
     }
-
-    /**
-     * Address of this client's own OpenCode HTTP server. Per client, not global: every project runs
-     * its own OpenCode process on its own port.
-     */
-    private final OpenCodeServerEndpoint serverEndpoint = new OpenCodeServerEndpoint();
-
-    /**
-     * {@code false} when the running OpenCode is known to have no reachable HTTP server (2.x), as
-     * opposed to a server that should be there but whose address is lost. Decides whether a missing
-     * address is an expected "no transcript" or an error worth showing.
-     */
-    private volatile boolean serverReachableByDesign = true;
 
     private final OpenCodeChildSessions childSessions = new OpenCodeChildSessions();
 
@@ -395,54 +378,8 @@ public final class OpenCodeClient extends AcpClient {
         return cmd;
     }
 
-    /**
-     * Pins the port of the HTTP server that {@code opencode acp} runs beside ACP, so subagent
-     * transcripts can be read from it.
-     * <ul>
-     *   <li>An explicit {@code --port} from the profile's extra arguments is respected as is.</li>
-     *   <li>OpenCode 1.x accepts {@code --port}, so a free port is chosen and appended.</li>
-     *   <li>OpenCode 2.x's {@code acp} command has no {@code --port} flag and exits on it, so
-     *       nothing is appended and transcripts are unavailable. Its HTTP server is started internally
-     *       with a random port and password that only the {@code acp} process knows.</li>
-     * </ul>
-     * An undeterminable version is treated like 2.x: the agent must launch, and a missing
-     * transcript is the lesser harm (the reason is logged).
-     *
-     * @param installedVersion supplies the installed OpenCode version, or {@code null} if unknown;
-     *                         only consulted when there is no explicit {@code --port}
-     */
-    void pinServerPort(List<String> cmd, Supplier<@Nullable String> installedVersion) {
-        serverReachableByDesign = true;
-        Integer explicitPort = OpenCodeServerEndpoint.portFromArgs(cmd);
-        if (explicitPort != null) {
-            serverEndpoint.publish(explicitPort);
-            return;
-        }
-        String version = installedVersion.get();
-        if (isOpenCodeV2OrLater(version)) {
-            serverEndpoint.clear();
-            serverReachableByDesign = false;
-            LOG.info("OpenCode " + (version != null ? version : "(unknown version)")
-                + ": `opencode acp` has no --port flag, so subagent transcripts are unavailable");
-            return;
-        }
-        try {
-            int port = NetUtils.findAvailableSocketPort();
-            cmd.add("--port");
-            cmd.add(String.valueOf(port));
-            serverEndpoint.publish(port);
-        } catch (IOException e) {
-            // The transcript feature is optional: launch OpenCode on its own random port, but make
-            // the missing subagent conversation explainable from the log.
-            serverEndpoint.clear();
-            LOG.warn("No free port for the OpenCode HTTP server; subagent transcripts are unavailable", e);
-        }
-    }
-
     @Override
     protected void afterStop() {
-        // The port belonged to the process that has just been destroyed.
-        serverEndpoint.clear();
         childSessions.clear();
     }
 
@@ -474,17 +411,6 @@ public final class OpenCodeClient extends AcpClient {
     @Override
     protected @Nullable String describePromptError(@NotNull JsonRpcException error) {
         return OpenCodePromptError.describe(error.getAgentMessage(), error.getData(), Instant.now(), ZoneId.systemDefault());
-    }
-
-    /**
-     * Looks up an environment variable the way the OpenCode process saw it at launch: the captured
-     * login-shell environment is laid over the IDE's own (see {@code AcpClient.launchProcess}). A
-     * GUI-launched IDE does not inherit variables set in shell startup files, so reading only
-     * {@link System#getenv} would miss e.g. {@code OPENCODE_SERVER_PASSWORD}.
-     */
-    static @Nullable String launchEnvironmentVariable(@NotNull Map<String, String> shellEnvironment, @NotNull String name) {
-        String fromShell = shellEnvironment.get(name);
-        return fromShell != null ? fromShell : System.getenv(name);
     }
 
     /**
@@ -521,10 +447,8 @@ public final class OpenCodeClient extends AcpClient {
 
     @Override
     protected List<String> finalizeCommand(List<String> resolvedCommand) {
-        List<String> cmd = new ArrayList<>(resolvedCommand);
         probedVersion = OpenCodeVersionProbe.probe(resolvedCommand.getFirst());
-        pinServerPort(cmd, () -> probedVersion);
-        return cmd;
+        return resolvedCommand;
     }
 
     /**
@@ -799,38 +723,6 @@ public final class OpenCodeClient extends AcpClient {
             rules.add(permissionRule(action, "deny"));
         }
         return rules;
-    }
-
-    /**
-     * OpenCode runs a subagent in a child session that ACP never streams, but the HTTP server
-     * that {@code opencode acp} starts beside ACP serves it (see {@link OpenCodeServerEndpoint}).
-     * The child session id is in the {@code task} result text.
-     */
-    @Override
-    public @Nullable List<EntryData> loadSubAgentTranscript(
-        @NotNull String subAgentEntryId, @Nullable String subAgentResult) throws IOException {
-        OpenCodeTaskOutput task = OpenCodeTaskOutput.parse(subAgentResult);
-        if (task == null) {
-            return null;
-        }
-        String baseUrl = serverEndpoint.baseUrl();
-        if (baseUrl == null) {
-            if (!serverReachableByDesign) {
-                // OpenCode 2.x: no transcript source yet. Not an error, so no error entry in the chat.
-                return null;
-            }
-            throw new IOException("OpenCode HTTP server address is unknown (the agent was started with an "
-                + "unparseable --port, no port was free, or the agent has been stopped)");
-        }
-        Map<String, String> shellEnvironment = ShellEnvironment.getEnvironment();
-        try {
-            return OpenCodeSessionHttpClient
-                .fetchTranscript(baseUrl, task.childSessionId(), name -> launchEnvironmentVariable(shellEnvironment, name))
-                .toEntries(subAgentEntryId);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while loading the subagent session " + task.childSessionId(), e);
-        }
     }
 
     @Override

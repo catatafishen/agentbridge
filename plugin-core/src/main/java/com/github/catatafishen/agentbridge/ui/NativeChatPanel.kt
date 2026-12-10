@@ -30,6 +30,7 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import org.jetbrains.annotations.TestOnly
+import org.jetbrains.annotations.VisibleForTesting
 import java.awt.*
 import java.awt.datatransfer.StringSelection
 import java.awt.event.*
@@ -1643,7 +1644,9 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         return pane
     }
 
-    override fun setSubAgentTranscript(id: String, children: List<EntryData>) {
+    /** Fills a replayed sub-agent's section from its stored children. */
+    @VisibleForTesting
+    fun setSubAgentTranscript(id: String, children: List<EntryData>) {
         val section = subAgentSections[id] ?: return
         // A section that streamed its sub-agent's session already shows the transcript's text and tools.
         if (section.transcriptPanel != null || section.streamed) return

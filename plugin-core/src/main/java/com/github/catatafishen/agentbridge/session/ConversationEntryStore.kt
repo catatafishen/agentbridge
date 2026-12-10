@@ -247,19 +247,6 @@ class ConversationEntryStore {
         }
     }
 
-    /**
-     * Attaches the sub-agent's own conversation, as the client supplied it, to its entry so it is persisted
-     * with it. It replaces what was recorded from the sub-agent's stream.
-     *
-     * @return false when no sub-agent entry with [id] is tracked
-     */
-    fun setSubAgentChildren(id: String, children: List<EntryData>): Boolean = synchronized(lock) {
-        val entry = _subAgentEntries[id] ?: return false
-        subAgentTranscripts.forget(id)
-        entry.children = children.toList()
-        true
-    }
-
     fun appendSubAgentText(subAgentId: String, text: String, messageId: String?) = synchronized(lock) {
         subAgentTranscripts.appendText(subAgentId, text, messageId, timestamp(), _currentAgent)
     }

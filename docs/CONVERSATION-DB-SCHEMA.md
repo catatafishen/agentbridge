@@ -203,8 +203,7 @@ already recorded there are not counted twice.
 | `thinking`   | `content`                                                 |
 | `tool_call`  | `tool_name`, `tool_kind`, `arguments`, `result`, `status` |
 
-The rows are written when the sub-agent finishes and its client can supply the conversation (today
-OpenCode, whose child session is not streamed over ACP — see `AbstractClient.loadSubAgentTranscript`).
+The rows are written when the sub-agent ends, from what the agent streamed of its child session.
 `ConversationReader` attaches them to the loaded `EntryData.SubAgent` as `children`, so a restored
 session renders them without any call back to the agent. Child ids are
 `<sub_agent_event_id>:<agent part id>`, so a second sub-agent that resumes the same agent-side
