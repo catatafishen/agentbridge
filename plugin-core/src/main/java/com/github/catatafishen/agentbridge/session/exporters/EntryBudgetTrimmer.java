@@ -3,11 +3,7 @@ package com.github.catatafishen.agentbridge.session.exporters;
 import com.github.catatafishen.agentbridge.bridge.EntryData;
 import org.jetbrains.annotations.NotNull;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -114,7 +110,7 @@ final class EntryBudgetTrimmer {
         return -1;
     }
 
-    // ── ID / hash utilities ───────────────────────────────────────────────────
+    // ── ID generation ─────────────────────────────────────────────────────────
 
     /**
      * Generates an OpenCode-style prefixed ID (e.g. {@code ses_abc123...}).
@@ -124,21 +120,5 @@ final class EntryBudgetTrimmer {
     static String generateId(@NotNull String prefix) {
         String uuid = UUID.randomUUID().toString().replace("-", "");
         return prefix + "_" + uuid;
-    }
-
-    /**
-     * Returns the SHA-1 hex digest of the given string (UTF-8). It is not for security: OpenCode's project ID is
-     * the SHA-1 of the worktree path, so another algorithm would not find the project.
-     */
-    @NotNull
-    static String sha1Hex(@NotNull String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-1");
-            byte[] hash = md.digest(input.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException e) {
-            // SHA-1 is always available in Java
-            throw new IllegalStateException("SHA-1 not available", e);
-        }
     }
 }

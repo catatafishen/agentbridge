@@ -27,11 +27,10 @@ import java.util.List;
 /**
  * Exports {@link EntryData} list into OpenCode's native SQLite format.
  *
- * <p>OpenCode stores sessions in {@code opencode.db} with drizzle-managed tables. This
- * exporter detects the installed schema generation and writes rows only in a shape that
- * generation actually reads, so {@code session/resume} can pick the conversation up:</p>
+ * <p>OpenCode 2 stores sessions in {@code opencode.db} with drizzle-managed tables. The rows
+ * written here have the shape OpenCode 2 reads, so {@code session/resume} can pick the
+ * conversation up:</p>
  *
- * <p><b>OpenCode 2.x ({@code session_v2} table present):</b></p>
  * <ul>
  *   <li>{@code session_v2} requires {@code project_id}, {@code slug}, {@code directory},
  *       {@code version}, {@code time_created}, {@code time_updated}</li>
@@ -43,24 +42,14 @@ import java.util.List;
  *       match the cwd the ACP client sends with the resume request</li>
  * </ul>
  *
- * <p><b>OpenCode 1.2.x (legacy {@code session} table present):</b></p>
- * <ul>
- *   <li>{@code session} requires {@code project_id} (FK→project), {@code slug}, {@code version}</li>
- *   <li>{@code message} requires {@code time_updated}</li>
- *   <li>{@code part} requires {@code session_id} and {@code time_updated}</li>
- *   <li>IDs use prefixed format: {@code ses_}, {@code msg_}, {@code prt_}</li>
- *   <li>{@code project.id} = SHA-1 hex of the worktree path</li>
- * </ul>
- *
- * <p>When neither schema is present the database has not been initialized by OpenCode yet;
- * the export is skipped rather than fabricating tables, because a v2 process migrating a
- * database later chokes on unexpected table shapes.</p>
+ * <p>Without a {@code session_v2} table (no database yet, one OpenCode has not migrated, or
+ * one from OpenCode 1) the export is skipped: tables written here would not match what
+ * OpenCode's own migrations later expect.</p>
  */
 public final class OpenCodeClientExporter {
 
     private static final Logger LOG = Logger.getInstance(OpenCodeClientExporter.class);
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
-    private static final String OPENCODE_VERSION = "1.2.0";
     private static final String SELF_AGENT = AgentProfileManager.OPENCODE_PROFILE_ID;
     private static final String IMPORTED_TITLE = "AgentBridge Session";
     private static final String FIELD_INPUT = "input";
@@ -93,7 +82,7 @@ public final class OpenCodeClientExporter {
      * does not search, so we must explicitly load the driver class.
      */
     @NotNull
-    public static Connection openSqlite(@NotNull Path dbPath) throws SQLException {
+    private static Connection openSqlite(@NotNull Path dbPath) throws SQLException {
         try {
             Class.forName("org.sqlite.JDBC");
         } catch (ClassNotFoundException e) {
@@ -109,23 +98,13 @@ public final class OpenCodeClientExporter {
     /**
      * Exports a list of {@link EntryData} entries to OpenCode's native SQLite database.
      *
-     * <p>Entries are iterated directly: consecutive assistant-role entries
-     * (Text, Thinking, ToolCall, SubAgent) share a single message row to maintain
-     * the strict user→assistant→user→assistant chain that OpenCode expects.</p>
-     *
-     * @param entries    the UI entries to export
-     * @param dbPath     path to the OpenCode database file
-     * @param projectDir the project directory (used as the session's {@code directory} field)
+     * @param entries       the UI entries to export
+     * @param dbPath        path to the OpenCode database file
+     * @param projectDir    the project directory (used as the session's {@code directory} field)
+     * @param maxTotalChars budget for the exported text, or 0 for no limit
      * @return the new session ID (e.g. {@code ses_XXXX}), or {@code null} if export failed
      */
     @Nullable
-    public static String exportSession(
-        @NotNull List<EntryData> entries,
-        @NotNull Path dbPath,
-        @NotNull String projectDir) {
-        return exportSession(entries, dbPath, projectDir, 0);
-    }
-
     public static String exportSession(
         @NotNull List<EntryData> entries,
         @NotNull Path dbPath,
@@ -139,30 +118,17 @@ public final class OpenCodeClientExporter {
 
         if (!hasExportableEntries(entries)) return null;
 
-        ensureDatabaseDirectory(dbPath);
-
-        String sessionId = generateId("ses");
+        if (!Files.exists(dbPath)) {
+            LOG.warn("No OpenCode database at " + dbPath + "; skipping the session export");
+            return null;
+        }
 
         try (Connection conn = openSqlite(dbPath)) {
-            if (tableExists(conn, "session_v2")) {
-                return exportSessionV2(conn, sessionId, entries, projectDir);
-            }
-            if (!tableExists(conn, "session")) {
-                LOG.warn("OpenCode database at " + dbPath + " has no initialized schema; skipping raw session export");
+            if (!tableExists(conn, "session_v2")) {
+                LOG.warn("OpenCode database at " + dbPath + " has no session_v2 table; skipping the session export");
                 return null;
             }
-
-            ensureTables(conn);
-
-            long now = System.currentTimeMillis();
-            String projectId = findOrCreateProject(conn, projectDir, now);
-            insertSession(conn, sessionId, projectId, projectDir, now);
-
-            int messageCount = processEntries(conn, sessionId, entries, now, projectDir);
-
-            LOG.info("Exported session to OpenCode: " + sessionId
-                + " (project=" + projectId + ", messages=" + messageCount + ")");
-            return sessionId;
+            return exportSessionV2(conn, generateId("ses"), entries, projectDir);
         } catch (SQLException e) {
             LOG.warn("Failed to export session to OpenCode database: " + dbPath, e);
             return null;
@@ -178,66 +144,6 @@ public final class OpenCodeClientExporter {
             }
         }
         return false;
-    }
-
-    private static void ensureDatabaseDirectory(@NotNull Path dbPath) {
-        if (!Files.exists(dbPath)) {
-            LOG.info("OpenCode database not found at " + dbPath + " — creating it");
-            try {
-                Path parent = dbPath.getParent();
-                if (parent != null) Files.createDirectories(parent);
-            } catch (Exception e) {
-                LOG.warn("Failed to create OpenCode database directory: " + dbPath.getParent(), e);
-            }
-        }
-    }
-
-    private static int processEntries(
-        Connection conn, String sessionId,
-        @NotNull List<EntryData> entries, long startTime,
-        @NotNull String projectDir) throws SQLException {
-
-        String lastUserMessageId = null;
-        long prevTime = startTime;
-        int messageCount = 0;
-        PendingAssistant pending = new PendingAssistant();
-
-        for (EntryData entry : entries) {
-            switch (entry) {
-                case EntryData.Prompt prompt -> {
-                    // Flush any pending assistant message before a new user message
-                    if (!pending.isEmpty()) {
-                        prevTime++;
-                        flushMessage(conn, sessionId, pending.take(prevTime, projectDir, lastUserMessageId));
-                        messageCount++;
-                    }
-                    prevTime++;
-                    lastUserMessageId = flushMessage(conn, sessionId,
-                        new MessageInsert("user", "", "", List.of(textPart(prompt.getText())),
-                            prevTime, projectDir, null));
-                    messageCount++;
-                }
-                case EntryData.Text text -> pending.add(textPart(text.getRaw()), text.getAgent(), text.getModel());
-                case EntryData.Thinking thinking -> pending.add(
-                    reasoningPart(thinking.getRaw(), prevTime), thinking.getAgent(), thinking.getModel());
-                case EntryData.ToolCall toolCall -> pending.add(
-                    buildToolInvocationPart(toolCall, prevTime), toolCall.getAgent(), toolCall.getModel());
-                case EntryData.SubAgent subAgent -> pending.add(
-                    buildSubAgentPart(subAgent), subAgent.getAgent(), subAgent.getModel());
-                default -> {
-                    // Skip: Status, TurnStats, ContextFiles, SessionSeparator
-                }
-            }
-        }
-
-        // Flush trailing assistant message
-        if (!pending.isEmpty()) {
-            prevTime++;
-            flushMessage(conn, sessionId, pending.take(prevTime, projectDir, lastUserMessageId));
-            messageCount++;
-        }
-
-        return messageCount;
     }
 
     /**
@@ -272,17 +178,6 @@ public final class OpenCodeClientExporter {
         }
 
         /**
-         * The message as a legacy {@link MessageInsert}; starts an empty message.
-         */
-        @NotNull
-        MessageInsert take(long time, @NotNull String projectDir, @Nullable String parentMessageId) {
-            String takenAgent = agent;
-            String takenModel = model;
-            return new MessageInsert(
-                ROLE_ASSISTANT, takenAgent, takenModel, takeParts(), time, projectDir, parentMessageId);
-        }
-
-        /**
          * The message as v2 {@code data}; starts an empty message.
          */
         @NotNull
@@ -301,23 +196,9 @@ public final class OpenCodeClientExporter {
         return part;
     }
 
-    @NotNull
-    private static JsonObject reasoningPart(@NotNull String text, long time) {
-        JsonObject part = new JsonObject();
-        part.addProperty("type", REASONING);
-        part.addProperty("text", text);
-        JsonObject timeRange = new JsonObject();
-        timeRange.addProperty("start", time);
-        timeRange.addProperty("end", time);
-        part.add("time", timeRange);
-        return part;
-    }
-
     private static JsonObject buildSubAgentPart(@NotNull EntryData.SubAgent subAgent) {
         return textPart(SubAgentReport.exportText(subAgent));
     }
-
-    // ── ID generation ─────────────────────────────────────────────────────────
 
     private static @NotNull List<EntryData> trimEntriesToBudget(@NotNull List<EntryData> entries, int maxTotalChars) {
         return EntryBudgetTrimmer.trimEntriesToBudget(entries, maxTotalChars);
@@ -388,161 +269,7 @@ public final class OpenCodeClientExporter {
         return EntryBudgetTrimmer.generateId(prefix);
     }
 
-    // ── Project handling ──────────────────────────────────────────────────────
-
-    /**
-     * Finds the existing OpenCode project for this worktree, or creates one.
-     * OpenCode uses SHA-1 hex of the worktree path as the project ID.
-     */
-    @NotNull
-    private static String findOrCreateProject(
-        @NotNull Connection conn,
-        @NotNull String worktree,
-        long now) throws SQLException {
-
-        String projectId = sha1Hex(worktree);
-
-        try (PreparedStatement ps = conn.prepareStatement(
-            "SELECT id FROM project WHERE id = ?")) {
-            ps.setString(1, projectId);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) return projectId;
-            }
-        }
-
-        // Create the project record
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO project (id, worktree, vcs, time_created, time_updated, sandboxes) "
-                + "VALUES (?, ?, ?, ?, ?, ?)")) {
-            ps.setString(1, projectId);
-            ps.setString(2, worktree);
-            ps.setString(3, "git");
-            ps.setLong(4, now);
-            ps.setLong(5, now);
-            ps.setString(6, "[]");
-            ps.executeUpdate();
-        }
-        LOG.info("Created OpenCode project record: " + projectId + " for " + worktree);
-        return projectId;
-    }
-
-    @NotNull
-    private static String sha1Hex(@NotNull String input) {
-        return EntryBudgetTrimmer.sha1Hex(input);
-    }
-
-    // ── Table creation (for fresh databases only) ─────────────────────────────
-
-    /**
-     * Creates the required tables if the database is empty (fresh install).
-     * Schema matches OpenCode 1.2.x drizzle migrations.
-     */
-    private static void ensureTables(@NotNull Connection conn) throws SQLException {
-        try (Statement stmt = conn.createStatement()) {
-            stmt.execute("""
-                CREATE TABLE IF NOT EXISTS project (
-                    id TEXT PRIMARY KEY,
-                    worktree TEXT NOT NULL,
-                    vcs TEXT,
-                    name TEXT,
-                    icon_url TEXT,
-                    icon_color TEXT,
-                    time_created INTEGER NOT NULL,
-                    time_updated INTEGER NOT NULL,
-                    time_initialized INTEGER,
-                    sandboxes TEXT NOT NULL,
-                    commands TEXT
-                )""");
-
-            stmt.execute("""
-                CREATE TABLE IF NOT EXISTS session (
-                    id TEXT PRIMARY KEY,
-                    project_id TEXT NOT NULL,
-                    parent_id TEXT,
-                    slug TEXT NOT NULL,
-                    directory TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    version TEXT NOT NULL,
-                    share_url TEXT,
-                    summary_additions INTEGER,
-                    summary_deletions INTEGER,
-                    summary_files INTEGER,
-                    summary_diffs TEXT,
-                    revert TEXT,
-                    permission TEXT,
-                    time_created INTEGER NOT NULL,
-                    time_updated INTEGER NOT NULL,
-                    time_compacting INTEGER,
-                    time_archived INTEGER,
-                    workspace_id TEXT,
-                    FOREIGN KEY (project_id) REFERENCES project(id) ON DELETE CASCADE
-                )""");
-
-            stmt.execute("""
-                CREATE TABLE IF NOT EXISTS message (
-                    id TEXT PRIMARY KEY,
-                    session_id TEXT NOT NULL,
-                    time_created INTEGER NOT NULL,
-                    time_updated INTEGER NOT NULL,
-                    data TEXT NOT NULL,
-                    FOREIGN KEY (session_id) REFERENCES session(id) ON DELETE CASCADE
-                )""");
-
-            stmt.execute("""
-                CREATE TABLE IF NOT EXISTS part (
-                    id TEXT PRIMARY KEY,
-                    message_id TEXT NOT NULL,
-                    session_id TEXT NOT NULL,
-                    time_created INTEGER NOT NULL,
-                    time_updated INTEGER NOT NULL,
-                    data TEXT NOT NULL,
-                    FOREIGN KEY (message_id) REFERENCES message(id) ON DELETE CASCADE
-                )""");
-        }
-    }
-
-    // ── Session insertion ─────────────────────────────────────────────────────
-
-    /**
-     * Generates a random two-word slug (adjective-noun) for the session.
-     */
-    @NotNull
-    private static String generateSlug() {
-        String[] adjectives = {"calm", "bold", "kind", "warm", "cool", "fair", "wise", "keen"};
-        String[] nouns = {"river", "cliff", "grove", "meadow", "ridge", "trail", "haven", "crest"};
-        java.util.concurrent.ThreadLocalRandom random = java.util.concurrent.ThreadLocalRandom.current();
-        int a = random.nextInt(adjectives.length);
-        int n = random.nextInt(nouns.length);
-        return adjectives[a] + "-" + nouns[n];
-    }
-
-    private static void insertSession(
-        @NotNull Connection conn,
-        @NotNull String sessionId,
-        @NotNull String projectId,
-        @NotNull String projectDir,
-        long now) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO session (id, project_id, slug, directory, title, version, "
-                + "time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
-            ps.setString(1, sessionId);
-            ps.setString(2, projectId);
-            ps.setString(3, generateSlug());
-            ps.setString(4, projectDir);
-            ps.setString(5, IMPORTED_TITLE);
-            ps.setString(6, OPENCODE_VERSION);
-            ps.setLong(7, now);
-            ps.setLong(8, now);
-            ps.executeUpdate();
-        }
-    }
-
-    // ── OpenCode 2.x export (session_v2 schema) ──────────────────────────────
-
-    /**
-     * Returns {@code true} when the database contains the given table. Used to detect
-     * which OpenCode schema generation owns the database before writing any rows.
-     */
+    /** Returns {@code true} when the database contains the given table. */
     static boolean tableExists(@NotNull Connection conn, @NotNull String table) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")) {
@@ -641,6 +368,15 @@ public final class OpenCodeClientExporter {
         }
     }
 
+    /** A random two-word slug (adjective-noun) for the session. */
+    @NotNull
+    private static String generateSlug() {
+        String[] adjectives = {"calm", "bold", "kind", "warm", "cool", "fair", "wise", "keen"};
+        String[] nouns = {"river", "cliff", "grove", "meadow", "ridge", "trail", "haven", "crest"};
+        java.util.concurrent.ThreadLocalRandom random = java.util.concurrent.ThreadLocalRandom.current();
+        return adjectives[random.nextInt(adjectives.length)] + "-" + nouns[random.nextInt(nouns.length)];
+    }
+
     /**
      * Inserts the {@code session_v2} row. {@code directory} is normalized to forward slashes
      * because v2 compares it against its own normalized cwd form on every lookup, and
@@ -678,10 +414,9 @@ public final class OpenCodeClientExporter {
     }
 
     /**
-     * v2 message writer. Same user/assistant turn pairing as the legacy path, but each
-     * message is a single {@code session_message} row whose {@code data} carries the role
-     * payload with parts embedded in a {@code content} array. {@code seq} starts at 0 and
-     * increments once per row, matching v2's own v1-to-v2 migration.
+     * Writes one {@code session_message} row per message: each prompt is a user message, and the
+     * entries between two prompts share one assistant message, the strict user/assistant chain
+     * OpenCode expects. Parts are embedded in a {@code content} array; {@code seq} starts at 0.
      */
     private static int processEntriesV2(
         @NotNull Connection conn,
@@ -876,190 +611,5 @@ public final class OpenCodeClientExporter {
         JsonObject wrapper = new JsonObject();
         if (argsStr != null && !argsStr.isBlank()) wrapper.addProperty("raw", argsStr);
         return wrapper;
-    }
-
-    // ── Message insertion ─────────────────────────────────────────────────────
-
-    /**
-     * Parameters for a single {@link #flushMessage} insertion. Bundled into a
-     * record to keep the method signature within the 7-parameter limit (Sonar S107).
-     */
-    private record MessageInsert(
-        @NotNull String role,
-        @Nullable String agent,
-        @Nullable String model,
-        @NotNull List<JsonObject> parts,
-        long timeCreated,
-        @NotNull String projectDir,
-        @Nullable String parentMessageId
-    ) {
-    }
-
-    /**
-     * Inserts a message and its pre-built parts into the database.
-     *
-     * @return the generated message ID (for parentID linking)
-     */
-    @NotNull
-    private static String flushMessage(
-        @NotNull Connection conn,
-        @NotNull String sessionId,
-        @NotNull MessageInsert msg) throws SQLException {
-
-        String messageId = generateId("msg");
-
-        JsonObject msgData = buildMessageData(msg.role(), msg.agent(), msg.model(),
-            msg.timeCreated(), msg.projectDir(), msg.parentMessageId());
-
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO message (id, session_id, time_created, time_updated, data) "
-                + "VALUES (?, ?, ?, ?, ?)")) {
-            ps.setString(1, messageId);
-            ps.setString(2, sessionId);
-            ps.setLong(3, msg.timeCreated());
-            ps.setLong(4, msg.timeCreated());
-            ps.setString(5, GSON.toJson(msgData));
-            ps.executeUpdate();
-        }
-
-        for (JsonObject part : msg.parts()) {
-            insertPart(conn, messageId, sessionId, part, msg.timeCreated());
-        }
-
-        return messageId;
-    }
-
-    /**
-     * Builds the message-level {@code data} JSON matching OpenCode's Zod schema.
-     *
-     * <p><b>Required fields (non-optional in Zod):</b></p>
-     * <ul>
-     *   <li>User: {@code role, time.created, agent, model.providerID, model.modelID}</li>
-     *   <li>Assistant: {@code role, time.created, parentID, modelID, providerID, mode, agent,
-     *       path.cwd, path.root, cost, tokens.input, tokens.output, tokens.reasoning,
-     *       tokens.cache.read, tokens.cache.write}</li>
-     * </ul>
-     */
-    @NotNull
-    private static JsonObject buildMessageData(
-        @NotNull String role,
-        @Nullable String agent,
-        @Nullable String model,
-        long timeCreated,
-        @NotNull String projectDir,
-        @Nullable String parentMessageId) {
-
-        JsonObject data = new JsonObject();
-        data.addProperty("role", role);
-
-        String modelId = (model != null && !model.isEmpty()) ? model : IMPORTED;
-        String providerId = IMPORTED;
-        String agentName = (agent != null && !agent.isEmpty()) ? agent : DEFAULT_AGENT;
-
-        if ("user".equals(role)) {
-            JsonObject time = new JsonObject();
-            time.addProperty(FIELD_CREATED, timeCreated);
-            data.add("time", time);
-
-            data.addProperty(FIELD_AGENT, agentName);
-
-            JsonObject modelObj = new JsonObject();
-            modelObj.addProperty(FIELD_PROVIDER_ID, providerId);
-            modelObj.addProperty("modelID", modelId);
-            data.add("model", modelObj);
-        } else {
-            // assistant
-            JsonObject time = new JsonObject();
-            time.addProperty(FIELD_CREATED, timeCreated);
-            time.addProperty(COMPLETED, timeCreated);
-            data.add("time", time);
-
-            data.addProperty("parentID", parentMessageId != null ? parentMessageId : "");
-            data.addProperty("modelID", modelId);
-            data.addProperty(FIELD_PROVIDER_ID, providerId);
-            data.addProperty("mode", DEFAULT_AGENT);
-            data.addProperty(FIELD_AGENT, agentName);
-
-            JsonObject path = new JsonObject();
-            path.addProperty("cwd", projectDir);
-            path.addProperty("root", projectDir);
-            data.add("path", path);
-
-            data.addProperty("cost", 0);
-
-            JsonObject cache = new JsonObject();
-            cache.addProperty("read", 0);
-            cache.addProperty("write", 0);
-            JsonObject tokens = new JsonObject();
-            tokens.addProperty(FIELD_INPUT, 0);
-            tokens.addProperty(FIELD_OUTPUT, 0);
-            tokens.addProperty(REASONING, 0);
-            tokens.add("cache", cache);
-            data.add("tokens", tokens);
-        }
-
-        return data;
-    }
-
-    // ── Part insertion ────────────────────────────────────────────────────────
-
-    /**
-     * Inserts a single pre-built part JSON into the {@code part} table.
-     */
-    private static void insertPart(
-        @NotNull Connection conn,
-        @NotNull String messageId,
-        @NotNull String sessionId,
-        @NotNull JsonObject partData,
-        long timeCreated) throws SQLException {
-
-        String partId = generateId("prt");
-        try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) "
-                + "VALUES (?, ?, ?, ?, ?, ?)")) {
-            ps.setString(1, partId);
-            ps.setString(2, messageId);
-            ps.setString(3, sessionId);
-            ps.setLong(4, timeCreated);
-            ps.setLong(5, timeCreated);
-            ps.setString(6, GSON.toJson(partData));
-            ps.executeUpdate();
-        }
-    }
-
-    /**
-     * Builds an OpenCode "tool" part from an {@link EntryData.ToolCall}.
-     * OpenCode Zod schema expects: type="tool", callID, tool, state{status, input, output, title, metadata, time}.
-     */
-    @NotNull
-    private static JsonObject buildToolInvocationPart(@NotNull EntryData.ToolCall toolCall, long timeMs) {
-        JsonObject result = new JsonObject();
-        result.addProperty("type", "tool");
-        result.addProperty("callID", toolCall.getEntryId());
-        result.addProperty("tool", ExportUtils.exportMcpToolName(toolCall, ExportUtils.OPENCODE_MCP_PREFIX));
-
-        boolean completed = toolCall.getResult() != null;
-
-        JsonObject stateObj = new JsonObject();
-        stateObj.addProperty(FIELD_STATUS, completed ? COMPLETED : "running");
-
-        // OpenCode Zod schema requires input: z.record(z.string(), z.any()) — must be a JSON object.
-        stateObj.add(FIELD_INPUT, parseToolInput(toolCall.getArguments()));
-
-        if (completed) {
-            stateObj.addProperty(FIELD_OUTPUT, toolCall.getResult());
-            stateObj.addProperty("title", "");
-            stateObj.add("metadata", new JsonObject());
-        }
-
-        JsonObject time = new JsonObject();
-        time.addProperty("start", timeMs);
-        if (completed) {
-            time.addProperty("end", timeMs);
-        }
-        stateObj.add("time", time);
-
-        result.add("state", stateObj);
-        return result;
     }
 }

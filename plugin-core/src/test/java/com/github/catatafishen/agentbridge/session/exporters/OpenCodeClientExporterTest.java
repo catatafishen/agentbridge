@@ -11,16 +11,13 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,37 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests for static utility methods in {@link OpenCodeClientExporter}.
- * Covers SHA-1 hashing, slug generation, ID generation, and budget trimming.
+ * Covers slug and ID generation, budget trimming, the payloads and the export itself.
  */
 class OpenCodeClientExporterTest {
-
-    // ── sha1Hex ──────────────────────────────────────────────────────────────
-
-    @Test
-    void sha1Hex_producesCorrectHash() throws Exception {
-        // Verify against known SHA-1 hash of "hello"
-        String expected = HexFormat.of().formatHex(
-            MessageDigest.getInstance("SHA-1").digest("hello".getBytes(StandardCharsets.UTF_8))
-        );
-        assertEquals(expected, invokeSha1Hex("hello"));
-    }
-
-    @Test
-    void sha1Hex_produces40CharHex() throws Exception {
-        String hash = invokeSha1Hex("/home/user/project");
-        assertEquals(40, hash.length());
-        assertTrue(hash.matches("[0-9a-f]+"));
-    }
-
-    @Test
-    void sha1Hex_isDeterministic() throws Exception {
-        assertEquals(invokeSha1Hex("same input"), invokeSha1Hex("same input"));
-    }
-
-    @Test
-    void sha1Hex_differentInputsDifferentHashes() throws Exception {
-        assertNotEquals(invokeSha1Hex("path/a"), invokeSha1Hex("path/b"));
-    }
 
     // ── generateSlug ─────────────────────────────────────────────────────────
 
@@ -181,155 +150,6 @@ class OpenCodeClientExporterTest {
     void trimEntriesToBudget_handlesEmptyList() throws Exception {
         List<EntryData> result = invokeTrimEntriesToBudget(List.of(), 100);
         assertTrue(result.isEmpty());
-    }
-
-    // ── buildMessageData ───────────────────────────────────────────────────
-
-    @Test
-    void buildMessageData_userRole_hasTimeAgentModel() throws Exception {
-        JsonObject data = invokeBuildMessageData("user", "coder", "gpt-4", 1000L, "/proj", null);
-        assertEquals("user", data.get("role").getAsString());
-        assertEquals(1000L, data.getAsJsonObject("time").get("created").getAsLong());
-        assertEquals("coder", data.get("agent").getAsString());
-        JsonObject model = data.getAsJsonObject("model");
-        assertEquals("imported", model.get("providerID").getAsString());
-        assertEquals("gpt-4", model.get("modelID").getAsString());
-        // user role should NOT have parentID, tokens, cost, path
-        assertFalse(data.has("parentID"));
-        assertFalse(data.has("tokens"));
-        assertFalse(data.has("cost"));
-        assertFalse(data.has("path"));
-    }
-
-    @Test
-    void buildMessageData_assistantRole_hasParentIdTokensPathCost() throws Exception {
-        JsonObject data = invokeBuildMessageData("assistant", "coder", "gpt-4", 2000L, "/proj", "msg_parent");
-        assertEquals("assistant", data.get("role").getAsString());
-        assertEquals("msg_parent", data.get("parentID").getAsString());
-        assertEquals("gpt-4", data.get("modelID").getAsString());
-        assertEquals("imported", data.get("providerID").getAsString());
-        assertEquals("build", data.get("mode").getAsString());
-        assertEquals("coder", data.get("agent").getAsString());
-        // path
-        JsonObject path = data.getAsJsonObject("path");
-        assertEquals("/proj", path.get("cwd").getAsString());
-        assertEquals("/proj", path.get("root").getAsString());
-        // cost & tokens
-        assertEquals(0, data.get("cost").getAsInt());
-        JsonObject tokens = data.getAsJsonObject("tokens");
-        assertEquals(0, tokens.get("input").getAsInt());
-        assertEquals(0, tokens.get("output").getAsInt());
-        assertEquals(0, tokens.get("reasoning").getAsInt());
-        JsonObject cache = tokens.getAsJsonObject("cache");
-        assertEquals(0, cache.get("read").getAsInt());
-        assertEquals(0, cache.get("write").getAsInt());
-        // time
-        JsonObject time = data.getAsJsonObject("time");
-        assertEquals(2000L, time.get("created").getAsLong());
-        assertEquals(2000L, time.get("completed").getAsLong());
-        // assistant should NOT have model object
-        assertFalse(data.has("model"));
-    }
-
-    @Test
-    void buildMessageData_nullAgent_defaultsToBuild() throws Exception {
-        JsonObject data = invokeBuildMessageData("user", null, null, 1L, "/p", null);
-        assertEquals("build", data.get("agent").getAsString());
-        assertEquals("imported", data.getAsJsonObject("model").get("modelID").getAsString());
-    }
-
-    @Test
-    void buildMessageData_emptyAgentAndModel_defaultsToBuildAndImported() throws Exception {
-        JsonObject data = invokeBuildMessageData("assistant", "", "", 1L, "/p", null);
-        assertEquals("build", data.get("agent").getAsString());
-        assertEquals("imported", data.get("modelID").getAsString());
-        assertEquals("imported", data.get("providerID").getAsString());
-    }
-
-    // ── buildToolInvocationPart ──────────────────────────────────────────────
-
-    @Test
-    void buildToolInvocationPart_completedToolCall_statusCompleted() throws Exception {
-        EntryData.ToolCall tc = new EntryData.ToolCall("read_file");
-        tc.setResult("file contents here");
-        JsonObject part = invokeBuildToolInvocationPart(tc, 5000L);
-        assertEquals("tool", part.get("type").getAsString());
-        assertEquals("read_file", part.get("tool").getAsString());
-        JsonObject state = part.getAsJsonObject("state");
-        assertEquals("completed", state.get("status").getAsString());
-        assertEquals("file contents here", state.get("output").getAsString());
-        assertTrue(state.has("title"));
-        assertTrue(state.has("metadata"));
-        JsonObject time = state.getAsJsonObject("time");
-        assertEquals(5000L, time.get("start").getAsLong());
-        assertEquals(5000L, time.get("end").getAsLong());
-    }
-
-    @Test
-    void buildToolInvocationPart_agentBridgeToolUsesOpenCodeMcpNamespace() throws Exception {
-        EntryData.ToolCall tc = new EntryData.ToolCall("Viewing project settings");
-        tc.setPluginTool("read_file");
-        tc.setResult("file contents here");
-
-        JsonObject part = invokeBuildToolInvocationPart(tc, 5000L);
-
-        assertEquals("agentbridge_read_file", part.get("tool").getAsString());
-    }
-
-    @Test
-    void buildToolInvocationPart_runningToolCall_statusRunning() throws Exception {
-        EntryData.ToolCall tc = new EntryData.ToolCall("bash");
-        // result is null by default → running
-        JsonObject part = invokeBuildToolInvocationPart(tc, 3000L);
-        JsonObject state = part.getAsJsonObject("state");
-        assertEquals("running", state.get("status").getAsString());
-        assertFalse(state.has("output"));
-        assertFalse(state.has("title"));
-        assertFalse(state.has("metadata"));
-        JsonObject time = state.getAsJsonObject("time");
-        assertEquals(3000L, time.get("start").getAsLong());
-        assertFalse(time.has("end"));
-    }
-
-    @Test
-    void buildToolInvocationPart_jsonArgs_parsedAsInputObject() throws Exception {
-        EntryData.ToolCall tc = new EntryData.ToolCall("edit_text", "{\"path\":\"a.txt\",\"old\":\"x\"}");
-        tc.setResult("ok");
-        JsonObject part = invokeBuildToolInvocationPart(tc, 1L);
-        JsonObject state = part.getAsJsonObject("state");
-        JsonObject input = state.getAsJsonObject("input");
-        assertEquals("a.txt", input.get("path").getAsString());
-        assertEquals("x", input.get("old").getAsString());
-    }
-
-    @Test
-    void buildToolInvocationPart_nonJsonArgs_wrappedInRaw() throws Exception {
-        EntryData.ToolCall tc = new EntryData.ToolCall("bash", "not valid json");
-        tc.setResult("done");
-        JsonObject part = invokeBuildToolInvocationPart(tc, 1L);
-        JsonObject state = part.getAsJsonObject("state");
-        JsonObject input = state.getAsJsonObject("input");
-        assertEquals("not valid json", input.get("raw").getAsString());
-    }
-
-    @Test
-    void buildToolInvocationPart_nullArgs_emptyObject() throws Exception {
-        EntryData.ToolCall tc = new EntryData.ToolCall("read_file", null);
-        tc.setResult("ok");
-        JsonObject part = invokeBuildToolInvocationPart(tc, 1L);
-        JsonObject state = part.getAsJsonObject("state");
-        JsonObject input = state.getAsJsonObject("input");
-        assertEquals(0, input.size(), "null args should produce empty input object");
-    }
-
-    @Test
-    void buildToolInvocationPart_emptyArgs_emptyObject() throws Exception {
-        EntryData.ToolCall tc = new EntryData.ToolCall("read_file", "   ");
-        tc.setResult("ok");
-        JsonObject part = invokeBuildToolInvocationPart(tc, 1L);
-        JsonObject state = part.getAsJsonObject("state");
-        JsonObject input = state.getAsJsonObject("input");
-        assertEquals(0, input.size(), "blank args should produce empty input object");
     }
 
     // ── hasExportableEntries ─────────────────────────────────────────────────
@@ -614,6 +434,17 @@ class OpenCodeClientExporterTest {
         assertFalse(content.getAsJsonObject("time").has("completed"));
     }
 
+    @Test
+    void buildV2ToolContent_agentBridgeToolUsesOpenCodeMcpNamespace() {
+        EntryData.ToolCall tc = new EntryData.ToolCall("Viewing project settings");
+        tc.setPluginTool("read_file");
+        tc.setResult("file contents here");
+
+        JsonObject content = OpenCodeClientExporter.buildV2ToolContent(tc, 5000L);
+
+        assertEquals("agentbridge_read_file", content.get("name").getAsString());
+    }
+
     // ── parseToolInput ───────────────────────────────────────────────────────
 
     @Test
@@ -777,62 +608,6 @@ class OpenCodeClientExporterTest {
     }
 
     @Test
-    void exportSession_legacySchema_stillUsesLegacyTables() throws Exception {
-        Path dir = Files.createTempDirectory("oc-v1-export-test");
-        Path dbPath = dir.resolve("opencode.db");
-        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
-             Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, "
-                + "slug TEXT NOT NULL, directory TEXT NOT NULL, title TEXT NOT NULL, version TEXT NOT NULL, "
-                + "share_url TEXT, summary_additions INTEGER, summary_deletions INTEGER, summary_files INTEGER, "
-                + "summary_diffs TEXT, revert TEXT, permission TEXT, time_created INTEGER NOT NULL, "
-                + "time_updated INTEGER NOT NULL, time_compacting INTEGER, time_archived INTEGER, workspace_id TEXT)");
-        }
-
-        List<EntryData> entries = new ArrayList<>();
-        entries.add(new EntryData.Prompt("q"));
-        entries.add(new EntryData.Text("a"));
-
-        String sessionId = OpenCodeClientExporter.exportSession(entries, dbPath, dir.toString(), 0);
-
-        assertNotNull(sessionId);
-        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT count(*) FROM session WHERE id = '" + sessionId + "'")) {
-            assertEquals(1, rs.getInt(1), "legacy path must keep writing the legacy session table");
-        }
-    }
-
-    @Test
-    void legacySchemaExportGivesABackgroundSubAgentsReport(@TempDir Path dir) throws Exception {
-        Path dbPath = dir.resolve("opencode.db");
-        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
-             Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, "
-                + "slug TEXT NOT NULL, directory TEXT NOT NULL, title TEXT NOT NULL, version TEXT NOT NULL, "
-                + "share_url TEXT, summary_additions INTEGER, summary_deletions INTEGER, summary_files INTEGER, "
-                + "summary_diffs TEXT, revert TEXT, permission TEXT, time_created INTEGER NOT NULL, "
-                + "time_updated INTEGER NOT NULL, time_compacting INTEGER, time_archived INTEGER, workspace_id TEXT)");
-        }
-
-        String sessionId = OpenCodeClientExporter.exportSession(
-            List.of(new EntryData.Prompt("review it"), SubAgentReportTest.finishedInBackground()),
-            dbPath, dir.toString(), 0);
-
-        assertNotNull(sessionId);
-        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
-             java.sql.PreparedStatement ps = conn.prepareStatement(
-                 "SELECT data FROM part WHERE session_id = ? AND data LIKE '%Subagent%'")) {
-            ps.setString(1, sessionId);
-            try (ResultSet rs = ps.executeQuery()) {
-                assertTrue(rs.next(), "the sub-agent must be exported as a part");
-                String text = JsonParser.parseString(rs.getString(1)).getAsJsonObject().get("text").getAsString();
-                assertEquals(SubAgentReportTest.EXPORTED, text);
-            }
-        }
-    }
-
-    @Test
     void v2SchemaExportGivesABackgroundSubAgentsReport(@TempDir Path dir) throws Exception {
         Path dbPath = dir.resolve("opencode.db");
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath)) {
@@ -860,19 +635,36 @@ class OpenCodeClientExporterTest {
     }
 
     @Test
-    void exportSession_uninitializedDatabase_skipsExport() throws Exception {
-        Path dir = Files.createTempDirectory("oc-fresh-export-test");
+    void exportSession_missingDatabase_skipsWithoutCreatingIt(@TempDir Path dir) {
         Path dbPath = dir.resolve("opencode.db");
 
         String sessionId = OpenCodeClientExporter.exportSession(
             List.of(new EntryData.Prompt("q"), new EntryData.Text("a")), dbPath, dir.toString(), 0);
 
         assertNull(sessionId);
+        assertFalse(Files.exists(dbPath), "the export must not create OpenCode's database");
+    }
+
+    @Test
+    void exportSession_databaseWithoutSessionV2_isLeftAlone(@TempDir Path dir) throws Exception {
+        Path dbPath = dir.resolve("opencode.db");
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(
-                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('session', 'session_v2')")) {
-            assertEquals(0, rs.getInt(1), "no schema may be fabricated into an uninitialized database");
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE session (id TEXT PRIMARY KEY)");
+        }
+
+        String sessionId = OpenCodeClientExporter.exportSession(
+            List.of(new EntryData.Prompt("q"), new EntryData.Text("a")), dbPath, dir.toString(), 0);
+
+        assertNull(sessionId);
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+             Statement stmt = conn.createStatement()) {
+            try (ResultSet tables = stmt.executeQuery("SELECT count(*) FROM sqlite_master WHERE type = 'table'")) {
+                assertEquals(1, tables.getInt(1), "no table may be added to a database OpenCode 2 has not set up");
+            }
+            try (ResultSet rows = stmt.executeQuery("SELECT count(*) FROM session")) {
+                assertEquals(0, rows.getInt(1));
+            }
         }
     }
 
@@ -921,12 +713,6 @@ class OpenCodeClientExporterTest {
 
     // ── Reflection helpers ───────────────────────────────────────────────────
 
-    private static String invokeSha1Hex(String input) throws Exception {
-        Method m = OpenCodeClientExporter.class.getDeclaredMethod("sha1Hex", String.class);
-        m.setAccessible(true);
-        return (String) m.invoke(null, input);
-    }
-
     private static String invokeGenerateSlug() throws Exception {
         Method m = OpenCodeClientExporter.class.getDeclaredMethod("generateSlug");
         m.setAccessible(true);
@@ -944,22 +730,6 @@ class OpenCodeClientExporterTest {
         Method m = OpenCodeClientExporter.class.getDeclaredMethod("trimEntriesToBudget", List.class, int.class);
         m.setAccessible(true);
         return (List<EntryData>) m.invoke(null, entries, maxChars);
-    }
-
-    private static JsonObject invokeBuildMessageData(
-        String role, String agent, String model, long timeCreated, String projectDir, String parentMessageId)
-        throws Exception {
-        Method m = OpenCodeClientExporter.class.getDeclaredMethod(
-            "buildMessageData", String.class, String.class, String.class, long.class, String.class, String.class);
-        m.setAccessible(true);
-        return (JsonObject) m.invoke(null, role, agent, model, timeCreated, projectDir, parentMessageId);
-    }
-
-    private static JsonObject invokeBuildToolInvocationPart(EntryData.ToolCall toolCall, long timeMs) throws Exception {
-        Method m = OpenCodeClientExporter.class.getDeclaredMethod(
-            "buildToolInvocationPart", EntryData.ToolCall.class, long.class);
-        m.setAccessible(true);
-        return (JsonObject) m.invoke(null, toolCall, timeMs);
     }
 
     private static boolean invokeHasExportableEntries(List<EntryData> entries) throws Exception {
