@@ -4,8 +4,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.io.IOException;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class OpenCodeVersionProbeTest {
 
@@ -31,10 +34,10 @@ class OpenCodeVersionProbeTest {
     }
 
     @Test
-    void aVersionFoundByTheProbeIsClassifiedByTheClientGate() {
-        // The probe strips a leading "v", which KiroClient.parseVersion (behind isOpenCodeV2OrLater)
-        // would reject and silently treat as 2.x.
-        assertEquals(false, OpenCodeClient.isOpenCodeV2OrLater(OpenCodeVersionProbe.parseVersionOutput("v1.19.0")));
-        assertEquals(true, OpenCodeClient.isOpenCodeV2OrLater(OpenCodeVersionProbe.parseVersionOutput("v2.0.27")));
+    void aVPrefixedOpencode1IsStillRefused() {
+        // KiroClient.parseVersion, behind the client's gate, rejects a leading "v"; the probe strips it.
+        String version = OpenCodeVersionProbe.parseVersionOutput("v1.19.0");
+
+        assertThrows(IOException.class, () -> OpenCodeClient.requireSupportedVersion(version));
     }
 }

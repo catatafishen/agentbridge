@@ -13,11 +13,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Finds out which OpenCode version is installed before the agent is launched.
- * <p>
- * The version OpenCode reports in the ACP {@code initialize} response arrives too late for decisions
- * about the launch command itself, such as whether {@code opencode acp} accepts {@code --port}
- * (1.x does, 2.x exits on it).
+ * Finds out which OpenCode version is installed before the agent is launched, so an unsupported one is
+ * refused before it is given a launch config it does not understand.
  */
 final class OpenCodeVersionProbe {
 
