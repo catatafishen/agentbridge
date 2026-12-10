@@ -5,7 +5,6 @@ import com.github.catatafishen.agentbridge.bridge.MessageFormatter
 import com.github.catatafishen.agentbridge.bridge.NudgeSource
 import com.github.catatafishen.agentbridge.bridge.PermissionResponse
 import com.github.catatafishen.agentbridge.client.acp.AcpClient
-import com.github.catatafishen.agentbridge.client.acp.OpenCodeTaskOutput
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionChatView
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat
 import com.github.catatafishen.agentbridge.psi.review.EditApprovalDiffTabs
@@ -1497,11 +1496,8 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         id: String, status: String, result: String?,
         description: String?, autoDenied: Boolean, denialReason: String?
     ) {
-        // OpenCode wraps the subagent's answer in <task id="…">; show only the answer.
-        val answer = OpenCodeTaskOutput.parse(result)?.body() ?: result
-
         // The chip's popup shows the answer as its output, never a background sub-agent's status note.
-        val output = answer?.takeIf { it.isNotBlank() && !BackgroundSubAgentNotes.isNote(it) }
+        val output = result?.takeIf { it.isNotBlank() && !BackgroundSubAgentNotes.isNote(it) }
         updateToolCall(
             id, status,
             ChatPanelApi.ToolCallUpdate(
@@ -1520,7 +1516,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         // Show the result text in the sub-agent's indented section. A nested session shows its state in its header,
         // so without an answer it has nothing more to say: a line that only repeats the state would cost room.
         val resultText = when {
-            !answer.isNullOrBlank() -> answer
+            !result.isNullOrBlank() -> result
             section.nested -> null
             status == "completed" || status == "complete" -> "\u2713 Completed"
             else -> "\u2716 Failed"

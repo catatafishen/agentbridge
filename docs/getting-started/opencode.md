@@ -11,14 +11,15 @@ many model providers, so you keep your choice of model.
 - OpenCode sees IDE errors, warnings and inspection results after edits.
   See [How IDE feedback reaches the agent](../concepts/ide-feedback-loop.md).
 - Builds, tests, run configurations and Git run through the IDE.
-- AgentBridge supplies OpenCode agent definitions: `ide-general` (most IntelliJ tools) and `intellij-explore`
-  (read-only exploration).
+- OpenCode's `explore` sub-agent searches the code with the IDE's read-only tools.
 
 ## Install
 
 1. In your IDE open **Settings → Plugins → Marketplace**, search for **AgentBridge**, install it and restart.
    Requires a JetBrains IDE 2025.3 or newer.
-2. Install OpenCode and configure a provider from a terminal: `opencode auth login`.
+2. Install OpenCode 2.0 or newer (`npm i -g @opencode/cli`, or see [opencode.ai](https://opencode.ai)) and configure
+   a provider from a terminal: `opencode auth login`. OpenCode 1 moves to 2 with `opencode upgrade --major`; a plain
+   `opencode upgrade` stays on 1.x.
 
 ## Use it
 

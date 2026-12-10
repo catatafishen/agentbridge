@@ -35,58 +35,38 @@ System prompt goes here...
 
 ## OpenCode
 
-**Location**: `.opencode/agent/*.md` or JSON config via `OPENCODE_CONFIG_CONTENT`  
-**Format**: YAML frontmatter with `permission:` object (recommended) or deprecated `tools:` object
+**Version**: OpenCode 2.0 or newer; AgentBridge refuses to start OpenCode 1.
 
-### Recommended Format (permission-based)
+**Location**: `.opencode/agents/*.md` (or `agent/`, `mode/`, `modes/`) in the project or in `~/.config/opencode/`,
+or the `agents` key of `opencode.json`. OpenCode reads these itself; AgentBridge does not scan them.
+
+**Format**: YAML frontmatter with a `permissions:` list of rules. The OpenCode 1 `permission:` map is still accepted
+and converted by OpenCode.
 
 ```yaml
 ---
-name: explore
 description: "Fast codebase explorer"
 mode: subagent
-model: claude-haiku-4.5
-permission:
-  "*": deny              # Deny all tools by default
-  grep: allow
-  glob: allow
-  list: allow
-  read: allow
+permissions:
+  - { action: "*", resource: "*", effect: deny }
+  - { action: agentbridge_read_file, resource: "*", effect: allow }
 ---
 
 System prompt goes here...
 ```
 
-### Deprecated Format (tools object)
+Rules are last-match-wins. An agent's own rules come after the global ones, so an agent can allow again a tool that
+AgentBridge denies globally. AgentBridge tools are named `agentbridge_<tool>`.
 
-```yaml
----
-name: triage
-mode: primary
-model: opencode/minimax-m2.5
-tools:
-  "*": false              # Deny all tools (wildcard)
-  "github-triage": true   # Allow specific tool
----
+**What AgentBridge sends** (in `OPENCODE_CONFIG_CONTENT`, read after the user's config):
 
-System prompt goes here...
-```
+- Global rules that deny OpenCode's own `read`, `edit`, `glob`, `grep`, `shell`, `websearch`, `webfetch` and
+  `question` tools, because they bypass the IDE.
+- Its MCP server.
+- An `explore` sub-agent that replaces OpenCode's own: OpenCode's `explore` works only through the tools denied above.
+  Its prompt is `agents/opencode/explore-prompt.md`, and it may use only AgentBridge's read-only tools.
 
-**Key Differences from Copilot**:
-
-- Uses **object format** (`{"tool": true/false}`) instead of array
-- Supports **wildcard deny** (`"*": false` or `"*": "deny"`)
-- Prefers `permission:` field over deprecated `tools:` field
-- Permission values: `"allow"`, `"deny"`, `"ask"`
-
-**Bundled Agents**:
-
-- `ide-general` — general-purpose agent with most IntelliJ tools enabled (default)
-- `intellij-explore` — read-only exploration agent with code intelligence
-
-Injected via `OPENCODE_CONFIG_CONTENT` JSON config (not `.md` files).
-
-**Status**: ✅ Working (permission config + agent definitions fully supported)
+**Status**: ✅ Working
 
 ## Junie CLI
 
@@ -154,7 +134,7 @@ plugin launches Hermes without a TTY for hook prompts)
 | Agent    | MCP Tool Prefix    | Agent Definition Support          | Tool Filtering Format                                      | Permission Requests     | Bundled Agents                      | Status                     |
 |----------|--------------------|-----------------------------------|------------------------------------------------------------|-------------------------|-------------------------------------|----------------------------|
 | Copilot  | `agentbridge-`     | ✅ `~/.copilot/agents/*.md`       | YAML array: `tools: [tool1, tool2]`                        | ✅ For write tools      | 2 (intellij-explore, intellij-task) | Working (filtering broken) |
-| OpenCode | `agentbridge_`     | ✅ `.opencode/agent/*.md` or JSON | YAML object: `permission: {"*": "deny", "tool1": "allow"}` | ✅ Yes                  | 2 (ide-general, intellij-explore)   | ✅ Working                 |
+| OpenCode | `agentbridge_`     | ✅ `.opencode/agents/*.md` or JSON | YAML list: `permissions: [{action, resource, effect}]`     | ✅ Yes                  | 1 (explore, replaces OpenCode's)    | ✅ Working (2.0+)          |
 | Junie    | `agentbridge-`     | ❌ No support                     | N/A                                                        | ❌ No (auto-executes)   | 0                                   | Prompt workaround only     |
 | Kiro     | `@agentbridge/`    | ✅ `.agent-work/.kiro/agents/`    | JSON: `allowedTools: ["tool1"]`                            | ⚠️ Hangs on prompts     | 1 (intellij-agent)                  | ⚠️ Experimental (hangs)    |
 | Hermes   | `mcp_agentbridge_` | ❌ No ACP-side definitions        | N/A (gating via `~/.hermes/config.yaml` toolsets/skills)   | ✅ Via `--accept-hooks` | 0 (sub-agents via `delegate_task`)  | ✅ Working                 |
