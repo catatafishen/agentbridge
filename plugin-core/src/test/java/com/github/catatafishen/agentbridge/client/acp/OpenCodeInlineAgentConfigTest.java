@@ -83,15 +83,11 @@ class OpenCodeInlineAgentConfigTest {
         assertNull(effectOf(rules, "read"));
         assertNull(effectOf(rules, "bash_mcp"));
 
-        // ConfigAgent.Info.system is a plain string carrying the bundled
-        // explore prompt, with its frontmatter stripped.
+        // ConfigAgent.Info.system is a plain string carrying the bundled explore prompt.
         assertTrue(explore.get("system").isJsonPrimitive(),
             "system must be a string, got: " + explore.get("system"));
         String prompt = explore.get("system").getAsString();
-        assertFalse(prompt.startsWith("---"), "frontmatter must be stripped, got: "
-            + prompt.substring(0, Math.min(40, prompt.length())));
-        assertTrue(prompt.contains("read-only"), "bundled explore prompt expected");
-        assertFalse(prompt.contains("model:"), "the file's model pin must not leak into the prompt");
+        assertTrue(prompt.startsWith("You are a fast, read-only code explorer"), "bundled explore prompt expected");
     }
 
     /** Effect of the LAST rule matching the action (rules are an ordered list). */
@@ -159,33 +155,5 @@ class OpenCodeInlineAgentConfigTest {
     void withoutMcpPortThereIsNoMcpEvenWithCodeModeOff() {
         Map<String, String> env = OpenCodeClient.buildInitConfig(0, () -> false);
         assertFalse(JsonParser.parseString(env.get("OPENCODE_CONFIG_CONTENT")).getAsJsonObject().has("mcp"));
-    }
-
-    @Test
-    void stripFrontmatterRemovesFenceAndKeepsBody() {
-        String prompt = OpenCodeClient.stripFrontmatter(
-            "---\nname: explore\nmodel: pinned\n---\n\nYou are a read-only explorer.\n");
-        assertEquals("You are a read-only explorer.", prompt);
-    }
-
-    @Test
-    void stripFrontmatterUnclosedFenceFailsSafe() {
-        assertNull(OpenCodeClient.stripFrontmatter("---\nname: explore\nmodel: pinned\n"),
-            "an unclosed frontmatter fence must yield no prompt (no inline agent)");
-    }
-
-    @Test
-    void stripFrontmatterKeepsBodyHorizontalRules() {
-        // A '---' line in the BODY (markdown horizontal rule) must survive; only a
-        // line before the closing fence ends the frontmatter.
-        String prompt = OpenCodeClient.stripFrontmatter(
-            "---\nname: explore\n---\nIntro\n\n---\n\nAfter the rule\n");
-        assertEquals("Intro\n\n---\n\nAfter the rule", prompt);
-    }
-
-    @Test
-    void stripFrontmatterWithoutFrontmatterIsTrimmed() {
-        assertEquals("Just a prompt", OpenCodeClient.stripFrontmatter("  Just a prompt  "));
-        assertNull(OpenCodeClient.stripFrontmatter("   "), "blank content yields no prompt");
     }
 }

@@ -28,7 +28,6 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +48,7 @@ import java.util.function.BooleanSupplier;
 public final class OpenCodeClient extends AcpClient {
 
     private static final Logger LOG = Logger.getInstance(OpenCodeClient.class);
+    private static final String EXPLORE_PROMPT_RESOURCE = "/agents/opencode/explore-prompt.md";
     private static final String AGENT_ID = "opencode";
     private static final String BUILD_AGENT = "build";
     private static final String PLAN_AGENT = "plan";
@@ -435,8 +435,7 @@ public final class OpenCodeClient extends AcpClient {
      * {@code execute}, and the bundled explore prompt as {@code system}. No {@code model} key —
      * the subagent inherits the session model.
      *
-     * @return the agent object, or null when the bundled prompt resource cannot be loaded (in
-     * which case the config stays as before — the agent simply is not defined inline)
+     * @return the agent object, or null when the bundled prompt cannot be loaded
      */
     private static @Nullable JsonObject inlineExploreAgent() {
         String prompt = bundledExplorePrompt();
@@ -476,51 +475,19 @@ public final class OpenCodeClient extends AcpClient {
         return rule;
     }
 
-    /**
-     * The markdown body (frontmatter stripped) of the bundled
-     * {@code agents/opencode/ide-explore.md} prompt.
-     */
+    /** The bundled {@code agents/opencode/explore-prompt.md}, or null when it cannot be read. */
     private static @Nullable String bundledExplorePrompt() {
-        try (InputStream in = OpenCodeClient.class.getResourceAsStream("/agents/opencode/ide-explore.md")) {
+        try (InputStream in = OpenCodeClient.class.getResourceAsStream(EXPLORE_PROMPT_RESOURCE)) {
             if (in == null) {
+                LOG.warn("Bundled resource " + EXPLORE_PROMPT_RESOURCE + " is missing; explore keeps OpenCode's own definition");
                 return null;
             }
-            String content = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            return stripFrontmatter(content);
+            String prompt = new String(in.readAllBytes(), StandardCharsets.UTF_8).strip();
+            return prompt.isEmpty() ? null : prompt;
         } catch (IOException e) {
+            LOG.warn("Could not read " + EXPLORE_PROMPT_RESOURCE + "; explore keeps OpenCode's own definition", e);
             return null;
         }
-    }
-
-    /**
-     * Strips v1-style YAML frontmatter from a bundled agent prompt: the v2 inline
-     * definition carries its own metadata, so the file's frontmatter (permission map,
-     * model pin) must not leak into the system prompt. The closing fence is located by
-     * scanning for a line whose trimmed content is {@code ---} (lenient about
-     * indentation and trailing whitespace); an {@code indexOf} search would
-     * cut at a {@code ---} inside a multi-line YAML value and leak the rest of the
-     * frontmatter into the prompt. Returns null when the content is unusable (an
-     * unclosed frontmatter fence, or nothing left after stripping). Package-private
-     * for unit testing.
-     */
-    static @Nullable String stripFrontmatter(String content) {
-        String body = content;
-        if (content.startsWith("---")) {
-            String[] lines = content.split("\n", -1);
-            int fence = -1;
-            for (int i = 1; i < lines.length; i++) {
-                if (lines[i].trim().equals("---")) {
-                    fence = i;
-                    break;
-                }
-            }
-            if (fence < 0) {
-                return null;
-            }
-            body = String.join("\n", Arrays.asList(lines).subList(fence + 1, lines.length));
-        }
-        String prompt = body.strip();
-        return prompt.isEmpty() ? null : prompt;
     }
 
     private static JsonArray permissionDenyRules() {

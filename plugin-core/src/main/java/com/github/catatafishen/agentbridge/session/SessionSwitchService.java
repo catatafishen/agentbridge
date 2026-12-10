@@ -59,7 +59,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>Junie — writes to {@code ~/.junie/sessions/<uuid>/} + sets resumeSessionId</li>
  *   <li>Codex — writes rollout JSONL + updates codex.db + sets codexThreadId</li>
  *   <li>Copilot CLI — writes to {@code ~/.copilot/session-state/<uuid>/events.jsonl} + sets resumeSessionId</li>
- *   <li>OpenCode — writes to {@code opencode.db} (session/message/part tables)</li>
+ *   <li>OpenCode — writes to {@code opencode.db} ({@code session_v2}/{@code session_message} tables)</li>
  * </ul>
  */
 @Service(Service.Level.PROJECT)
