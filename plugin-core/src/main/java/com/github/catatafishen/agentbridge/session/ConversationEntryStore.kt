@@ -223,6 +223,14 @@ class ConversationEntryStore {
             true
         }
 
+    fun isSubAgent(id: String): Boolean = synchronized(lock) { id in _subAgentEntries }
+
+    /** Whether [id] is a sub-agent that has not ended yet. */
+    fun isRunningSubAgent(id: String): Boolean = synchronized(lock) {
+        val entry = _subAgentEntries[id] ?: return@synchronized false
+        entry.status == null || entry.status == MessageFormatter.ChipStatus.RUNNING
+    }
+
     fun updateSubAgentResult(
         id: String,
         status: String,
@@ -267,6 +275,8 @@ class ConversationEntryStore {
 
     fun updateSubAgentToolCall(toolId: String, change: SubAgentTranscripts.ToolCallChange): Boolean =
         synchronized(lock) { subAgentTranscripts.updateToolCall(toolId, change) }
+
+    fun subAgentOfToolCall(toolId: String): String? = synchronized(lock) { subAgentTranscripts.ownerOf(toolId) }
 
     /**
      * Attaches what was recorded of the sub-agent's stream to its entry, so it is persisted with it.

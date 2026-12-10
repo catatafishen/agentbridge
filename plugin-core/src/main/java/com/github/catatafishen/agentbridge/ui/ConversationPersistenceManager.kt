@@ -6,6 +6,7 @@ import com.github.catatafishen.agentbridge.memory.mining.MiningTracker
 import com.github.catatafishen.agentbridge.memory.mining.TurnMiner
 import com.github.catatafishen.agentbridge.session.ConversationEntryStore
 import com.github.catatafishen.agentbridge.session.db.ConversationService
+import com.github.catatafishen.agentbridge.session.db.SessionTotals
 import com.github.catatafishen.agentbridge.session.migration.V1ToV2Migrator
 import com.github.catatafishen.agentbridge.settings.ChatHistorySettings
 import com.intellij.openapi.application.ApplicationManager
@@ -184,14 +185,15 @@ class ConversationPersistenceManager(
             val result = conversationStore.loadRecentEntries(project.basePath)
             val entries = result?.entries() ?: emptyList()
             val hasMoreOnDisk = result?.hasMoreOnDisk() ?: false
+            val sessionTotals = result?.sessionTotals()
             ApplicationManager.getApplication().invokeLater {
-                restoreEntries(entries, hasMoreOnDisk)
+                restoreEntries(entries, hasMoreOnDisk, sessionTotals)
                 onComplete()
             }
         }
     }
 
-    private fun restoreEntries(entries: List<EntryData>, hasMoreOnDisk: Boolean) {
+    private fun restoreEntries(entries: List<EntryData>, hasMoreOnDisk: Boolean, sessionTotals: SessionTotals?) {
         if (entries.isEmpty()) return
         val cb = callbacks ?: return
         val histSettings = ChatHistorySettings.getInstance(project)
@@ -201,7 +203,7 @@ class ConversationPersistenceManager(
             conversationReplayer.totalPromptCount()
         )
         showDeferredRestoreCount()
-        restoreTurnStats(entries.filterIsInstance<EntryData.TurnStats>())
+        restoreTurnStats(entries.filterIsInstance<EntryData.TurnStats>().lastOrNull(), sessionTotals)
         synchronized(persistenceLock) {
             persistedEntryIds.clear()
             queuedEntryIds.clear()
@@ -214,31 +216,39 @@ class ConversationPersistenceManager(
         if (deferred > 0) callbacks?.showLoadMore(deferred)
     }
 
-    private fun restoreTurnStats(turnStatsList: List<EntryData.TurnStats>) {
-        val lastStats = turnStatsList.lastOrNull() ?: return
+    /**
+     * Restores the stats pane: the session section from [sessionTotals], summed over every turn of the session
+     * (the loaded entries hold only the recent turns, and their `total*` fields are not stored), and the
+     * last-turn section from [lastStats]. Nothing is restored when the totals could not be read (the reader logs
+     * why) or the session has no turn.
+     */
+    private fun restoreTurnStats(lastStats: EntryData.TurnStats?, sessionTotals: SessionTotals?) {
+        if (sessionTotals == null || sessionTotals.turnCount == 0) return
         val cb = callbacks ?: return
+        // The recent turns may all lack stats (stopped turns write none); the last-turn section then stays empty.
+        val last = lastStats ?: EntryData.TurnStats(turnId = "")
 
-        cb.restoreBillingCounters(turnStatsList.size)
+        cb.restoreBillingCounters(sessionTotals.turnCount)
 
         cb.restoreTurnStats(
             RestoredSessionStats(
-                totalTimeMs = lastStats.totalDurationMs,
-                totalInputTokens = lastStats.totalInputTokens,
-                totalOutputTokens = lastStats.totalOutputTokens,
-                totalCostUsd = lastStats.totalCostUsd,
-                totalToolCalls = lastStats.totalToolCalls,
-                totalLinesAdded = lastStats.totalLinesAdded,
-                totalLinesRemoved = lastStats.totalLinesRemoved,
-                turnCount = turnStatsList.size
+                totalTimeMs = sessionTotals.durationMs,
+                totalInputTokens = sessionTotals.inputTokens,
+                totalOutputTokens = sessionTotals.outputTokens,
+                totalCostUsd = sessionTotals.costUsd,
+                totalToolCalls = sessionTotals.toolCalls,
+                totalLinesAdded = sessionTotals.linesAdded,
+                totalLinesRemoved = sessionTotals.linesRemoved,
+                turnCount = sessionTotals.turnCount
             ),
             RestoredLastTurnStats(
-                elapsedSec = lastStats.durationMs / 1000,
-                inputTokens = lastStats.inputTokens.toInt(),
-                outputTokens = lastStats.outputTokens.toInt(),
-                costUsd = if (lastStats.costUsd > 0.0) lastStats.costUsd else null,
-                toolCalls = lastStats.toolCallCount,
-                linesAdded = lastStats.linesAdded,
-                linesRemoved = lastStats.linesRemoved
+                elapsedSec = last.durationMs / 1000,
+                inputTokens = last.inputTokens.toInt(),
+                outputTokens = last.outputTokens.toInt(),
+                costUsd = last.costUsd.takeIf { it > 0.0 },
+                toolCalls = last.toolCallCount,
+                linesAdded = last.linesAdded,
+                linesRemoved = last.linesRemoved
             )
         )
     }

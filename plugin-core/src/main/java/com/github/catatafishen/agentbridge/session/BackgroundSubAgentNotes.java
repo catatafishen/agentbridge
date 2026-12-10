@@ -5,12 +5,13 @@ import org.jetbrains.annotations.NotNull;
 import java.util.Set;
 
 /**
- * Status notes shown in a background sub-agent's section in place of its answer, while it runs and once it ends.
- * They are saved as the sub-agent's result, so the chat after a restore and the exporters recognise them here.
+ * Status notes shown in a background sub-agent's section in place of its answer, while it runs and once it ends,
+ * and in a foreground sub-agent's section when a stop ends it. They are saved as the sub-agent's result, so the chat
+ * after a restore and the exporters recognise them here.
  */
 public final class BackgroundSubAgentNotes {
 
-    private static final String STOPPED_BY_USER = "Stopped by user";
+    public static final String STOPPED_BY_USER = "Stopped by user";
     public static final String RUNNING =
         "Working in the background. The main agent reports the result when the sub-agent finishes.";
     public static final String COMPLETED = "✓ Finished. The main agent's report follows.";
@@ -36,6 +37,14 @@ public final class BackgroundSubAgentNotes {
      */
     public static boolean isNote(@NotNull String text) {
         return NOTES.contains(text) || text.startsWith(FAILED);
+    }
+
+    /**
+     * The note for a sub-agent that a stop ended while it ran: {@link #STOPPED} when the user stopped it, otherwise
+     * {@link #SESSION_ENDED}, as the connection to the agent was closed.
+     */
+    public static @NotNull String forStop(@NotNull String reason) {
+        return STOPPED_BY_USER.equals(reason) ? STOPPED : SESSION_ENDED;
     }
 
     /**

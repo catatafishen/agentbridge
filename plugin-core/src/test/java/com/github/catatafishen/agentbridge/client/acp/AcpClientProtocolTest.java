@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.client.acp;
 
 import com.github.catatafishen.agentbridge.client.ClientPromptException;
+import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcException;
 import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcTransport;
 import com.github.catatafishen.agentbridge.model.Model;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
@@ -13,10 +14,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -29,9 +34,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,6 +49,8 @@ import static org.mockito.Mockito.when;
  * without launching a real ACP process or requiring IntelliJ platform services.
  */
 class AcpClientProtocolTest {
+
+    private static final String SESSION_PROMPT = "session/prompt";
 
     private JsonRpcTransport mockTransport;
     private TestAcpClient client;
@@ -494,7 +504,7 @@ class AcpClientProtocolTest {
             // Now make the prompt fail
             CompletableFuture<JsonElement> promptFuture = new CompletableFuture<>();
             promptFuture.completeExceptionally(new RuntimeException("Connection lost"));
-            when(mockTransport.sendRequest(eq("session/prompt"), any())).thenReturn(promptFuture);
+            when(mockTransport.sendRequest(eq(SESSION_PROMPT), any())).thenReturn(promptFuture);
 
             var request = new com.github.catatafishen.agentbridge.acp.protocol.PromptRequest(
                 "s1", List.of(new com.github.catatafishen.agentbridge.model.ContentBlock.Text("Hello!")), null, null);
@@ -502,6 +512,69 @@ class AcpClientProtocolTest {
             assertThrows(ClientPromptException.class,
                 () -> client.sendPrompt(request, update -> {
                 }));
+        }
+
+        @Test
+        void aFailureWithoutAnAnswerFromTheAgentLosesTheSession() {
+            CompletableFuture<JsonElement> exited = CompletableFuture.failedFuture(
+                new IOException("Agent process exited unexpectedly"));
+            when(mockTransport.sendRequest(eq(SESSION_PROMPT), any())).thenReturn(exited);
+
+            var failure = assertThrows(ClientPromptException.class, () -> client.sendPrompt(prompt(), update -> {
+            }));
+
+            assertFalse(failure.isRecoverable());
+        }
+
+        @Test
+        void anErrorAnswerFromTheAgentKeepsTheSession() {
+            CompletableFuture<JsonElement> busy = CompletableFuture.failedFuture(
+                new JsonRpcException(-32603, "Internal error: Session already has an active ACP prompt: s1"));
+            when(mockTransport.sendRequest(eq(SESSION_PROMPT), any())).thenReturn(busy);
+
+            var failure = assertThrows(ClientPromptException.class, () -> client.sendPrompt(prompt(), update -> {
+            }));
+
+            assertTrue(failure.isRecoverable());
+        }
+
+        @Test
+        void aPromptSentRightAfterStopWaitsUntilTheAgentHasEndedTheStoppedTurn() throws Exception {
+            CompletableFuture<JsonElement> stoppedTurn = new CompletableFuture<>();
+            CompletableFuture<JsonElement> nextTurn =
+                CompletableFuture.completedFuture(JsonParser.parseString("{\"stopReason\": \"end_turn\"}"));
+            when(mockTransport.sendRequest(eq(SESSION_PROMPT), any())).thenReturn(stoppedTurn).thenReturn(nextTurn);
+            ExecutorService promptThreads = Executors.newFixedThreadPool(2);
+            try {
+                CountDownLatch firstEnded = new CountDownLatch(1);
+                Future<?> first = promptThreads.submit(() -> {
+                    try {
+                        return client.sendPrompt(prompt(), update -> {
+                        });
+                    } finally {
+                        firstEnded.countDown();
+                    }
+                });
+                verify(mockTransport, timeout(5_000)).sendRequest(eq(SESSION_PROMPT), any());
+                // Stop interrupts the prompt thread; the agent answers the stopped prompt later.
+                first.cancel(true);
+                assertTrue(firstEnded.await(5, TimeUnit.SECONDS));
+
+                Future<PromptResponse> next = promptThreads.submit(() -> client.sendPrompt(prompt(), update -> {
+                }));
+                verify(mockTransport, after(300).times(1)).sendRequest(eq(SESSION_PROMPT), any());
+
+                stoppedTurn.complete(JsonParser.parseString("{\"stopReason\": \"cancelled\"}"));
+                assertEquals("end_turn", next.get(5, TimeUnit.SECONDS).stopReason());
+                verify(mockTransport, times(2)).sendRequest(eq(SESSION_PROMPT), any());
+            } finally {
+                promptThreads.shutdownNow();
+            }
+        }
+
+        private com.github.catatafishen.agentbridge.acp.protocol.PromptRequest prompt() {
+            return new com.github.catatafishen.agentbridge.acp.protocol.PromptRequest(
+                "s1", List.of(new com.github.catatafishen.agentbridge.model.ContentBlock.Text("Hello!")), null, null);
         }
 
         @Test
@@ -1026,6 +1099,16 @@ class AcpClientProtocolTest {
         @Override
         String loadResumeSessionId() {
             return null;
+        }
+
+        @Override
+        int getTurnTimeoutSeconds() {
+            return 600;
+        }
+
+        @Override
+        int getInactivityTimeoutSeconds() {
+            return 600;
         }
 
         @Override

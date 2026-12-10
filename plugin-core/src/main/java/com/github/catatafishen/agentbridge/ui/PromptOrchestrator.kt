@@ -89,10 +89,12 @@ class PromptOrchestrator(
     parentDisposable: Disposable,
 ) {
     companion object {
-        private const val STOPPED_BY_USER = "Stopped by user"
-
         /** How long the agent must send nothing before the conversation is saved; see [QuietSaveScheduler]. */
         private const val QUIET_SAVE_DELAY_MS = 2_000L
+
+        private const val SESSION_DROPPED_NOTE =
+            "⚠ The agent's session was closed after this error. Your next message starts a new session " +
+                "without the earlier conversation."
     }
 
     private val log = Logger.getInstance(PromptOrchestrator::class.java)
@@ -283,7 +285,7 @@ class PromptOrchestrator(
         finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.STOPPED)
         failToolCallsInFlight()
         consolePanel().cancelAllRunning()
-        consolePanel().addErrorEntry(STOPPED_BY_USER)
+        consolePanel().addErrorEntry(BackgroundSubAgentNotes.STOPPED_BY_USER)
     }
 
     /**
@@ -320,7 +322,7 @@ class PromptOrchestrator(
         finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.STOPPED)
         failToolCallsInFlight()
         consolePanel().cancelAllRunning()
-        consolePanel().addErrorEntry(STOPPED_BY_USER)
+        consolePanel().addErrorEntry(BackgroundSubAgentNotes.STOPPED_BY_USER)
     }
 
     /**
@@ -328,7 +330,7 @@ class PromptOrchestrator(
      * CLI's process is killed, so no tool result arrives for them.
      */
     private fun failToolCallsInFlight() {
-        ToolCallTracker.getInstance(project).stopAllInFlight(STOPPED_BY_USER)
+        ToolCallTracker.getInstance(project).stopAllInFlight(BackgroundSubAgentNotes.STOPPED_BY_USER)
     }
 
     private fun executePrompt(prompt: String, contextItems: List<ContextItemData>, selectedModelId: String) {
@@ -366,7 +368,7 @@ class PromptOrchestrator(
             // If stop() was called, the remote turn may have ended cleanly (via turn/interrupt
             // response) without throwing. Treat it as a cancellation so handlePromptCompletion
             // is not invoked and the stale thread interrupt doesn't leak into the next turn.
-            if (stopped) throw InterruptedException(STOPPED_BY_USER)
+            if (stopped) throw InterruptedException(BackgroundSubAgentNotes.STOPPED_BY_USER)
             // If the agent returned end_turn but produced no content, the session state is
             // likely corrupted (e.g. OpenCode's compaction state is broken). Handle it
             // explicitly — NOT via handlePromptError, which shows a misleading "Reconnect"
@@ -1380,21 +1382,25 @@ class PromptOrchestrator(
             return
         }
 
+        val dropSession = !c.isRecoverable && !c.isProcessCrashWithRecovery
         if (!c.isRecoverable) {
-            if (c.isProcessCrashWithRecovery) {
-                log.info("Agent process crashed but recovered — preserving session ...")
-            } else {
+            if (dropSession) {
                 agentManager.client.dropCurrentSession()
                 sessionSettings.forget()
                 // Fresh agent session next prompt: stop diffing cost against the dropped
                 // session's cumulative total.
                 resetCumulativeCostTracking()
+            } else {
+                log.info("Agent process crashed but recovered — preserving session ...")
             }
             callbacks.updateSessionInfo()
         }
 
         if (!stopped) {
             consolePanel().addErrorEntry("Error: ${c.displayMessage}")
+        }
+        if (dropSession) {
+            consolePanel().addErrorEntry(SESSION_DROPPED_NOTE)
         }
         if (!c.isCancelled) {
             val bannerMsg = if (c.shouldRestorePrompt)

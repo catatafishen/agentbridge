@@ -591,6 +591,29 @@ class ConversationServiceTest {
     }
 
     @Test
+    @DisplayName("loadRecentEntries sums the statistics of all the session's turns, also those not loaded")
+    void loadRecentEntriesSumsAllTurnsOfTheSession() {
+        ConversationService service = newService();
+        int turns = 51; // one more than a restore loads
+        for (int i = 0; i < turns; i++) {
+            String turnId = "turn-" + i;
+            service.appendEntries(tempDir.toString(), List.of(
+                new EntryData.Prompt("Prompt " + i, "2026-01-01T10:00:00Z", null, turnId, turnId),
+                new EntryData.TurnStats(
+                    turnId, 1_000, 100, 10, 0.5, 2, 3, 1, "model", "",
+                    0, 0, 0, 0.0, 0, 0, 0,
+                    "2026-01-01T10:01:00Z", turnId + "-stats", List.of())));
+        }
+
+        ConversationService.RecentEntriesResult result = service.loadRecentEntries(tempDir.toString());
+
+        assertNotNull(result);
+        assertTrue(result.hasMoreOnDisk(), "prerequisite: the oldest turn is not loaded");
+        assertEquals(new SessionTotals(turns, turns * 1_000L, turns * 100L, turns * 10L, turns * 0.5,
+            turns * 2, turns * 3, turns), result.sessionTotals());
+    }
+
+    @Test
     @DisplayName("runAfterPendingSave runs action immediately when no save is pending")
     void runAfterPendingSaveRunsImmediatelyWhenNoPendingSave() throws Exception {
         ConversationService service = newService();

@@ -75,6 +75,9 @@ class SubAgentTranscripts {
         toolOwners[toolId] = subAgentId
     }
 
+    /** The sub-agent that made the tool call [toolId], or null when it is not a recorded sub-agent tool call. */
+    fun ownerOf(toolId: String): String? = toolOwners[toolId]
+
     /** @return false when [toolId] is not a recorded sub-agent tool call */
     fun updateToolCall(toolId: String, update: ToolCallChange): Boolean {
         val owner = toolOwners[toolId] ?: return false
