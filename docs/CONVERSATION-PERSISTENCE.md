@@ -197,28 +197,16 @@ updateSubAgentResult(id, "completed", result="Found 3 files")
 **Same guarantee as tool calls** — the explicit UPDATE ensures results survive.
 
 **The sub-agent's own conversation** (text, reasoning and tool calls) is stored in
-`sub_agent_children`, not as `events`. For clients whose protocol does not stream it (OpenCode: the
-child session is never registered over ACP), `PromptOrchestrator.captureSubAgentTranscript` asks the
-client for it once the sub-agent has finished (`AbstractClient.loadSubAgentTranscript`, on a pooled
-thread) and calls `ChatPanelApi.setSubAgentTranscript`. `BroadcastChatPanel` then:
-
-1. attaches the children to the in-memory `EntryData.SubAgent` (`ConversationEntryStore.setSubAgentChildren`),
-2. queues `ConversationService.recordSubAgentChildrenAsync`, and
-3. forwards them to the UI, which renders the entry's children and nothing else.
+`sub_agent_children`, not as `events`. The agent streams it as child-session updates while the sub-agent
+works; `ConversationEntryStore` records them, and when the sub-agent ends `BroadcastChatPanel` attaches
+them to the in-memory `EntryData.SubAgent` (`ConversationEntryStore.attachSubAgentTranscript`) and queues
+`ConversationService.recordSubAgentChildrenAsync`.
 
 Either ordering with the sub-agent's own INSERT is safe: if the `sub_agent_events` row already exists the
 queued call inserts the children; if it does not yet, that call does nothing and `recordEntries` inserts the
 children together with the sub-agent, because they hang off the in-memory entry. All child inserts are
 `INSERT OR IGNORE` on the child id. After a restart `ConversationReader` loads the children with the
-sub-agent, so history replay needs no call to the agent. If loading fails, an error entry is shown and
-the sub-agent keeps just its result text.
-
-The OpenCode transcript is read from the HTTP server that `opencode acp` runs beside ACP, so it needs a
-pinned `--port`. That flag exists on OpenCode 1.x only: `OpenCodeClient.finalizeCommand` probes
-`opencode --version` after the binary is resolved and appends `--port` for 1.x. OpenCode 2.x's `acp`
-command exits on unknown flags and starts its server on a random port with a random password, so on 2.x
-(or when the version cannot be determined) no port is passed, `loadSubAgentTranscript` returns `null`,
-and the sub-agent shows just its result text without an error entry (#1176).
+sub-agent, so history replay needs no call to the agent.
 
 ### TurnStats Entries
 
@@ -299,7 +287,7 @@ committed before agent execution begins.
 | `recordEntries()`                       | `appendNewEntries()` pipeline   | INSERT      | sessions, turns, events, text_events, thinking_events, tool_call_events, sub_agent_events, sub_agent_children, nudge_events, turn_context_files, commits |
 | `updateToolCallCompletion()`            | `BroadcastChatPanel.updateToolCall()` | UPDATE | tool_call_events (result, status)                                    |
 | `updateSubAgentCompletion()`            | `BroadcastChatPanel.updateSubAgentResult()` | UPDATE | sub_agent_events (result_text, status)                         |
-| `recordSubAgentChildren()`              | `BroadcastChatPanel.setSubAgentTranscript()` | INSERT | sub_agent_children (also written by `recordEntries()` with the sub-agent) |
+| `recordSubAgentChildren()`              | `BroadcastChatPanel.updateSubAgentResult()` | INSERT | sub_agent_children (also written by `recordEntries()` with the sub-agent) |
 | `enrichToolCallStats()`                 | MCP protocol handler            | UPDATE      | tool_call_events (stats, category, display_name)                     |
 | `markToolCallMcp()` / `markToolCallNonMcp()` | MCP correlation logic     | UPDATE      | tool_call_events (is_mcp flag)                                       |
 | `recordHookStages()` / `recordHookExecution()` | Hook pipeline           | INSERT      | hook_executions                                                      |

@@ -21,7 +21,6 @@ class OpenCodeTaskOutputTest {
         OpenCodeTaskOutput parsed = OpenCodeTaskOutput.parse(raw);
 
         assertNotNull(parsed);
-        assertEquals("ses_ed162fea7ffelMr7OYI9bYu52y", parsed.childSessionId());
         assertEquals("## Why this approach?", parsed.body());
     }
 
@@ -52,7 +51,6 @@ class OpenCodeTaskOutputTest {
         OpenCodeTaskOutput parsed = OpenCodeTaskOutput.parse(raw);
 
         assertNotNull(parsed);
-        assertEquals("ses_2", parsed.childSessionId());
         assertEquals("boom", parsed.body());
     }
 

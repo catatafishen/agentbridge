@@ -319,19 +319,6 @@ class ConversationEntryStoreTest {
     }
 
     @Test
-    void setSubAgentChildren_attachesTheConversationToTheSubAgentOnly() {
-        var state = new ChatPanelApi.SubAgentInitialState(null, "running", null, false, null);
-        store.addSubAgentEntry("sa1", "explore", "Find files", null, state);
-        var child = new EntryData.Text("Found 5 files", "2026-01-01T10:00:00Z", "general", "m", "sa1:prt_1");
-
-        assertTrue(store.setSubAgentChildren("sa1", List.of(child)));
-
-        assertEquals(1, store.getEntries().size(), "children are not top-level entries");
-        var entry = (EntryData.SubAgent) store.getEntries().getFirst();
-        assertEquals(List.of(child), entry.getChildren());
-    }
-
-    @Test
     void attachSubAgentTranscript_attachesWhatTheSubAgentStreamed() {
         var state = new ChatPanelApi.SubAgentInitialState(null, "running", null, false, null);
         store.addSubAgentEntry("sa1", "explore", "Find files", null, state);
@@ -357,20 +344,6 @@ class ConversationEntryStoreTest {
 
         assertNull(store.attachSubAgentTranscript("sa1"));
         assertNull(store.attachSubAgentTranscript("missing"));
-    }
-
-    @Test
-    void transcriptTheClientSuppliesReplacesTheStreamedOne() {
-        var state = new ChatPanelApi.SubAgentInitialState(null, "running", null, false, null);
-        store.addSubAgentEntry("sa1", "explore", "Find files", null, state);
-        store.appendSubAgentText("sa1", "partial", null);
-        var child = new EntryData.Text("Found 5 files", "2026-01-01T10:00:00Z", "general", "m", "sa1:prt_1");
-
-        store.setSubAgentChildren("sa1", List.of(child));
-
-        assertNull(store.attachSubAgentTranscript("sa1"), "the streamed recording must be dropped");
-        var entry = (EntryData.SubAgent) store.getEntries().getFirst();
-        assertEquals(List.of(child), entry.getChildren());
     }
 
     @Test
@@ -442,11 +415,6 @@ class ConversationEntryStoreTest {
     @Test
     void updateSubAgentDetails_reportsAnUnknownSubAgent() {
         assertFalse(store.updateSubAgentDetails("missing", "explore", "d", "p"));
-    }
-
-    @Test
-    void setSubAgentChildren_reportsAnUnknownSubAgent() {
-        assertFalse(store.setSubAgentChildren("missing", List.of()));
     }
 
     // ── Nudge entries ─────────────────────────────────────────────────────────

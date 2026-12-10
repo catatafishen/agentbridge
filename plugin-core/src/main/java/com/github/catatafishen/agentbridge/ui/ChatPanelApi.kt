@@ -1,6 +1,5 @@
 package com.github.catatafishen.agentbridge.ui
 
-import com.github.catatafishen.agentbridge.bridge.EntryData
 import com.github.catatafishen.agentbridge.bridge.NudgeSource
 import com.github.catatafishen.agentbridge.bridge.PermissionResponse
 import com.intellij.openapi.Disposable
@@ -139,13 +138,6 @@ interface ChatPanelApi : Disposable {
      * Safe to call repeatedly with the same values.
      */
     fun updateSubAgentDetails(id: String, agentType: String?, description: String?, prompt: String?)
-
-    /**
-     * Attaches the sub-agent's own conversation ([EntryData.Text], [EntryData.Thinking] and
-     * [EntryData.ToolCall] entries, in order) so its section can show it. Called once the
-     * sub-agent has finished, and again on history replay.
-     */
-    fun setSubAgentTranscript(id: String, children: List<EntryData>)
 
     // ── Sub-agent internal tool calls ──────────────────────────────
 
