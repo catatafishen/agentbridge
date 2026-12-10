@@ -1,6 +1,5 @@
 package com.github.catatafishen.agentbridge.client.acp;
 
-import com.github.catatafishen.agentbridge.acp.protocol.InitializeResponse;
 import com.github.catatafishen.agentbridge.acp.protocol.NewSessionResponse;
 import com.github.catatafishen.agentbridge.client.AbstractClient;
 import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcTransport;
@@ -24,13 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 /**
- * Pins the OpenCode v2 live agent switch: the {@code build}/{@code plan} session modes are
- * exposed as the {@code mode} config option and a switch applies to the live session via
- * {@code session/set_config_option(configId=mode)} (verified against v2.0.27: the agent's
- * self-reported mode changes in-session; {@code general}/{@code explore} are rejected with
- * -32602 "mode not found" and are Task-tool subagents, not primary modes). The menu must not
- * restart the process for switchable slugs, and a selection stored before the session existed
- * is applied on session creation.
+ * The OpenCode live agent switch: the session modes are the {@code mode} config option and a switch
+ * applies to the live session via {@code session/set_config_option(configId=mode)}. The menu must not
+ * restart the process for switchable slugs, and a selection stored before the session existed is
+ * applied on session creation.
  */
 class OpenCodeClientAgentSwitchTest {
 
@@ -62,7 +58,7 @@ class OpenCodeClientAgentSwitchTest {
         }
     }
 
-    /** Echo carrying the v2 mode option (values build/plan, current build) + effort. */
+    /** Echo carrying the mode option (values build/plan, current build) + effort. */
     private static final String MODE_ECHO =
         "{\"configOptions\":[" +
             "{\"id\":\"mode\",\"name\":\"Session Mode\",\"category\":\"mode\",\"type\":\"select\"," +
@@ -71,13 +67,8 @@ class OpenCodeClientAgentSwitchTest {
             "\"currentValue\":\"default\",\"options\":[{\"value\":\"low\",\"name\":\"Low\"},{\"value\":\"default\",\"name\":\"Default\"}]}" +
             "]}";
 
-    private static OpenCodeClient client(StubTransport transport, String version) throws Exception {
-        OpenCodeClient client = new OpenCodeClient(mock(Project.class), transport);
-        Field capabilities = AcpClient.class.getDeclaredField("capabilities");
-        capabilities.setAccessible(true);
-        capabilities.set(client, new InitializeResponse(
-            1, new InitializeResponse.AgentInfo("OpenCode", null, version), null, null));
-        return client;
+    private static OpenCodeClient client(StubTransport transport) {
+        return new OpenCodeClient(mock(Project.class), transport);
     }
 
     private static void setActiveSession(AbstractClient client, String sessionId) throws Exception {
@@ -109,9 +100,9 @@ class OpenCodeClientAgentSwitchTest {
     }
 
     @Test
-    void v2LiveSwitchSendsModeConfigOption() throws Exception {
+    void liveSwitchSendsModeConfigOption() throws Exception {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         seedModeState(client, transport);
         setActiveSession(client, "ses-1");
         transport.calls.clear();
@@ -129,12 +120,12 @@ class OpenCodeClientAgentSwitchTest {
     @Test
     void nonModeSlugsAreNotLiveSwitchable() throws Exception {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         seedModeState(client, transport);
         setActiveSession(client, "ses-1");
         transport.calls.clear();
 
-        // general/explore are Task-tool subagents on v2, not primary modes
+        // general/explore are sub-agents, not primary modes
         assertFalse(client.canSwitchAgentLive("general"));
         assertFalse(client.canSwitchAgentLive("explore"));
         client.setCurrentAgentSlug("general");
@@ -142,22 +133,9 @@ class OpenCodeClientAgentSwitchTest {
     }
 
     @Test
-    void v1KeepsRestartFlow() throws Exception {
+    void selectionBeforeSessionIsAppliedOnSessionCreated() {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "1.179.7");
-        seedModeState(client, transport);
-        setActiveSession(client, "ses-1");
-        transport.calls.clear();
-
-        assertFalse(client.canSwitchAgentLive("plan"));
-        client.setCurrentAgentSlug("plan");
-        assertEquals(0, transport.calls.size(), "v1 has no config-option channel");
-    }
-
-    @Test
-    void selectionBeforeSessionIsAppliedOnSessionCreated() throws Exception {
-        StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         seedModeState(client, transport);
         transport.calls.clear(); // drop the seeding call
         // no active session yet
@@ -174,9 +152,9 @@ class OpenCodeClientAgentSwitchTest {
     }
 
     @Test
-    void sessionAlreadyRunningSelectedModeSendsNothing() throws Exception {
+    void sessionAlreadyRunningSelectedModeSendsNothing() {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         seedModeState(client, transport); // mode option current = build
         transport.calls.clear();
 
@@ -189,7 +167,7 @@ class OpenCodeClientAgentSwitchTest {
     @Test
     void modeChangedByTheAgentMovesTheAgentSelection() throws Exception {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         seedModeState(client, transport);
         setActiveSession(client, "ses-1");
         settleSession(client);
@@ -205,7 +183,7 @@ class OpenCodeClientAgentSwitchTest {
     @Test
     void newSessionStartsFromTheUsersChoiceAfterTheAgentChangedMode() throws Exception {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         seedModeState(client, transport);
         client.setCurrentAgentSlug("plan"); // the user's choice, before the session
         setActiveSession(client, "ses-1");
@@ -228,7 +206,7 @@ class OpenCodeClientAgentSwitchTest {
     @Test
     void newSessionWithoutAChoiceStartsFromTheDefaultAgent() throws Exception {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         seedModeState(client, transport);
         setActiveSession(client, "ses-1");
         settleSession(client);
@@ -240,9 +218,9 @@ class OpenCodeClientAgentSwitchTest {
     }
 
     @Test
-    void newSessionStartsFromTheUsersModeAfterTheAgentChangedIt() throws Exception {
+    void newSessionStartsFromTheUsersModeAfterTheAgentChangedIt() {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         seedModeState(client, transport);
         client.setCurrentModeSlug("plan");
         settleSession(client);
@@ -255,9 +233,9 @@ class OpenCodeClientAgentSwitchTest {
     }
 
     @Test
-    void updateDuringSessionSetupKeepsTheStoredSelection() throws Exception {
+    void updateDuringSessionSetupKeepsTheStoredSelection() {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         seedModeState(client, transport);
         transport.calls.clear();
         client.setCurrentAgentSlug("plan"); // stored choice, no session yet
@@ -275,7 +253,7 @@ class OpenCodeClientAgentSwitchTest {
     @Test
     void modeOptionIsFoundByCategoryAndSwitchedByItsOwnId() throws Exception {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         client.deliverUpdate(modeUpdate("agent_mode", "mode", "build", "build", "plan", "reviewer"));
         setActiveSession(client, "ses-1");
         settleSession(client);
@@ -291,9 +269,9 @@ class OpenCodeClientAgentSwitchTest {
     }
 
     @Test
-    void v2AgentMenuIsTheAdvertisedModesInTheirOrder() throws Exception {
+    void agentMenuIsTheAdvertisedModesInTheirOrder() {
         StubTransport transport = new StubTransport();
-        OpenCodeClient client = client(transport, "2.0.27");
+        OpenCodeClient client = client(transport);
         client.deliverUpdate(modeUpdate("mode", "mode", "build", "plan", "build", "reviewer"));
 
         List<AbstractClient.AgentMode> agents = client.getAvailableAgents();
@@ -304,15 +282,11 @@ class OpenCodeClientAgentSwitchTest {
     }
 
     @Test
-    void agentMenuFallsBackToKnownAgentsWithoutAModeOption() throws Exception {
-        OpenCodeClient v2 = client(new StubTransport(), "2.0.27");
-        assertEquals(List.of("build", "plan"),
-            v2.getAvailableAgents().stream().map(AbstractClient.AgentMode::slug).limit(2).toList());
+    void agentMenuFallsBackToTheBuiltInModesWithoutAModeOption() {
+        OpenCodeClient client = client(new StubTransport());
 
-        OpenCodeClient v1 = client(new StubTransport(), "1.179.7");
-        v1.deliverUpdate(modeUpdate("mode", "mode", "build", "build"));
-        assertTrue(v1.getAvailableAgents().stream().anyMatch(a -> a.slug().equals("general")),
-            "v1 has no mode channel, so its menu stays the local list");
+        assertEquals(List.of("build", "plan"),
+            client.getAvailableAgents().stream().map(AbstractClient.AgentMode::slug).toList());
     }
 
     @Test
@@ -333,18 +307,10 @@ class OpenCodeClientAgentSwitchTest {
     }
 
     @Test
-    void promptCarriesNoModeSlug() throws Exception {
-        OpenCodeClient client = client(new StubTransport(), "2.0.27");
+    void promptCarriesNoModeSlug() {
+        OpenCodeClient client = client(new StubTransport());
         client.setCurrentAgentSlug("plan");
 
         assertNull(client.getEffectiveModeSlug(), "ACP's session/prompt has no mode field");
-    }
-
-    @Test
-    void v1PromptKeepsTheModeSlug() throws Exception {
-        OpenCodeClient client = client(new StubTransport(), "1.179.7");
-        client.setCurrentAgentSlug("plan");
-
-        assertEquals("plan", client.getEffectiveModeSlug(), "v1 has no other channel for the selected agent");
     }
 }

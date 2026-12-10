@@ -3,12 +3,14 @@ package com.github.catatafishen.agentbridge.client.acp;
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.intellij.openapi.project.Project;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
 
 /**
  * Every ACP agent reaches the in-IDE MCP server over a URL, and a nested session's agent
@@ -44,29 +46,24 @@ class NestedSessionEndpointWiringTest {
         assertEquals("http://127.0.0.1:" + PORT + NESTED_PATH, urlOf(params));
     }
 
-    @Test
-    void openCodeGivesItsNestedSessionTheNestedEndpointForOldVersions() {
-        JsonObject params = new JsonObject();
-
-        OpenCodeClient.applySessionMcpServers("1.19.0", PORT, NESTED_PATH, params);
-
-        assertEquals("http://127.0.0.1:" + PORT + NESTED_PATH, urlOf(params));
+    private static String openCodeLaunchConfigUrl(Map<String, String> env) {
+        return JsonParser.parseString(env.get("OPENCODE_CONFIG_CONTENT")).getAsJsonObject()
+            .getAsJsonObject("mcp").getAsJsonObject("servers").getAsJsonObject("agentbridge")
+            .get("url").getAsString();
     }
 
     @Test
-    void openCodeDeclaresTheNestedEndpointInTheLaunchConfigOfVersion2() {
-        Map<String, String> env = OpenCodeClient.buildInitConfig("2.2.5", PORT, () -> true, NESTED_PATH);
+    void openCodeDeclaresTheNestedEndpointInTheLaunchConfig() {
+        Map<String, String> env = OpenCodeClient.buildInitConfig(PORT, () -> true, NESTED_PATH);
 
-        JsonObject server = JsonParser.parseString(env.get("OPENCODE_CONFIG_CONTENT")).getAsJsonObject()
-            .getAsJsonObject("mcp").getAsJsonObject("servers").getAsJsonObject("agentbridge");
-        assertEquals("http://127.0.0.1:" + PORT + NESTED_PATH, server.get("url").getAsString());
+        assertEquals("http://127.0.0.1:" + PORT + NESTED_PATH, openCodeLaunchConfigUrl(env));
     }
 
     @Test
-    void openCodeVersion2DoesNotRegisterTheServerAgainPerSession() {
+    void openCodeDoesNotRegisterTheServerAgainPerSession() {
         JsonObject params = new JsonObject();
 
-        OpenCodeClient.applySessionMcpServers("2.2.5", PORT, NESTED_PATH, params);
+        new OpenCodeClient(mock(Project.class)).customizeNewSession("/project", PORT, params);
 
         assertEquals(0, params.getAsJsonArray("mcpServers").size());
     }
@@ -75,14 +72,13 @@ class NestedSessionEndpointWiringTest {
     void theChatsOwnEndpointStaysTheDefaultOneForEveryAgent() {
         JsonObject hermes = new JsonObject();
         JsonObject vibe = new JsonObject();
-        JsonObject openCode = new JsonObject();
 
         HermesClient.addMcpServerConfig(PORT, hermes);
         VibeClient.addMcpServerConfig(PORT, vibe);
-        OpenCodeClient.applySessionMcpServers("1.19.0", PORT, openCode);
 
-        for (JsonObject params : List.of(hermes, vibe, openCode)) {
+        for (JsonObject params : List.of(hermes, vibe)) {
             assertEquals("http://127.0.0.1:" + PORT + "/mcp", urlOf(params));
         }
+        assertEquals("http://127.0.0.1:" + PORT + "/mcp", openCodeLaunchConfigUrl(OpenCodeClient.buildInitConfig(PORT, () -> true)));
     }
 }

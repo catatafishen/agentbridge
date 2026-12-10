@@ -412,13 +412,23 @@ public abstract class AcpClient extends AbstractClient {
         }
     }
 
-    private void initializeWithLogging() throws InterruptedException, ExecutionException, TimeoutException {
+    private void initializeWithLogging() throws InterruptedException, ExecutionException, TimeoutException, IOException {
         try {
             capabilities = initialize();
         } catch (InterruptedException | ExecutionException | TimeoutException e) {
             LOG.warn(displayName() + " initialization failed: " + e.getMessage(), e);
             throw e;
         }
+        verifyAgent(capabilities);
+    }
+
+    /**
+     * Checks the agent's {@code initialize} reply before the session starts.
+     *
+     * @throws IOException to refuse the agent; the message is shown to the user
+     */
+    protected void verifyAgent(@NotNull InitializeResponse response) throws IOException {
+        // Most agents need no check.
     }
 
     private void authenticateWithLogging() throws InterruptedException, ExecutionException, TimeoutException {
@@ -1909,12 +1919,13 @@ public abstract class AcpClient extends AbstractClient {
     /**
      * Last chance to adjust the command line, called once the binary has been resolved to an
      * absolute path and validated. Unlike {@link #buildCommand} this can therefore run the binary
-     * (e.g. {@code --version}) to decide which flags it understands.
+     * (e.g. {@code --version}) to check it.
      *
      * @param resolvedCommand the command from {@link #buildCommand} with its first element resolved
      * @return the command to launch; the first element must stay the resolved binary
+     * @throws IOException to refuse the binary; the message is shown to the user
      */
-    protected List<String> finalizeCommand(List<String> resolvedCommand) {
+    protected List<String> finalizeCommand(List<String> resolvedCommand) throws IOException {
         return resolvedCommand;
     }
 
