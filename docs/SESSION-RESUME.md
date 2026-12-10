@@ -41,7 +41,6 @@ The orchestrator is `SessionSwitchService`, triggered by `ActiveAgentManager.swi
 | `AnthropicClientImporter` | Claude CLI, Kiro, Junie | Anthropic message JSONL              |
 | `CopilotClientImporter`   | Copilot CLI             | `events.jsonl` (event stream)        |
 | `CodexClientImporter`     | Codex                   | SQLite + rollout JSONL               |
-| `OpenCodeClientImporter`  | OpenCode                | SQLite (session/message/part tables) |
 
 ### Exporters (v2 `SessionMessage` → client native)
 
@@ -103,7 +102,7 @@ When the user switches from agent A to agent B:
 | Junie       | `~/.junie/sessions/<uuid>/session.json` + `messages.jsonl`          | Anthropic messages            |
 | Copilot CLI | `<project>/.agent-work/copilot/session-state/<uuid>/events.jsonl`   | Copilot events                |
 | Codex       | `~/.codex/sessions/<thread-id>/rollout.jsonl` + `~/.codex/codex.db` | Rollout JSONL + SQLite        |
-| OpenCode    | `~/.local/share/opencode/opencode.db`                               | SQLite (session/message/part) |
+| OpenCode    | `~/.local/share/opencode/opencode.db`                               | SQLite (`session_v2`, `session_message`) |
 
 ## Universal v2 Format
 
