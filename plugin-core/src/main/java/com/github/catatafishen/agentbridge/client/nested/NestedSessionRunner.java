@@ -181,21 +181,14 @@ public final class NestedSessionRunner {
                 text.append(part);
                 if (listener != null && !part.isEmpty()) listener.onText(part, chunk.messageId());
             }
-            case SessionUpdate.ToolCall call -> {
-                if (listener != null) listener.onToolCall(call);
-            }
-            case SessionUpdate.ToolCallUpdate toolUpdate -> {
-                if (listener != null) listener.onToolCallUpdate(toolUpdate);
-            }
-            case SessionUpdate.SessionUsage usage -> {
-                if (listener != null) listener.onContextUsage(usage.used(), usage.size());
-            }
-            case SessionUpdate.TurnUsage usage -> {
-                // Only a turn that knows both figures says anything about the window.
-                if (listener != null && usage.contextUsed() != null && usage.contextSize() != null) {
-                    listener.onContextUsage(usage.contextUsed(), usage.contextSize());
-                }
-            }
+            case SessionUpdate.ToolCall call when listener != null -> listener.onToolCall(call);
+            case SessionUpdate.ToolCallUpdate toolUpdate when listener != null -> listener.onToolCallUpdate(toolUpdate);
+            case SessionUpdate.SessionUsage usage when listener != null ->
+                listener.onContextUsage(usage.used(), usage.size());
+            // Only a turn that knows both figures says anything about the window.
+            case SessionUpdate.TurnUsage usage
+                when listener != null && usage.contextUsed() != null && usage.contextSize() != null ->
+                listener.onContextUsage(usage.contextUsed(), usage.contextSize());
             default -> {
                 // Reasoning, plans and session settings are not part of the answer.
             }

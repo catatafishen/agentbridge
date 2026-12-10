@@ -8,6 +8,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Holds the latest context-window figures the agents reported, so tools can read them.
@@ -29,7 +30,7 @@ public final class ContextUsageService {
         }
     }
 
-    private volatile @Nullable Usage chatUsage;
+    private final AtomicReference<@Nullable Usage> chatUsage = new AtomicReference<>();
     private final Map<String, Usage> nestedUsage = new ConcurrentHashMap<>();
 
     public static @NotNull ContextUsageService getInstance(@NotNull Project project) {
@@ -44,14 +45,14 @@ public final class ContextUsageService {
      * Stores the chat's figures; a missing or invalid figure clears the snapshot, as the gauge does.
      */
     public void update(@Nullable Long used, @Nullable Long size) {
-        chatUsage = snapshot(used, size);
+        chatUsage.set(snapshot(used, size));
     }
 
     /**
      * Clears the chat's snapshot.
      */
     public void reset() {
-        chatUsage = null;
+        chatUsage.set(null);
     }
 
     /**
@@ -81,14 +82,14 @@ public final class ContextUsageService {
      * key is not a nested one (the chat, or a call outside MCP). Null when none have been reported.
      */
     public @Nullable Usage forSession(@Nullable String sessionKey) {
-        return NestedSessionPolicy.isNestedSessionKey(sessionKey) ? nestedUsage.get(sessionKey) : chatUsage;
+        return NestedSessionPolicy.isNestedSessionKey(sessionKey) ? nestedUsage.get(sessionKey) : chatUsage.get();
     }
 
     /**
      * The chat's latest figures, or null when the agent has reported none (yet) in this session.
      */
     public @Nullable Usage current() {
-        return chatUsage;
+        return chatUsage.get();
     }
 
     private static void requireNested(@NotNull String sessionKey) {
