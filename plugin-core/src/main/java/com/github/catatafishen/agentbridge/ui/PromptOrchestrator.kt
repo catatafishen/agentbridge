@@ -145,6 +145,7 @@ class PromptOrchestrator(
     private val sessionSettings = SessionSettingsRestorer()
 
     internal var conversationSummaryInjected: Boolean = false
+    @Volatile
     private var currentPromptThread: Thread? = null
 
     /**
@@ -466,11 +467,34 @@ class PromptOrchestrator(
     }
 
     private fun restoreSessionSettings(client: AbstractClient, sessionId: String) {
-        val saved = { SessionSettingsRestorer.Saved.from(agentManager.settings) }
-        sessionSettings.restoreOnce(client, sessionId, saved) {
+        val restored = sessionSettings.restoreOnce(client, sessionId, ::savedSessionSettings) {
             // A background sub-agent of an earlier session can no longer report to this chat.
             finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.SESSION_ENDED)
             callbacks.updateSessionInfo()
+        }
+        // Restored earlier, perhaps without the saved model because the agent did not list it yet.
+        if (!restored) sessionSettings.retryPendingModel(client, sessionId, ::savedSessionSettings)
+    }
+
+    private fun savedSessionSettings() = SessionSettingsRestorer.Saved.from(agentManager.settings)
+
+    /**
+     * Sets the saved model on the session once the agent lists it, when the restore had to skip it because
+     * the agent's model list lacked it. OpenCode lists only its built-in models until it has loaded the
+     * user's providers, so the first list after a cold start can lack them. For when the agent's config
+     * options change; runs on a pooled thread, because the agent answers over the wire. Not during a
+     * turn: the model would change mid-turn, so the next prompt sets it before it is sent.
+     */
+    fun retryPendingSessionModel() {
+        ApplicationManager.getApplication().executeOnPooledThread {
+            if (currentPromptThread != null) return@executeOnPooledThread
+            val client = agentManager.clientIfRunning ?: return@executeOnPooledThread
+            val sessionId = client.activeSessionId ?: return@executeOnPooledThread
+            try {
+                sessionSettings.retryPendingModel(client, sessionId, ::savedSessionSettings)
+            } catch (e: Exception) {
+                log.warn("Failed to set the pending saved model on session $sessionId", e)
+            }
         }
     }
 
@@ -903,8 +927,11 @@ class PromptOrchestrator(
 
             is SessionUpdate.Banner -> handleStreamingBanner(update)
             is SessionUpdate.Plan -> handleClientUpdate(update)
+            // ConfigOptionsChanged reaches the chat through ActiveAgentManager.addConfigOptionsListener,
+            // which also hears the changes that come outside a turn.
             is SessionUpdate.AvailableCommandsChanged,
             is SessionUpdate.AvailableModesChanged,
+            is SessionUpdate.ConfigOptionsChanged,
             is SessionUpdate.SessionInfoChanged -> { /* handled by AcpClient internally */
             }
 
@@ -912,12 +939,6 @@ class PromptOrchestrator(
             // message text (issue #1240). A finished or failed compaction is the turn's output, so
             // it must count as content; otherwise the turn looks empty and the session is reset.
             is SessionUpdate.Compaction -> handleCompaction(update)
-
-            // Forwarded so the UI can refresh the model dropdown: some agents (e.g. Kiro v3)
-            // deliver models as a `model` config option and push updates via config_option_update
-            // notifications (notably after /session-clear). AcpClient re-syncs availableModels
-            // internally; the UI still needs a nudge to reload its cached model list.
-            is SessionUpdate.ConfigOptionsChanged -> handleClientUpdate(update)
 
             is SessionUpdate.UserMessageChunk -> { /* replayed user messages during session/load — no-op during streaming */
             }

@@ -62,12 +62,12 @@ class ModelSelectorService(
      * Kiro v3 delivers models via a `model` session config option and pushes updates through
      * notifications after `/session-clear`, which would otherwise leave the cached list stale.
      *
-     * No-op (returns null) when the client reports no models, so unrelated config-option updates
-     * never blank the dropdown. Returns the refreshed list when it updated the cache. Must be
-     * called on the EDT.
+     * No-op (returns null) when the client reports no models or is not running, so unrelated
+     * config-option updates never blank the dropdown and a late one never restarts the agent.
+     * Returns the refreshed list when it updated the cache. Must be called on the EDT.
      */
     fun syncFromClientModels(): List<Model>? {
-        val models = agentManager.client.availableModels
+        val models = agentManager.clientIfRunning?.availableModels ?: return null
         if (models.isEmpty()) return null
         loadedModels = models
         modelsStatusText = null
@@ -78,11 +78,10 @@ class ModelSelectorService(
     val currentDisplayText: String
         get() {
             modelsStatusText?.let { return it }
-            return if (selectedModelIndex in loadedModels.indices) {
-                loadedModels[selectedModelIndex].name()
-            } else {
-                MSG_LOADING
-            }
+            loadedModels.getOrNull(selectedModelIndex)?.let { return it.name() }
+            // The session runs a model the agent does not list (yet): name it rather than show nothing.
+            if (loadedModels.isEmpty()) return MSG_LOADING
+            return agentManager.clientIfRunning?.currentModelId?.takeIf { it.isNotEmpty() } ?: MSG_LOADING
         }
 
     fun buildModelsJson(): String {
@@ -143,35 +142,27 @@ class ModelSelectorService(
         }
     }
 
+    /**
+     * Selects the model the dropdown shows: the saved one when the agent lists it, else the one the
+     * session runs. With neither listed nothing is selected, so a prompt is labelled with the agent's
+     * real model ([resolveSelectedModelId]); only an agent that reports no model gets the first one.
+     *
+     * Never changes the saved model. A list that lacks it may be partial: OpenCode lists only its
+     * built-in models until it has loaded the user's providers. The session settings restorer sets the
+     * saved model on the session once the agent lists it; until then the dropdown shows the real one.
+     */
     fun restoreModelSelection(models: List<Model>) {
         val savedModel = agentManager.settings.selectedModel
-        log.debug("Restoring model selection: saved='$savedModel', current='${agentManager.client.currentModelId}', available=${models.map { it.id() }}")
-        if (savedModel != null) {
-            val idx = models.indexOfFirst { it.id() == savedModel }
-            if (idx >= 0) {
-                selectedModelIndex = idx; log.debug("Restored model index=$idx"); return
-            }
-            log.debug("Saved model '$savedModel' not found in available models — will update stale setting")
+        val currentModelId = agentManager.clientIfRunning?.currentModelId
+        log.debug("Restoring model selection: saved='$savedModel', current='$currentModelId', available=${models.map { it.id() }}")
+        val savedIndex = models.indexOfFirst { it.id() == savedModel }
+        selectedModelIndex = when {
+            !savedModel.isNullOrEmpty() && savedIndex >= 0 -> savedIndex
+            !currentModelId.isNullOrEmpty() -> models.indexOfFirst { it.id() == currentModelId }
+            models.isNotEmpty() -> 0
+            else -> -1
         }
-        val currentModelId = agentManager.client.currentModelId
-        if (currentModelId != null) {
-            val idx = models.indexOfFirst { it.id() == currentModelId }
-            if (idx >= 0) {
-                selectedModelIndex = idx
-                if (savedModel != null) {
-                    // Saved preference was stale — sync the setting to what is actually selected
-                    agentManager.settings.setSelectedModel(currentModelId)
-                }
-                log.debug("Selected agent-reported model index=$idx"); return
-            }
-        }
-        if (models.isNotEmpty()) {
-            selectedModelIndex = 0
-            if (savedModel != null) {
-                // Saved preference was stale — sync the setting to what is actually selected
-                agentManager.settings.setSelectedModel(models[0].id())
-            }
-        }
+        log.debug("Selected model index=$selectedModelIndex")
     }
 
     private fun fetchModelsWithRetry(startGeneration: Int): List<Model> {

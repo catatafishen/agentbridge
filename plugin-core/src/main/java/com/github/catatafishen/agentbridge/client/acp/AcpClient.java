@@ -2489,6 +2489,8 @@ public abstract class AcpClient extends AbstractClient {
         // Side-effects that happen regardless of whether a UI consumer is attached:
         if (update instanceof SessionUpdate.ConfigOptionsChanged(var options)) {
             updateConfigOptionsFromNotification(options);
+            // Outside a turn there is no consumer, and the UI would keep a stale model list.
+            notifyConfigOptionsChanged();
         }
         if (update instanceof SessionUpdate.AvailableCommandsChanged(var commands)) {
             updateCommands(commands);

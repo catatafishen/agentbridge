@@ -30,6 +30,10 @@ import java.util.function.Supplier;
  * <p>The lock is held only to claim a session id, never while the agent is asked: {@link #forget()} runs on
  * the EDT and must not wait for the agent. A second call for an id that is still being applied waits for
  * that work to finish instead of sending the settings twice.</p>
+ *
+ * <p>A saved model the agent does not list yet stays pending for the session: the agent's first model list
+ * can be partial (OpenCode lists only its built-in models until it has loaded the user's providers).
+ * {@link #retryPendingModel} sets it once the agent lists it.</p>
  */
 public final class SessionSettingsRestorer {
 
@@ -42,6 +46,22 @@ public final class SessionSettingsRestorer {
 
     /** Completes when the work on {@link #claimedSessionId} has ended; guarded by {@link #lock}. */
     private @NotNull CompletableFuture<Void> claimDone = CompletableFuture.completedFuture(null);
+
+    /**
+     * The session whose saved model waits for the agent to list it, or null; guarded by {@link #lock}. Only
+     * ever the {@link #claimedSessionId}.
+     */
+    private @Nullable String modelPendingSessionId;
+
+    /** What became of the saved model when it was to be set on a session. */
+    private enum ModelOutcome {
+        /** The session runs it now. */
+        SET,
+        /** There is none, or the agent refused it. */
+        NOT_SET,
+        /** The agent's model list lacks it, so it was not sent. */
+        NOT_LISTED
+    }
 
     /**
      * What the user saved for the active agent profile.
@@ -83,19 +103,59 @@ public final class SessionSettingsRestorer {
             claim = claim(sessionId, mine);
         }
         boolean applied = false;
+        ModelOutcome outcome = ModelOutcome.NOT_SET;
         try {
             onNewSession.run();
             Saved values = saved.get();
+            outcome = restoreModel(client, sessionId, values.model());
             // The options get their values on the model the session really runs: the saved one, unless it
             // could not be set, then the agent's own.
-            String model = restoreModel(client, sessionId, values.model())
-                ? values.model()
-                : client.getCurrentModelId();
+            String model = outcome == ModelOutcome.SET ? values.model() : client.getCurrentModelId();
             restoreOptions(client, sessionId, values, model);
             applied = true;
+        } finally {
+            release(mine, applied, sessionId, outcome == ModelOutcome.NOT_LISTED);
+        }
+        // The agent may have listed the model while this call was running, before the mark was set: its
+        // notification found nothing pending then.
+        if (outcome == ModelOutcome.NOT_LISTED) retryPendingModel(client, sessionId, saved);
+        return true;
+    }
+
+    /**
+     * Sets the saved model on {@code sessionId} if it was pending there and the agent lists it now, then gives
+     * the options their values on it. Nothing is sent when the session already runs the saved model; the
+     * model stays pending while the agent still does not list it. For when the agent's model list changes,
+     * and before a prompt.
+     *
+     * <p>It holds the session's claim while it asks the agent, so a {@link #restoreOnce} for the session (the
+     * next prompt) waits until the model is set instead of sending the prompt on the old one.</p>
+     *
+     * @param saved read when the model is pending, so a model picked meanwhile is the one sent
+     * @return true when the model was set by this call
+     */
+    public boolean retryPendingModel(@NotNull AbstractClient client, @NotNull String sessionId,
+                                     @NotNull Supplier<Saved> saved) {
+        CompletableFuture<Void> mine = new CompletableFuture<>();
+        if (!claimPendingModel(sessionId, mine)) return false;
+        boolean stillPending = true;
+        try {
+            Saved values = saved.get();
+            String model = values.model();
+            if (model == null || model.isEmpty() || model.equals(client.getCurrentModelId())) {
+                stillPending = false;
+                return false;
+            }
+            if (!isListed(client, model)) return false;
+            LOG.info("Setting the saved model '" + model + "' on session " + sessionId + " now that the agent lists it");
+            ModelOutcome outcome = restoreModel(client, sessionId, model);
+            // Sent once: a refusal would come again on every later change of the list.
+            stillPending = outcome == ModelOutcome.NOT_LISTED;
+            if (outcome != ModelOutcome.SET) return false;
+            restoreOptions(client, sessionId, values, model);
             return true;
         } finally {
-            release(mine, applied);
+            endPendingModelClaim(mine, sessionId, stillPending);
         }
     }
 
@@ -103,6 +163,7 @@ public final class SessionSettingsRestorer {
     public void forget() {
         synchronized (lock) {
             claimedSessionId = null;
+            modelPendingSessionId = null;
         }
     }
 
@@ -111,15 +172,57 @@ public final class SessionSettingsRestorer {
         synchronized (lock) {
             if (sessionId.equals(claimedSessionId)) return claimDone;
             claimedSessionId = sessionId;
+            modelPendingSessionId = null;
             claimDone = mine;
             return mine;
         }
     }
 
-    /** Ends the claim of {@code mine}; a failed one gives the id back, unless it was claimed again since. */
-    private void release(@NotNull CompletableFuture<Void> mine, boolean applied) {
+    /**
+     * Ends the claim of {@code mine}; a failed one gives the id back, unless it was claimed again since. An
+     * applied one whose saved model was not listed leaves the model pending.
+     */
+    private void release(@NotNull CompletableFuture<Void> mine, boolean applied, @NotNull String sessionId,
+                         boolean modelPending) {
         synchronized (lock) {
-            if (!applied && claimDone == mine) claimedSessionId = null;
+            if (claimDone == mine) {
+                if (!applied) claimedSessionId = null;
+                else if (modelPending) modelPendingSessionId = sessionId;
+            }
+        }
+        mine.complete(null);
+    }
+
+    /**
+     * Claims {@code sessionId} for {@code mine} to retry its pending model, first waiting for any other call on
+     * it; false when no model is pending there, or when interrupted while waiting.
+     */
+    private boolean claimPendingModel(@NotNull String sessionId, @NotNull CompletableFuture<Void> mine) {
+        while (true) {
+            CompletableFuture<Void> other;
+            synchronized (lock) {
+                if (!sessionId.equals(modelPendingSessionId)) return false;
+                if (claimDone.isDone()) {
+                    modelPendingSessionId = null;
+                    claimDone = mine;
+                    return true;
+                }
+                other = claimDone;
+            }
+            if (!awaitOtherCall(other)) return false;
+        }
+    }
+
+    /**
+     * Ends a retry's claim; the model stays pending if asked, unless the session was forgotten or replaced
+     * meanwhile.
+     */
+    private void endPendingModelClaim(@NotNull CompletableFuture<Void> mine, @NotNull String sessionId,
+                                      boolean stillPending) {
+        synchronized (lock) {
+            if (stillPending && claimDone == mine && sessionId.equals(claimedSessionId)) {
+                modelPendingSessionId = sessionId;
+            }
         }
         mine.complete(null);
     }
@@ -139,29 +242,38 @@ public final class SessionSettingsRestorer {
         }
     }
 
-    /** Sets the saved model; false when there is none, the agent does not offer it, or the agent refused it. */
-    private static boolean restoreModel(@NotNull AbstractClient client, @NotNull String sessionId,
-                                        @Nullable String savedModel) {
-        if (savedModel == null || savedModel.isEmpty()) return false;
-        List<Model> available;
-        try {
-            available = client.getAvailableModels();
-        } catch (Exception e) {
-            LOG.warn("Failed to retrieve available models for model validation — skipping setModel validation", e);
-            available = List.of();
-        }
-        // An agent that lists no models cannot be checked, so the saved one is sent as is.
+    /** Sets the saved model, unless there is none or the agent does not list it. */
+    private static @NotNull ModelOutcome restoreModel(@NotNull AbstractClient client, @NotNull String sessionId,
+                                                      @Nullable String savedModel) {
+        if (savedModel == null || savedModel.isEmpty()) return ModelOutcome.NOT_SET;
+        List<Model> available = availableModels(client);
+        // An agent that lists no models cannot be checked, so the saved one is sent as is. One that lists others
+        // would accept it and then answer the next prompt with an empty turn.
         if (!available.isEmpty() && available.stream().noneMatch(m -> savedModel.equals(m.id()))) {
-            LOG.warn("Saved model '" + savedModel
-                + "' is not in the available models list — skipping setModel to avoid empty turn");
-            return false;
+            LOG.info("Saved model '" + savedModel + "' is not in the agent's model list (yet) — it stays pending "
+                + "until the agent lists it");
+            return ModelOutcome.NOT_LISTED;
         }
         try {
             client.setModel(sessionId, savedModel);
-            return true;
+            return ModelOutcome.SET;
         } catch (Exception e) {
-            LOG.warn("Failed to set model " + savedModel + " on new session", e);
-            return false;
+            LOG.warn("Failed to set model " + savedModel + " on session " + sessionId, e);
+            return ModelOutcome.NOT_SET;
+        }
+    }
+
+    /** Whether the agent lists {@code model}; an empty list cannot show it, so it is not one. */
+    private static boolean isListed(@NotNull AbstractClient client, @NotNull String model) {
+        return availableModels(client).stream().anyMatch(m -> model.equals(m.id()));
+    }
+
+    private static @NotNull List<Model> availableModels(@NotNull AbstractClient client) {
+        try {
+            return client.getAvailableModels();
+        } catch (Exception e) {
+            LOG.warn("Failed to retrieve available models for model validation — skipping setModel validation", e);
+            return List.of();
         }
     }
 
