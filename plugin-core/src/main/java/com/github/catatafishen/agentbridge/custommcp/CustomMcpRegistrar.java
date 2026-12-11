@@ -311,10 +311,7 @@ public final class CustomMcpRegistrar implements Disposable {
     public synchronized void dispose() {
         CustomMcpSettings.getInstance(project).removeListener(settingsListener);
         for (AutoCloseable client : clientByServer.values()) {
-            try {
-                client.close();
-            } catch (Exception ignored) {
-            }
+            closeQuietly(client);
         }
         clientByServer.clear();
         registeredByServer.clear();
@@ -521,10 +518,19 @@ public final class CustomMcpRegistrar implements Disposable {
 
         AutoCloseable oldClient = clientByServer.remove(serverId);
         if (oldClient != null) {
-            try {
-                oldClient.close();
-            } catch (Exception ignored) {
-            }
+            closeQuietly(oldClient);
+        }
+    }
+
+    /**
+     * Closes a client during teardown. A failure here cannot be acted on (the server is going away
+     * either way), so it is logged at debug level instead of propagated.
+     */
+    private static void closeQuietly(@NotNull AutoCloseable client) {
+        try {
+            client.close();
+        } catch (Exception e) {
+            LOG.debug("Failed to close custom MCP client: " + e.getMessage());
         }
     }
 
