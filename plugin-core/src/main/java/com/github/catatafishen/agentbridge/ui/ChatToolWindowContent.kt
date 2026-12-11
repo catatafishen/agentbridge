@@ -2731,8 +2731,10 @@ class ChatToolWindowContent(
                 LOG.warn("Error stopping agent during agent switch", ex)
             }
         }
-        // The persisted resume id stays, so the restarted process can continue the agent session.
-        resetSessionState()
+        // The restarted process resumes the same agent session, so only the chat's own hold on it ends.
+        // resetSessionState() would drop the session (AcpClient.dropCurrentSession() clears the saved
+        // resume id), re-send the conversation summary and reset the session's cost baseline and counters.
+        promptOrchestrator.releaseSession()
         updateSessionInfo()
         modelSelector.loadModelsAsync(
             onSuccess = { showConnectedChat("Switched to agent: $slug") },

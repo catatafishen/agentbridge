@@ -123,9 +123,20 @@ class PromptOrchestrator(
             // If the agent isn't running (e.g. it failed to start), there is no session to drop —
             // the session state on a not-yet-started client is already empty.
             agentManager.clientIfRunning?.dropCurrentSession()
-            finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.SESSION_ENDED)
-            sessionSettings.forget()
+            releaseSession()
         }
+
+    /**
+     * Ends the chat's own state for the agent session: its background sub-agents are marked ended (they
+     * ran in the agent process, which ends) and the saved settings are applied again (a new process
+     * opens the session with its own defaults). On its own, for an agent process restart such as a
+     * mode switch, the client's saved resume id stays, so the restarted process continues the same
+     * agent session. Clearing [currentSessionId] also drops the agent session.
+     */
+    internal fun releaseSession() {
+        finishBackgroundSubAgents(MessageFormatter.ChipStatus.FAILED, BackgroundSubAgentNotes.SESSION_ENDED)
+        sessionSettings.forget()
+    }
 
     /**
      * Applies the saved model and session options once per session id, whether the chat reaches the
