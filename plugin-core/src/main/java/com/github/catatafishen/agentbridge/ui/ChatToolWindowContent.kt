@@ -22,6 +22,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.ui.EditorTextField
 import com.intellij.ui.JBColor
@@ -595,7 +596,6 @@ class ChatToolWindowContent(
             is SessionUpdate.ToolCall -> handleToolCall(update)
             is SessionUpdate.ToolCallUpdate -> handleToolCallUpdate(update)
             is SessionUpdate.Plan -> handlePlanUpdate(update)
-            is SessionUpdate.ConfigOptionsChanged -> handleConfigOptionsChanged()
             is SessionUpdate.ChildSessionUpdate -> handleClientUpdate(update.update())
             else -> Unit
         }
@@ -603,17 +603,29 @@ class ChatToolWindowContent(
 
     /**
      * Refreshes the model dropdown when the agent pushes a `config_option_update` that changed the
-     * model list. Kiro v3 exposes models as a `model` session config option and re-sends them via
-     * notification after `/session-clear`; the client re-syncs its own model list, but the cached
+     * model list, during a turn or outside one. Kiro v3 exposes models as a `model` session config
+     * option and re-sends them via notification after `/session-clear`. OpenCode lists only its
+     * built-in models until it has loaded the user's providers, then sends the full list, often
+     * before the first prompt. The client re-syncs its own model list, but the cached
      * [ModelSelectorService.loadedModels] backing the bottom-right dropdown must be refreshed too.
-     * Also keeps the web panel's stored model JSON consistent. No-op when the client reports no
-     * models, so unrelated config-option changes never blank the dropdown.
+     * Also keeps the web panel's stored model JSON consistent, and sets a saved model the session
+     * could not get while the agent did not list it. No-op for the dropdown when the client reports
+     * no models, so unrelated config-option changes never blank it.
      */
     private fun handleConfigOptionsChanged() {
         ApplicationManager.getApplication().invokeLater {
             if (modelSelector.syncFromClientModels() != null) {
                 ChatWebServer.getInstance(project)?.setModelsJson(modelSelector.buildModelsJson())
             }
+            if (::promptOrchestrator.isInitialized) promptOrchestrator.retryPendingSessionModel()
+        }
+    }
+
+    private fun registerConfigOptionsListener() {
+        val listener = Runnable { handleConfigOptionsChanged() }
+        agentManager.addConfigOptionsListener(listener)
+        Disposer.register(toolWindow.disposable) {
+            agentManager.removeConfigOptionsListener(listener)
         }
     }
 
@@ -826,7 +838,7 @@ class ChatToolWindowContent(
 
     private fun createSessionStatsPanel(): com.github.catatafishen.agentbridge.ui.side.SessionStatsPanel {
         processingTimerPanel = ProcessingTimerPanel()
-        com.intellij.openapi.util.Disposer.register(project, processingTimerPanel)
+        Disposer.register(project, processingTimerPanel)
 
         val statsUsageGraphPanel = UsageGraphPanel().apply {
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -851,7 +863,7 @@ class ChatToolWindowContent(
             com.github.catatafishen.agentbridge.ui.side.SidePanel(project, broadcastPanel, sessionStatsPanel).apply {
                 border = JBUI.Borders.empty(4)
             }
-        com.intellij.openapi.util.Disposer.register(toolWindow.disposable, side)
+        Disposer.register(toolWindow.disposable, side)
         sidePanel = side
         side.setOnPlanTitleChanged { newTitle ->
             sidePanel?.updatePlanTabText(newTitle)
@@ -866,7 +878,7 @@ class ChatToolWindowContent(
                 rootSplitter.proportion = defaultReviewProportion
             }
         }
-        com.intellij.openapi.util.Disposer.register(toolWindow.disposable) {
+        Disposer.register(toolWindow.disposable) {
             PromptDbService.getInstance(project).registerShowPanelCallback(null)
         }
     }
@@ -895,12 +907,13 @@ class ChatToolWindowContent(
             loadModels()
         }
         registerAgentSwitchBannerRefresh()
+        registerConfigOptionsListener()
 
         val status = StatusBanner(project)
         statusBanner = status
         val ghBanner = createGhSetupBanner { billing.loadBillingData() }
         val banners = listOf(copilotBanner!!, ghBanner)
-        com.intellij.openapi.util.Disposer.register(toolWindow.disposable) { banners.forEach { it.stopPolling() } }
+        Disposer.register(toolWindow.disposable) { banners.forEach { it.stopPolling() } }
         northStack.add(copilotBanner!!)
         northStack.add(ghBanner)
         northStack.add(GitWarningBanner(project))
@@ -1839,7 +1852,7 @@ class ChatToolWindowContent(
 
         val pauseService = McpPauseService.getInstance(project)
         pauseService.addListener(pauseTypingBubbleListener)
-        com.intellij.openapi.util.Disposer.register(toolWindow.disposable) {
+        Disposer.register(toolWindow.disposable) {
             pauseService.removeListener(pauseTypingBubbleListener)
         }
 
@@ -2777,7 +2790,7 @@ class ChatToolWindowContent(
                 refreshShortcutHints()
             }
         }
-        com.intellij.openapi.util.Disposer.register(project, consolePanel)
+        Disposer.register(project, consolePanel)
 
         setupNudgeLifecycleListener()
 

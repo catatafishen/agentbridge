@@ -203,6 +203,48 @@ class AcpClientProtocolTest {
         }
 
         @Test
+        void configOptionUpdateOutsideATurnTellsTheListenerWithTheNewModelsInPlace() {
+            // OpenCode sends its full model list once it has loaded the user's providers, often before
+            // the first prompt, when no turn consumer listens.
+            JsonObject params = JsonParser.parseString("""
+                {
+                  "update": {
+                    "sessionUpdate": "config_option_update",
+                    "configOptions": [
+                      {"id": "model", "label": "Model", "values": [
+                        {"id": "builtin/free", "label": "Free"},
+                        {"id": "custom/model", "label": "Custom"}
+                      ]}
+                    ]
+                  }
+                }""").getAsJsonObject();
+            List<List<String>> modelsSeen = new ArrayList<>();
+            client.setConfigOptionsListener(
+                () -> modelsSeen.add(client.getAvailableModels().stream().map(Model::id).toList()));
+
+            client.handleSessionUpdate(params);
+
+            assertEquals(List.of(List.of("builtin/free", "custom/model")), modelsSeen);
+        }
+
+        @Test
+        void otherUpdatesDoNotTellTheConfigOptionsListener() {
+            JsonObject params = JsonParser.parseString("""
+                {
+                  "update": {
+                    "sessionUpdate": "available_commands_update",
+                    "availableCommands": [{"name": "help", "description": "Show help"}]
+                  }
+                }""").getAsJsonObject();
+            List<String> told = new ArrayList<>();
+            client.setConfigOptionsListener(() -> told.add("told"));
+
+            client.handleSessionUpdate(params);
+
+            assertEquals(List.of(), told);
+        }
+
+        @Test
         void availableCommandsChangedUpdatesInternalState() {
             JsonObject params = JsonParser.parseString("""
                 {

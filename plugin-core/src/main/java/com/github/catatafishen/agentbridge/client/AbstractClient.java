@@ -11,6 +11,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -302,6 +303,28 @@ public abstract class AbstractClient {
      */
     public @Nullable String getCurrentModelId() {
         return null;
+    }
+
+    /**
+     * Told when the agent changes the session's config options on its own; see {@link #setConfigOptionsListener}.
+     */
+    private final AtomicReference<Runnable> configOptionsListener = new AtomicReference<>();
+
+    /**
+     * Sets the listener told after the agent changed the session's config options (models, modes, effort) by
+     * itself, outside a request of ours: OpenCode, for one, lists only its built-in models until it has loaded
+     * the user's providers, and then sends the full list. {@link #getAvailableModels()} and
+     * {@link #getCurrentModelId()} already hold the new values when it runs. It runs on the thread that read the
+     * change, which must not block, so hand any work off. Null removes it.
+     */
+    public final void setConfigOptionsListener(@Nullable Runnable listener) {
+        configOptionsListener.set(listener);
+    }
+
+    /** Tells the {@link #setConfigOptionsListener listener}, if any, that the config options changed. */
+    protected final void notifyConfigOptionsChanged() {
+        Runnable listener = configOptionsListener.get();
+        if (listener != null) listener.run();
     }
 
     /**

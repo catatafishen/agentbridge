@@ -23,6 +23,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -111,7 +112,7 @@ public final class ActiveAgentManager implements Disposable {
 
     // ── Active profile ───────────────────────────────────────────────────────
 
-    private final java.util.List<Runnable> switchListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<Runnable> switchListeners = new CopyOnWriteArrayList<>();
 
     public void addSwitchListener(@NotNull Runnable listener) {
         switchListeners.add(listener);
@@ -119,6 +120,31 @@ public final class ActiveAgentManager implements Disposable {
 
     public void removeSwitchListener(@NotNull Runnable listener) {
         switchListeners.remove(listener);
+    }
+
+    private final List<Runnable> configOptionsListeners = new CopyOnWriteArrayList<>();
+
+    /**
+     * Adds a listener told whenever the running agent changes its session config options by itself
+     * ({@link AbstractClient#setConfigOptionsListener}), whichever client is running then. It runs on the
+     * client's reader thread, which must not block.
+     */
+    public void addConfigOptionsListener(@NotNull Runnable listener) {
+        configOptionsListeners.add(listener);
+    }
+
+    public void removeConfigOptionsListener(@NotNull Runnable listener) {
+        configOptionsListeners.remove(listener);
+    }
+
+    private void fireConfigOptionsChanged() {
+        for (Runnable listener : configOptionsListeners) {
+            try {
+                listener.run();
+            } catch (RuntimeException e) {
+                LOG.warn("Config options listener failed", e);
+            }
+        }
     }
 
     /**
@@ -377,6 +403,8 @@ public final class ActiveAgentManager implements Disposable {
 
             AbstractClient previous = acpClient.get();
             if (previous != null) {
+                // Its late updates must not reach the listeners as if they came from the new client.
+                previous.setConfigOptionsListener(null);
                 previous.close();
             }
 
@@ -396,6 +424,8 @@ public final class ActiveAgentManager implements Disposable {
                 case ACP, IN_PROCESS -> createAcpClient(agentId);
             };
             acpClient.set(client);
+            // Before start(): the agent can change its options while the session is being set up.
+            client.setConfigOptionsListener(this::fireConfigOptionsChanged);
 
             // Apply persisted agent selection before start() builds the launch command.
             // Must happen before client.start() since buildCommand() reads getCurrentAgentSlug().
@@ -434,6 +464,8 @@ public final class ActiveAgentManager implements Disposable {
         started = false;
         AbstractClient clientToStop = acpClient.getAndSet(null);
         if (clientToStop != null) {
+            // Its late updates must not reach the listeners as if they came from the next client.
+            clientToStop.setConfigOptionsListener(null);
             try {
                 clientToStop.close();
             } catch (Exception e) {

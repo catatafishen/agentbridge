@@ -50,6 +50,10 @@ class SessionSettingsRestorerTest {
         return restorer.restoreOnce(client, sessionId, () -> saved, newSessions::incrementAndGet);
     }
 
+    private boolean retry(FakeClient client, String sessionId, SessionSettingsRestorer.Saved saved) {
+        return restorer.retryPendingModel(client, sessionId, () -> saved);
+    }
+
     @Test
     @DisplayName("the first call for a session sends the saved model, then each saved option")
     void firstCallSendsModelThenOptions() {
@@ -145,6 +149,184 @@ class SessionSettingsRestorerTest {
         restore(client, "s1", saved("p/gone", Map.of("effort", "high")));
 
         assertEquals(List.of("option s1 effort=high"), client.calls);
+    }
+
+    @Test
+    @DisplayName("a saved model the agent lists later is set then, and the options get their values on it")
+    void pendingModelIsSetOnceListed() {
+        // OpenCode after a cold start: its built-in models first, the configured providers later.
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of(EFFORT));
+        client.currentModel = "builtin/free";
+        SessionSettingsRestorer.Saved saved = saved("custom/saved", Map.of("effort", "high"));
+        restore(client, "s1", saved);
+        assertEquals(List.of("option s1 effort=high"), client.calls);
+        client.calls.clear();
+
+        client.listModels("builtin/free", "custom/saved");
+
+        assertTrue(retry(client, "s1", saved));
+        assertEquals(List.of("model s1 custom/saved", "option s1 effort=high"), client.calls);
+    }
+
+    @Test
+    @DisplayName("a pending model is set only once")
+    void pendingModelIsSetOnce() {
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of());
+        SessionSettingsRestorer.Saved saved = saved("custom/saved", Map.of());
+        restore(client, "s1", saved);
+        client.listModels("builtin/free", "custom/saved");
+        retry(client, "s1", saved);
+        client.calls.clear();
+
+        assertFalse(retry(client, "s1", saved));
+        assertEquals(List.of(), client.calls);
+    }
+
+    @Test
+    @DisplayName("a pending model the agent still does not list stays pending")
+    void pendingModelWaitsWhileNotListed() {
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of());
+        SessionSettingsRestorer.Saved saved = saved("custom/saved", Map.of());
+        restore(client, "s1", saved);
+
+        client.listModels("builtin/free", "builtin/other");
+        assertFalse(retry(client, "s1", saved));
+        client.listModels();
+        assertFalse(retry(client, "s1", saved));
+        assertEquals(List.of(), client.calls);
+
+        client.listModels("builtin/free", "custom/saved");
+        assertTrue(retry(client, "s1", saved));
+        assertEquals(List.of("model s1 custom/saved"), client.calls);
+    }
+
+    @Test
+    @DisplayName("nothing is sent for a pending model the session already runs")
+    void pendingModelTheSessionRunsIsNotSent() {
+        // The resumed session kept its model; only the agent's list lacked it.
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of());
+        client.currentModel = "custom/saved";
+        SessionSettingsRestorer.Saved saved = saved("custom/saved", Map.of());
+        restore(client, "s1", saved);
+        client.listModels("builtin/free", "custom/saved");
+
+        assertFalse(retry(client, "s1", saved));
+        assertEquals(List.of(), client.calls);
+    }
+
+    @Test
+    @DisplayName("the retry sends the model saved at that time, not the one the restore skipped")
+    void retryReadsTheSavedModelAgain() {
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of());
+        client.currentModel = "builtin/free";
+        restore(client, "s1", saved("custom/old", Map.of()));
+        client.listModels("builtin/free", "custom/old", "custom/new");
+
+        assertTrue(retry(client, "s1", saved("custom/new", Map.of())));
+        assertEquals(List.of("model s1 custom/new"), client.calls);
+    }
+
+    @Test
+    @DisplayName("a pending model the agent refuses is not sent again")
+    void refusedPendingModelIsNotRetried() {
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of());
+        SessionSettingsRestorer.Saved saved = saved("custom/saved", Map.of());
+        restore(client, "s1", saved);
+        client.listModels("builtin/free", "custom/saved");
+        client.failSetModel = true;
+        assertFalse(retry(client, "s1", saved));
+        client.failSetModel = false;
+
+        assertFalse(retry(client, "s1", saved));
+        assertEquals(List.of(), client.calls);
+    }
+
+    @Test
+    @DisplayName("no model is pending for a session restored with its saved model, another session, or after forget")
+    void retryWithoutAPendingModelSendsNothing() {
+        FakeClient client = new FakeClient(List.of("custom/saved"), List.of());
+        SessionSettingsRestorer.Saved saved = saved("custom/saved", Map.of());
+        restore(client, "s1", saved);
+        client.calls.clear();
+        assertFalse(retry(client, "s1", saved));
+
+        client.listModels("builtin/free");
+        restore(client, "s2", saved);
+        client.listModels("custom/saved");
+        assertFalse(retry(client, "s1", saved));
+
+        restorer.forget();
+        assertFalse(retry(client, "s2", saved));
+        assertEquals(List.of(), client.calls);
+    }
+
+    @Test
+    @DisplayName("a model the agent lists while the restore is running is set by that restore")
+    void modelListedDuringTheRestoreIsSet() {
+        // The agent's notification came before the model was marked pending, so its retry found nothing.
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of());
+        client.modelsAfterFirstRead = List.of("builtin/free", "custom/saved");
+
+        restore(client, "s1", saved("custom/saved", Map.of()));
+
+        assertEquals(List.of("model s1 custom/saved"), client.calls);
+    }
+
+    @Test
+    @DisplayName("a model the agent stops listing between the retry's two reads stays pending")
+    void modelDroppedDuringTheRetryStaysPending() {
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of());
+        SessionSettingsRestorer.Saved saved = saved("custom/saved", Map.of());
+        restore(client, "s1", saved);
+        client.listModels("builtin/free", "custom/saved");
+        client.modelsAfterFirstRead = List.of("builtin/free");
+
+        assertFalse(retry(client, "s1", saved));
+        assertEquals(List.of(), client.calls);
+
+        client.listModels("builtin/free", "custom/saved");
+        assertTrue(retry(client, "s1", saved));
+        assertEquals(List.of("model s1 custom/saved"), client.calls);
+    }
+
+    @Test
+    @DisplayName("a prompt's restore waits while a retry sets the pending model, so it is not sent on the old one")
+    void restoreWaitsForARunningRetry() throws Exception {
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of());
+        SessionSettingsRestorer.Saved saved = saved("custom/saved", Map.of());
+        restore(client, "s1", saved);
+        client.listModels("builtin/free", "custom/saved");
+        client.blockSetModel();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> retrying = pool.submit(() -> retry(client, "s1", saved));
+            assertTrue(client.modelEntered.await(5, TimeUnit.SECONDS));
+            Future<Boolean> prompt = pool.submit(() -> restore(client, "s1", saved));
+
+            assertThrows(TimeoutException.class, () -> prompt.get(200, TimeUnit.MILLISECONDS));
+            client.releaseModel.countDown();
+
+            assertTrue(retrying.get(5, TimeUnit.SECONDS));
+            assertFalse(prompt.get(5, TimeUnit.SECONDS));
+            assertEquals(List.of("model s1 custom/saved"), client.calls);
+        } finally {
+            client.releaseModel.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("a new session drops the pending model of the one before")
+    void newSessionDropsTheOldPendingModel() {
+        FakeClient client = new FakeClient(List.of("builtin/free"), List.of());
+        SessionSettingsRestorer.Saved saved = saved("custom/saved", Map.of());
+        restore(client, "s1", saved);
+        restore(client, "s2", saved(null, Map.of()));
+        client.listModels("builtin/free", "custom/saved");
+
+        assertFalse(retry(client, "s1", saved));
+        assertFalse(retry(client, "s2", saved));
+        assertEquals(List.of(), client.calls);
     }
 
     @Test
@@ -281,15 +463,26 @@ class SessionSettingsRestorerTest {
         final CountDownLatch releaseModel = new CountDownLatch(1);
         private boolean blockSetModel;
         boolean failListOptions;
-        private final List<Model> models;
+        private volatile List<Model> models;
+        /** The list the agent reports from the second read on, as if it changed meanwhile; null to keep it. */
+        List<String> modelsAfterFirstRead;
         private final List<SessionOption> options;
         boolean failSetModel;
         String failingOption;
         String currentModel;
 
         FakeClient(List<String> modelIds, List<SessionOption> options) {
-            this.models = modelIds.stream().map(id -> new Model(id, id, null, null)).toList();
+            this.models = toModels(modelIds);
             this.options = options;
+        }
+
+        /** Replaces the models the agent lists, as its {@code config_option_update} does. */
+        void listModels(String... modelIds) {
+            models = toModels(List.of(modelIds));
+        }
+
+        private static List<Model> toModels(List<String> modelIds) {
+            return modelIds.stream().map(id -> new Model(id, id, null, null)).toList();
         }
 
         @Override
@@ -334,7 +527,12 @@ class SessionSettingsRestorerTest {
 
         @Override
         public List<Model> getAvailableModels() {
-            return models;
+            List<Model> listed = models;
+            if (modelsAfterFirstRead != null) {
+                models = toModels(modelsAfterFirstRead);
+                modelsAfterFirstRead = null;
+            }
+            return listed;
         }
 
         @Override
@@ -347,6 +545,7 @@ class SessionSettingsRestorerTest {
             if (failSetModel) throw new IllegalStateException("model switch failed");
             if (blockSetModel) awaitRelease();
             calls.add("model " + sessionId + " " + modelId);
+            currentModel = modelId;
         }
 
         @Override
