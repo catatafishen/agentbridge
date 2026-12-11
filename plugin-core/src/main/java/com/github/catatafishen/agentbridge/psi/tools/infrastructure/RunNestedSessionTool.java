@@ -84,8 +84,9 @@ public final class RunNestedSessionTool extends InfrastructureTool {
             + NestedSessionPolicy.READ_TOOL_ID + " with that id to wait further, read the answer so far, or "
             + "cancel it. `max_runtime_seconds` " + limits(DEFAULT_MAX_RUNTIME_SECONDS, MAX_RUNTIME_SECONDS)
             + " is how long the session itself may run before it is stopped. "
-            + "Only one nested session runs at a time. Returns the answer text, or an error that says why "
-            + "there is none.";
+            + "Only one nested session runs at a time. Returns the answer text, followed by a "
+            + "`[Nested session usage]` line with the context use, token counts and cost when the agent "
+            + "reports them, or an error that says why there is none.";
     }
 
     @Override

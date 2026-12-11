@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.client.nested;
 
+import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.ui.ChatPanelApi;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -117,6 +118,69 @@ class NestedSessionChatViewTest {
         order.verify(panel).appendSubAgentText(anyString(), eq("one "), eq(null));
         order.verify(panel).appendSubAgentText(anyString(), eq("two"), eq(null));
         verify(panel, times(2)).appendSubAgentText(anyString(), anyString(), any());
+    }
+
+    // ── the context gauge in the entry's header ──
+
+    @Test
+    void aTurnsUsageWithBothContextFiguresUpdatesTheGauge() {
+        ChatPanelApi panel = mock(ChatPanelApi.class);
+        NestedSessionChatView view = new NestedSessionChatView(panel);
+        view.start("Koog", "Review", "do it");
+
+        view.onUsage(new SessionUpdate.TurnUsage(1200, 300, null, 40_000L, 1_000_000L));
+
+        verify(panel).updateSubAgentContext(anyString(), eq(40_000L), eq(1_000_000L));
+    }
+
+    @Test
+    void aTurnsUsageWithoutAWindowLeavesTheGaugeAlone() {
+        // The chat input's gauge ignores it too: a fraction needs both figures.
+        ChatPanelApi panel = mock(ChatPanelApi.class);
+        NestedSessionChatView view = new NestedSessionChatView(panel);
+        view.start("Koog", "Review", "do it");
+
+        view.onUsage(new SessionUpdate.TurnUsage(1200, 300, null, 40_000L, null));
+
+        verify(panel, never()).updateSubAgentContext(anyString(), any(), any());
+    }
+
+    @Test
+    void aUsageUpdateReplacesTheFiguresEveryTime() {
+        ChatPanelApi panel = mock(ChatPanelApi.class);
+        NestedSessionChatView view = new NestedSessionChatView(panel);
+        view.start("Copilot", "Review", "do it");
+
+        view.onUsage(new SessionUpdate.SessionUsage(10L, 200_000L, null, null));
+        view.onUsage(new SessionUpdate.SessionUsage(50L, 200_000L, null, null));
+
+        InOrder order = inOrder(panel);
+        order.verify(panel).updateSubAgentContext(anyString(), eq(10L), eq(200_000L));
+        order.verify(panel).updateSubAgentContext(anyString(), eq(50L), eq(200_000L));
+    }
+
+    @Test
+    void theGaugeIsAddressedToTheEntryOfTheSession() {
+        ChatPanelApi panel = mock(ChatPanelApi.class);
+        NestedSessionChatView view = new NestedSessionChatView(panel);
+        view.start("Koog", "Review", "do it");
+
+        view.onUsage(new SessionUpdate.SessionUsage(1L, 2L, null, null));
+
+        ArgumentCaptor<String> entry = ArgumentCaptor.forClass(String.class);
+        verify(panel).addSubAgentEntry(entry.capture(), anyString(), anyString(), anyString(), any());
+        verify(panel).updateSubAgentContext(eq(entry.getValue()), eq(1L), eq(2L));
+    }
+
+    @Test
+    void otherUpdatesDoNotTouchTheGauge() {
+        ChatPanelApi panel = mock(ChatPanelApi.class);
+        NestedSessionChatView view = new NestedSessionChatView(panel);
+        view.start("Koog", "Review", "do it");
+
+        view.onUsage(new SessionUpdate.SessionInfoChanged("title"));
+
+        verify(panel, never()).updateSubAgentContext(anyString(), any(), any());
     }
 
     // ── how the panel recognises a nested session's entry ──

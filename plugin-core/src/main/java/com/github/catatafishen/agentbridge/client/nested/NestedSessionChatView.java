@@ -2,6 +2,7 @@ package com.github.catatafishen.agentbridge.client.nested;
 
 import com.github.catatafishen.agentbridge.bridge.MessageFormatter;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
+import com.github.catatafishen.agentbridge.session.TurnUsageTracker;
 import com.github.catatafishen.agentbridge.ui.ChatPanelApi;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -31,6 +32,10 @@ public final class NestedSessionChatView implements NestedSessionRunner.Listener
      * the thread the agent streams on.
      */
     private volatile boolean streamedText;
+    /**
+     * The context figures, merged by the rules of the chat input's gauge. Written by the thread the agent streams on.
+     */
+    private final TurnUsageTracker usage = new TurnUsageTracker();
 
     public NestedSessionChatView(@NotNull ChatPanelApi panel) {
         this.panel = panel;
@@ -76,6 +81,20 @@ public final class NestedSessionChatView implements NestedSessionRunner.Listener
         String details = update.error() != null ? update.error() : update.result();
         panel.updateSubAgentToolCall(toolId(update.toolCallId()), status, details, update.description(),
             update.autoDenied(), update.denialReason(), update.arguments());
+    }
+
+    @Override
+    public void onUsage(@NotNull SessionUpdate update) {
+        // The same rules as the chat input's gauge (PromptOrchestrator): a turn's usage counts only with both context
+        // figures, a usage_update always replaces them.
+        boolean changed = false;
+        if (update instanceof SessionUpdate.TurnUsage turn) {
+            changed = usage.add(turn);
+        } else if (update instanceof SessionUpdate.SessionUsage session) {
+            usage.add(session);
+            changed = true;
+        }
+        if (changed) panel.updateSubAgentContext(entryId, usage.contextUsed(), usage.contextSize());
     }
 
     /**
