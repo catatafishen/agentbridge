@@ -4,10 +4,13 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.ValidationInfo
+import com.intellij.openapi.util.text.StringUtil
+import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.ToolbarDecorator
-import com.intellij.openapi.ui.ComboBox
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
@@ -17,19 +20,9 @@ import com.intellij.ui.dsl.builder.RowLayout
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.table.JBTable
 import com.intellij.util.ui.JBUI
-import java.awt.BorderLayout
-import java.awt.CardLayout
-import java.awt.Dimension
-import java.awt.GridBagConstraints
-import java.awt.GridBagLayout
-import java.awt.GridLayout
-import javax.swing.JButton
-import javax.swing.JCheckBox
-import javax.swing.JComponent
-import javax.swing.JLabel
-import javax.swing.JPanel
-import javax.swing.JScrollPane
-import javax.swing.ListSelectionModel
+import java.awt.*
+import javax.swing.*
+import javax.swing.event.DocumentEvent
 import javax.swing.table.AbstractTableModel
 
 class CustomMcpConfigurable(private val project: Project) :
@@ -194,11 +187,11 @@ class CustomMcpConfigurable(private val project: Project) :
             return registrar.statusDetailSnapshot[server.id] ?: when {
                 status == CustomMcpRegistrar.ServerStatus.UNKNOWN && server.isEnabled && server.isConfigured -> "Checking..."
                 else -> when (status) {
-                CustomMcpRegistrar.ServerStatus.CONNECTED -> "Running"
-                CustomMcpRegistrar.ServerStatus.LOADING -> "Checking..."
-                CustomMcpRegistrar.ServerStatus.ERROR -> "Connection failed"
-                CustomMcpRegistrar.ServerStatus.DISABLED -> "Disabled"
-                CustomMcpRegistrar.ServerStatus.UNKNOWN -> "Unknown"
+                    CustomMcpRegistrar.ServerStatus.CONNECTED -> "Running"
+                    CustomMcpRegistrar.ServerStatus.LOADING -> "Checking..."
+                    CustomMcpRegistrar.ServerStatus.ERROR -> "Connection failed"
+                    CustomMcpRegistrar.ServerStatus.DISABLED -> "Disabled"
+                    CustomMcpRegistrar.ServerStatus.UNKNOWN -> "Unknown"
                 }
             }
         }
@@ -218,23 +211,29 @@ class CustomMcpConfigurable(private val project: Project) :
 
 private class ServerDialog(project: Project, initialServer: CustomMcpServerConfig?) : DialogWrapper(project, true) {
     private val initial = initialServer?.copy()
-    private val environment = initial?.environment?.map { CustomMcpServerConfig.McpEnvVar(it.name, it.value) }?.toMutableList()
-        ?: mutableListOf()
+    private val projectBasePath: String? = project.basePath
+    private val environment =
+        initial?.environment?.map { CustomMcpServerConfig.McpEnvVar(it.name, it.value) }?.toMutableList()
+            ?: mutableListOf()
     private val nameField = JBTextField(initial?.name ?: "")
-    private val typeCombo = ComboBox(arrayOf(
-        CustomMcpServerConfig.TYPE_HTTP,
-        CustomMcpServerConfig.TYPE_SSE,
-        CustomMcpServerConfig.TYPE_STDIO
-    )).apply {
+    private val typeCombo = ComboBox(
+        arrayOf(
+            CustomMcpServerConfig.TYPE_HTTP,
+            CustomMcpServerConfig.TYPE_SSE,
+            CustomMcpServerConfig.TYPE_STDIO
+        )
+    ).apply {
         selectedItem = initial?.type ?: CustomMcpServerConfig.TYPE_HTTP
     }
     private val enabledBox = JCheckBox("Active in current session", initial?.isEnabled ?: true)
-    private val defaultEnabledBox = JCheckBox("Default active state for new sessions", initial?.isDefaultEnabled ?: true)
+    private val defaultEnabledBox =
+        JCheckBox("Default active state for new sessions", initial?.isDefaultEnabled ?: true)
     private val urlField = JBTextField(initial?.url ?: "")
-    private val headersArea = JBTextArea(initial?.headers?.joinToString("\n") { "${it.name}: ${it.value}" } ?: "", 4, 40).apply {
-        lineWrap = true
-        wrapStyleWord = false
-    }
+    private val headersArea =
+        JBTextArea(initial?.headers?.joinToString("\n") { "${it.name}: ${it.value}" } ?: "", 4, 40).apply {
+            lineWrap = true
+            wrapStyleWord = false
+        }
     private val commandField = JBTextField(initial?.command ?: "")
     private val argsArea = JBTextArea(initial?.args?.joinToString("\n") ?: "", 4, 40).apply {
         lineWrap = true
@@ -244,6 +243,15 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
         lineWrap = true
         wrapStyleWord = true
     }
+    private val projectRootBox = JCheckBox(
+        "Run in project root (default: the IDE's working directory)",
+        initial?.isProjectRootWorkingDirectory ?: false
+    )
+    private val previewLabel = JBLabel().apply { foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND }
+    private val presetHintLabel = JBLabel().apply { foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND }
+    private val presetCombo = ComboBox(
+        (listOf(NO_PRESET) + CustomMcpPresets.all().map { it.label }).toTypedArray()
+    )
     private val cards = JPanel(CardLayout())
     private val envButton = JButton().apply {
         addActionListener {
@@ -261,8 +269,19 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
         updateEnvButtonLabel()
         cards.add(createRemotePanel(), CARD_REMOTE)
         cards.add(createLocalPanel(), CARD_LOCAL)
-        typeCombo.addActionListener { updateTransportCard() }
+        typeCombo.addActionListener {
+            updateTransportCard()
+            updatePreview()
+        }
+        presetCombo.addActionListener { applySelectedPreset() }
+        val previewUpdater = object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) = updatePreview()
+        }
+        commandField.document.addDocumentListener(previewUpdater)
+        argsArea.document.addDocumentListener(previewUpdater)
+        projectRootBox.addActionListener { updatePreview() }
         updateTransportCard()
+        updatePreview()
         init()
     }
 
@@ -278,12 +297,14 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
             server.url = ""
             server.headers = emptyList()
             server.environment = environment.map { CustomMcpServerConfig.McpEnvVar(it.name, it.value) }
+            server.isProjectRootWorkingDirectory = projectRootBox.isSelected
         } else {
             server.type = typeCombo.selectedItem as String
             server.url = urlField.text.trim()
             server.setCommandParts(emptyList())
             server.headers = parseHeaders(headersArea.text)
             server.environment = emptyList()
+            server.isProjectRootWorkingDirectory = false
         }
         return server
     }
@@ -296,7 +317,13 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
     }
 
     override fun createCenterPanel(): JComponent {
-        val top = JPanel(GridLayout(4, 2, JBUI.scale(8), JBUI.scale(8))).apply {
+        val top = JPanel(GridLayout(if (initial == null) 6 else 4, 2, JBUI.scale(8), JBUI.scale(8))).apply {
+            if (initial == null) {
+                add(JLabel("Preset"))
+                add(presetCombo)
+                add(JLabel())
+                add(presetHintLabel)
+            }
             add(JLabel("Name"))
             add(nameField)
             add(JLabel("Type"))
@@ -308,7 +335,10 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
         }
 
         val instructionsPanel = JPanel(BorderLayout(JBUI.scale(0), JBUI.scale(4))).apply {
-            add(JLabel("Usage Instructions (appended to each tool's description so the AI sees them)"), BorderLayout.NORTH)
+            add(
+                JLabel("Usage Instructions (appended to each tool's description so the AI sees them)"),
+                BorderLayout.NORTH
+            )
             add(JBScrollPane(instructionsArea).apply {
                 preferredSize = Dimension(preferredSize.width, JBUI.scale(110))
             }, BorderLayout.CENTER)
@@ -380,7 +410,39 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
             }, BorderLayout.CENTER)
         }, gbc)
         add(fields, BorderLayout.NORTH)
-        add(envButton, BorderLayout.SOUTH)
+        add(JPanel(GridLayout(0, 1, JBUI.scale(0), JBUI.scale(4))).apply {
+            add(previewLabel)
+            add(projectRootBox)
+            add(envButton)
+        }, BorderLayout.SOUTH)
+    }
+
+    private fun applySelectedPreset() {
+        val preset = CustomMcpPresets.all().firstOrNull { it.label == presetCombo.selectedItem } ?: run {
+            presetHintLabel.text = ""
+            return
+        }
+        val config = preset.newConfig()
+        nameField.text = config.name
+        typeCombo.selectedItem = config.type
+        commandField.text = config.command
+        argsArea.text = config.args.joinToString("\n")
+        projectRootBox.isSelected = config.isProjectRootWorkingDirectory
+        environment.clear()
+        environment.addAll(config.environment)
+        updateEnvButtonLabel()
+        presetHintLabel.text = preset.hint
+        updatePreview()
+    }
+
+    /** Shows the command exactly as it will be launched, with placeholders expanded. */
+    private fun updatePreview() {
+        if (!isStdio()) {
+            previewLabel.text = ""
+            return
+        }
+        val resolved = CustomMcpLaunchSpec.describe(toServerConfig(), projectBasePath)
+        previewLabel.text = "<html>Resolved: ${StringUtil.escapeXmlEntities(resolved)}</html>"
     }
 
     private fun initialCopy(): CustomMcpServerConfig = initial?.copy() ?: CustomMcpServerConfig()
@@ -410,6 +472,7 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
     companion object {
         private const val CARD_REMOTE = "remote"
         private const val CARD_LOCAL = "local"
+        private const val NO_PRESET = "None"
     }
 }
 
