@@ -14,6 +14,8 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +39,8 @@ public final class CustomMcpStdioClient implements AutoCloseable, McpToolCaller 
     private final String command;
     private final List<String> args;
     private final Map<String, String> environment;
+    @Nullable
+    private final Path workingDirectory;
     private final AtomicInteger requestId = new AtomicInteger(1);
 
     /**
@@ -59,9 +63,23 @@ public final class CustomMcpStdioClient implements AutoCloseable, McpToolCaller 
         @NotNull List<String> args,
         @NotNull Map<String, String> environment
     ) {
+        this(command, args, environment, null);
+    }
+
+    public CustomMcpStdioClient(@NotNull CustomMcpLaunchSpec spec) {
+        this(spec.command(), spec.args(), spec.environment(), spec.workingDirectory());
+    }
+
+    private CustomMcpStdioClient(
+        @NotNull String command,
+        @NotNull List<String> args,
+        @NotNull Map<String, String> environment,
+        @Nullable Path workingDirectory
+    ) {
         this.command = command;
         this.args = args;
         this.environment = environment;
+        this.workingDirectory = workingDirectory;
     }
 
     /**
@@ -81,6 +99,12 @@ public final class CustomMcpStdioClient implements AutoCloseable, McpToolCaller 
         pb.redirectErrorStream(false);
         Map<String, String> env = pb.environment();
         env.putAll(environment);
+        if (workingDirectory != null) {
+            if (!Files.isDirectory(workingDirectory)) {
+                throw new IOException("Error: working directory does not exist: " + workingDirectory);
+            }
+            pb.directory(workingDirectory.toFile());
+        }
 
         try {
             process = pb.start();

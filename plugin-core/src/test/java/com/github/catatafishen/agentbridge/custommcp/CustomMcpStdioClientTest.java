@@ -5,11 +5,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies that responses are matched to requests by JSON-RPC id, using a fake stdio server
@@ -49,5 +55,28 @@ class CustomMcpStdioClientTest {
             assertEquals("reply-2", client.callTool("t", new JsonObject()).contentOrEmpty());
             assertEquals("reply-3", client.callTool("t", new JsonObject()).contentOrEmpty());
         }
+    }
+
+    @Test
+    @DisplayName("the process starts in the requested working directory")
+    void startsInWorkingDirectory(@TempDir Path dir) throws Exception {
+        CustomMcpLaunchSpec spec = new CustomMcpLaunchSpec(
+            "bash", List.of("-c", "touch marker\n" + NOISY_SERVER), Map.of(), dir);
+
+        try (CustomMcpStdioClient client = new CustomMcpStdioClient(spec)) {
+            client.initialize();
+        }
+
+        assertTrue(Files.exists(dir.resolve("marker")), "process should have run with cwd = " + dir);
+    }
+
+    @Test
+    @DisplayName("a missing working directory fails with a clear error instead of starting elsewhere")
+    void missingWorkingDirectoryFails(@TempDir Path dir) {
+        CustomMcpLaunchSpec spec = new CustomMcpLaunchSpec("bash", List.of("-c", "true"), Map.of(), dir.resolve("nope"));
+
+        IOException e = assertThrows(IOException.class, () -> new CustomMcpStdioClient(spec).initialize());
+
+        assertTrue(e.getMessage().startsWith("Error: working directory does not exist"), e.getMessage());
     }
 }
