@@ -4,6 +4,7 @@ import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.intellij.execution.configurations.PathEnvironmentVariableUtil;
 import com.intellij.openapi.diagnostic.Logger;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -92,7 +93,9 @@ public final class CustomMcpStdioClient implements AutoCloseable, McpToolCaller 
         if (closed) throw new IOException("Client is closed");
 
         List<String> fullCommand = new ArrayList<>();
-        fullCommand.add(command);
+        // ProcessBuilder does no PATHEXT lookup, so on Windows a bare "npx" would not find npm's npx.cmd shim.
+        // No-op on other platforms; the stored config keeps the portable bare name.
+        fullCommand.add(PathEnvironmentVariableUtil.findExecutableInWindowsPath(command));
         fullCommand.addAll(args);
 
         ProcessBuilder pb = new ProcessBuilder(fullCommand);

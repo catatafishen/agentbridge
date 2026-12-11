@@ -317,12 +317,10 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
     }
 
     override fun createCenterPanel(): JComponent {
-        val top = JPanel(GridLayout(if (initial == null) 6 else 4, 2, JBUI.scale(8), JBUI.scale(8))).apply {
+        val top = JPanel(GridLayout(if (initial == null) 5 else 4, 2, JBUI.scale(8), JBUI.scale(8))).apply {
             if (initial == null) {
                 add(JLabel("Preset"))
                 add(presetCombo)
-                add(JLabel())
-                add(presetHintLabel)
             }
             add(JLabel("Name"))
             add(nameField)
@@ -410,10 +408,14 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
             }, BorderLayout.CENTER)
         }, gbc)
         add(fields, BorderLayout.NORTH)
-        add(JPanel(GridLayout(0, 1, JBUI.scale(0), JBUI.scale(4))).apply {
-            add(previewLabel)
-            add(projectRootBox)
-            add(envButton)
+        // BoxLayout, not GridLayout: a grid gives every row the height of the tallest (wrapped) label.
+        add(JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            for (component in listOf(presetHintLabel, previewLabel, projectRootBox, envButton)) {
+                component.alignmentX = Component.LEFT_ALIGNMENT
+                add(component)
+                add(Box.createVerticalStrut(JBUI.scale(4)))
+            }
         }, BorderLayout.SOUTH)
     }
 
@@ -431,9 +433,16 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
         environment.clear()
         environment.addAll(config.environment)
         updateEnvButtonLabel()
-        presetHintLabel.text = preset.hint
+        presetHintLabel.text = wrappedHtml(preset.hint)
         updatePreview()
     }
+
+    /**
+     * Text that wraps at a fixed width. A plain or unconstrained-HTML label reports its full single-line
+     * width as preferred, which would widen the dialog past its non-scrolling viewport.
+     */
+    private fun wrappedHtml(text: String): String =
+        "<html><body style='width: ${JBUI.scale(WRAP_WIDTH)}px'>${StringUtil.escapeXmlEntities(text)}</body></html>"
 
     /** Shows the command exactly as it will be launched, with placeholders expanded. */
     private fun updatePreview() {
@@ -442,7 +451,7 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
             return
         }
         val resolved = CustomMcpLaunchSpec.describe(toServerConfig(), projectBasePath)
-        previewLabel.text = "<html>Resolved: ${StringUtil.escapeXmlEntities(resolved)}</html>"
+        previewLabel.text = wrappedHtml("Resolved: $resolved")
     }
 
     private fun initialCopy(): CustomMcpServerConfig = initial?.copy() ?: CustomMcpServerConfig()
@@ -473,6 +482,7 @@ private class ServerDialog(project: Project, initialServer: CustomMcpServerConfi
         private const val CARD_REMOTE = "remote"
         private const val CARD_LOCAL = "local"
         private const val NO_PRESET = "None"
+        private const val WRAP_WIDTH = 540
     }
 }
 
