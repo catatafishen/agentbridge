@@ -159,9 +159,7 @@ public final class CustomMcpRegistrar implements Disposable {
     private ProbeResult probeServer(@NotNull CustomMcpServerConfig server) {
         try {
             if (server.isStdio()) {
-                CustomMcpStdioClient client = new CustomMcpStdioClient(
-                    server.getEffectiveCommand(), server.getEffectiveArgs(), server.getEnvironmentMap()
-                );
+                CustomMcpStdioClient client = createStdioClient(server);
                 try {
                     client.initialize();
                     return new ProbeResult(ServerStatus.CONNECTED, "Running");
@@ -313,7 +311,10 @@ public final class CustomMcpRegistrar implements Disposable {
     public synchronized void dispose() {
         CustomMcpSettings.getInstance(project).removeListener(settingsListener);
         for (AutoCloseable client : clientByServer.values()) {
-            try { client.close(); } catch (Exception ignored) {}
+            try {
+                client.close();
+            } catch (Exception ignored) {
+            }
         }
         clientByServer.clear();
         registeredByServer.clear();
@@ -382,16 +383,24 @@ public final class CustomMcpRegistrar implements Disposable {
      * and registers proxy instances.
      */
     private void connectAndRegisterStdio(@NotNull PsiBridgeService bridge, @NotNull CustomMcpServerConfig server) {
-        CustomMcpStdioClient client = new CustomMcpStdioClient(
-            server.getEffectiveCommand(), server.getEffectiveArgs(), server.getEnvironmentMap()
-        );
+        CustomMcpStdioClient client = null;
         try {
+            client = createStdioClient(server);
             doConnectAndRegisterStdio(bridge, server, client);
         } catch (Exception e) {
-            client.close();
+            if (client != null) client.close();
             updateStatus(server.getId(), ServerStatus.ERROR, e.getMessage());
             LOG.warn(formatConnectionError(server.getName(), server.getCommand(), e.getMessage()));
         }
+    }
+
+    /**
+     * Builds a stdio client from the server's stored config, expanding {@code $PROJECT_DIR$} placeholders
+     * and applying the configured working directory.
+     */
+    @NotNull
+    private CustomMcpStdioClient createStdioClient(@NotNull CustomMcpServerConfig server) throws IOException {
+        return new CustomMcpStdioClient(CustomMcpLaunchSpec.resolve(server, project.getBasePath()));
     }
 
     private void doConnectAndRegisterStdio(
@@ -512,7 +521,10 @@ public final class CustomMcpRegistrar implements Disposable {
 
         AutoCloseable oldClient = clientByServer.remove(serverId);
         if (oldClient != null) {
-            try { oldClient.close(); } catch (Exception ignored) {}
+            try {
+                oldClient.close();
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -540,5 +552,6 @@ public final class CustomMcpRegistrar implements Disposable {
     public record ServerState(boolean enabled, @NotNull ServerStatus status, @NotNull String detail) {
     }
 
-    private record ProbeResult(@NotNull ServerStatus status, @NotNull String detail) {}
+    private record ProbeResult(@NotNull ServerStatus status, @NotNull String detail) {
+    }
 }

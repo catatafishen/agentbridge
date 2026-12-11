@@ -7,7 +7,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit tests for {@link CustomMcpServerConfig}.
@@ -24,6 +27,20 @@ class CustomMcpServerConfigTest {
         CustomMcpServerConfig config = new CustomMcpServerConfig();
         config.setName(name);
         assertEquals(expected, config.toolPrefix());
+    }
+
+    @Test
+    void projectRootWorkingDirectory_defaultsToOffAndSurvivesCopy() {
+        CustomMcpServerConfig config = new CustomMcpServerConfig();
+        assertFalse(config.isProjectRootWorkingDirectory());
+
+        config.setProjectRootWorkingDirectory(true);
+        CustomMcpServerConfig copy = config.copy();
+
+        assertTrue(copy.isProjectRootWorkingDirectory());
+        assertEquals(config, copy);
+        copy.setProjectRootWorkingDirectory(false);
+        assertNotEquals(config, copy);
     }
 
     @Test

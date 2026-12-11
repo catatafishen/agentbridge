@@ -38,6 +38,7 @@ public final class CustomMcpServerConfig {
     private String instructions = "";
     private boolean enabled = true;
     private boolean defaultEnabled = true;
+    private boolean projectRootWorkingDirectory;
 
     /**
      * Required for IntelliJ XML serialization.
@@ -306,6 +307,18 @@ public final class CustomMcpServerConfig {
     }
 
     /**
+     * Whether a stdio server is launched with the project root as its working directory.
+     * When false (the default) the process inherits the IDE's working directory.
+     */
+    public boolean isProjectRootWorkingDirectory() {
+        return projectRootWorkingDirectory;
+    }
+
+    public void setProjectRootWorkingDirectory(boolean projectRootWorkingDirectory) {
+        this.projectRootWorkingDirectory = projectRootWorkingDirectory;
+    }
+
+    /**
      * Returns true if this is a stdio-type server.
      */
     public boolean isStdio() {
@@ -349,13 +362,15 @@ public final class CustomMcpServerConfig {
 
     @NotNull
     public CustomMcpServerConfig copy() {
-        return new CustomMcpServerConfig(
+        CustomMcpServerConfig copy = new CustomMcpServerConfig(
             id, name, type, url, command,
             new ArrayList<>(args),
             new ArrayList<>(environment),
             new ArrayList<>(headers),
             instructions, enabled, defaultEnabled
         );
+        copy.projectRootWorkingDirectory = projectRootWorkingDirectory;
+        return copy;
     }
 
     @Override
@@ -364,6 +379,7 @@ public final class CustomMcpServerConfig {
         if (!(o instanceof CustomMcpServerConfig that)) return false;
         return enabled == that.enabled
             && defaultEnabled == that.defaultEnabled
+            && projectRootWorkingDirectory == that.projectRootWorkingDirectory
             && Objects.equals(id, that.id)
             && Objects.equals(name, that.name)
             && Objects.equals(type, that.type)
@@ -377,7 +393,8 @@ public final class CustomMcpServerConfig {
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, type, url, command, args, environment, headers, instructions, enabled, defaultEnabled);
+        return Objects.hash(id, name, type, url, command, args, environment, headers, instructions, enabled, defaultEnabled,
+            projectRootWorkingDirectory);
     }
 
     /**
