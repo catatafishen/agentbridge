@@ -6,9 +6,9 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 /** Runs the agent directly on this machine. The default for every agent. */
-public final class HostEnvironment implements LaunchEnvironment {
+public final class HostEnvironment extends LocalEnvironment {
 
-    public static final String ID = "host";
+    public static final String HOST_ID = "host";
     public static final HostEnvironment INSTANCE = new HostEnvironment();
 
     private HostEnvironment() {
@@ -16,27 +16,12 @@ public final class HostEnvironment implements LaunchEnvironment {
 
     @Override
     public @NotNull String id() {
-        return ID;
+        return HOST_ID;
     }
 
     @Override
     public @NotNull String displayName() {
         return "This machine";
-    }
-
-    @Override
-    public boolean runsAgentOnHost() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsStdioMcp() {
-        return true;
-    }
-
-    @Override
-    public @NotNull String mcpHost() {
-        return LOOPBACK_HOST;
     }
 
     @Override

@@ -33,16 +33,7 @@ class JunieClientConfigurable(project: Project) :
     }
     private val genericSettings = GenericSettings(AGENT_ID)
     private var binaryPathField: javax.swing.JTextField? = null
-    private val launchSection = AgentLaunchSection(
-        project = project,
-        agentId = AGENT_ID,
-        displayName = "Junie",
-        binaryName = "junie",
-        binaryPathProvider = {
-            binaryPathField?.text?.takeIf { it.isNotBlank() }
-                ?: AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID)
-        },
-    )
+    private val launchSection = AgentLaunchSection(project, AGENT_ID, "Junie", "junie") { binaryPathField?.text }
 
     override fun getId(): String = ID
 

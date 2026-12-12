@@ -23,16 +23,7 @@ class KiroClientConfigurable(project: Project) :
     private val statusLabel = JBLabel()
     private val genericSettings = GenericSettings(AGENT_ID)
     private var binaryPathField: javax.swing.JTextField? = null
-    private val launchSection = AgentLaunchSection(
-        project = project,
-        agentId = AGENT_ID,
-        displayName = "Kiro",
-        binaryName = "kiro-cli",
-        binaryPathProvider = {
-            binaryPathField?.text?.takeIf { it.isNotBlank() }
-                ?: AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID)
-        },
-    )
+    private val launchSection = AgentLaunchSection(project, AGENT_ID, "Kiro", "kiro-cli") { binaryPathField?.text }
 
     override fun getId(): String = ID
 

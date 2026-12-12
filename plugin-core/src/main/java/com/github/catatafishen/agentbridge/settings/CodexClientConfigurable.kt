@@ -27,16 +27,7 @@ class CodexClientConfigurable(private val project: Project) :
 
     private val statusLabel = JBLabel(CHECKING)
     private var binaryPathField: javax.swing.JTextField? = null
-    private val launchSection = AgentLaunchSection(
-        project = project,
-        agentId = PROFILE_ID,
-        displayName = "Codex",
-        binaryName = "codex",
-        binaryPathProvider = {
-            binaryPathField?.text?.takeIf { it.isNotBlank() }
-                ?: AgentProfileManager.getInstance().loadBinaryPath(PROFILE_ID)
-        },
-    )
+    private val launchSection = AgentLaunchSection(project, PROFILE_ID, "Codex", "codex") { binaryPathField?.text }
 
     override fun getId(): String = ID
 
