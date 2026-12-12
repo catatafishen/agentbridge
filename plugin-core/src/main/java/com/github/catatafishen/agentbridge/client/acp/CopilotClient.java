@@ -4,6 +4,7 @@ import com.github.catatafishen.agentbridge.acp.protocol.InitializeResponse;
 import com.github.catatafishen.agentbridge.acp.protocol.PromptRequest;
 import com.github.catatafishen.agentbridge.client.AbstractClient;
 import com.github.catatafishen.agentbridge.client.ClientSessionException;
+import com.github.catatafishen.agentbridge.launch.McpUrls;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
@@ -331,7 +332,7 @@ public final class CopilotClient extends AcpClient {
         JsonObject server = new JsonObject();
         server.addProperty("name", mcpServerName());
         server.addProperty("type", MCP_TYPE_HTTP);
-        server.addProperty("url", "http://localhost:" + mcpPort + mcpEndpointPath());
+        server.addProperty("url", mcpHttpUrl(mcpPort));
         server.add("headers", new JsonArray()); // Copilot requires headers as empty array
 
         JsonArray servers = new JsonArray();
@@ -624,14 +625,14 @@ public final class CopilotClient extends AcpClient {
      * without clobbering other user-configured MCP servers.
      */
     private void mergeMcpConfig(Path copilotDir, int mcpPort) throws IOException {
-        mergeMcpConfigStatic(copilotDir, mcpPort, MCP_SERVER_NAME, MCP_TYPE_HTTP);
+        mergeMcpConfigStatic(copilotDir, McpUrls.http(mcpHost(), mcpPort, "/mcp"), MCP_SERVER_NAME, MCP_TYPE_HTTP);
     }
 
     /**
      * Merges the agentbridge MCP server entry into the user's existing {@code mcp-config.json}.
      * Extracted as a static method for testability.
      */
-    static void mergeMcpConfigStatic(Path copilotDir, int mcpPort,
+    static void mergeMcpConfigStatic(Path copilotDir, String url,
                                      String serverName, String transportType) throws IOException {
         Path configPath = copilotDir.resolve("mcp-config.json");
         JsonObject root;
@@ -646,7 +647,7 @@ public final class CopilotClient extends AcpClient {
         }
         JsonObject entry = new JsonObject();
         entry.addProperty("type", transportType);
-        entry.addProperty("url", "http://localhost:" + mcpPort + "/mcp");
+        entry.addProperty("url", url);
         root.getAsJsonObject(KEY_MCP_SERVERS).add(serverName, entry);
         Files.createDirectories(configPath.getParent());
         Files.writeString(configPath, root.toString(), StandardCharsets.UTF_8);

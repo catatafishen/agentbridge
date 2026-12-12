@@ -22,8 +22,12 @@ class GooseClientTest {
 
     @Test
     void buildCommand_returnsGooseAcp() {
-        GooseClient client = new GooseClient(null);
-        assertEquals(List.of("goose", "acp"), client.buildCommand(null, 0));
+        assertEquals(List.of("goose", "acp"), GooseClient.buildCommand(List.of()));
+    }
+
+    @Test
+    void buildCommand_appendsAdditionalArgumentsLast() {
+        assertEquals(List.of("goose", "acp", "--debug"), GooseClient.buildCommand(List.of("--debug")));
     }
 
     @Test
