@@ -12,11 +12,9 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.JBColor
-import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPasswordField
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
-import com.intellij.ui.dsl.builder.bindIntValue
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.UIUtil
 
@@ -25,7 +23,9 @@ class JunieClientConfigurable(project: Project) :
     BoundConfigurable("Junie"),
     SearchableConfigurable {
 
-    private val statusLabel = JBLabel()
+    private val status = AgentStatusRow("Junie CLI", "Junie CLI not found on PATH — install from junie.jetbrains.com") {
+        AcpClientBinaryResolver(AGENT_ID, "junie")
+    }
     private val authTokenField = JBPasswordField().apply {
         emptyText.text = "Optional: enter token to bypass CLI auth"
         toolTipText =
@@ -37,7 +37,7 @@ class JunieClientConfigurable(project: Project) :
     override fun getId(): String = ID
 
     override fun createPanel() = panel {
-        row("Status:") { cell(statusLabel) }
+        status.render(this)
         separator()
         row("Auth Token:") {
             cell(authTokenField)
@@ -86,47 +86,21 @@ class JunieClientConfigurable(project: Project) :
         }
         separator()
         launchSection.binaryPathRow(this, "Junie binary:")
-        AgentAppearanceRows.bubbleColorRow(
-            this,
-            AGENT_ID,
-            "Choose a theme-aware accent color for message bubbles when using Junie."
+        AgentPageRows.bubbleColorRow(
+            this, AGENT_ID, "Choose a theme-aware accent color for message bubbles when using Junie."
         )
-        row("Session history limit:") {
-            spinner(0..2_000_000, 50_000)
-                .comment(
-                    "Maximum characters of conversation history exported to Junie's session file. " +
-                        "0 = unlimited. Reduce if Junie reports context overflow. Default: 600 000."
-                )
-                .bindIntValue(
-                    { genericSettings.getContextHistoryLimit(DEFAULT_CONTEXT_LIMIT_CHARS) },
-                    { genericSettings.setContextHistoryLimit(it) }
-                )
-        }
+        AgentPageRows.sessionHistoryLimitRow(
+            this, genericSettings, DEFAULT_CONTEXT_LIMIT_CHARS,
+            "Maximum characters of conversation history exported to Junie's session file. " +
+                "0 = unlimited. Reduce if Junie reports context overflow. Default: 600 000."
+        )
         launchSection.render(this@panel)
     }
 
     override fun reset() {
         super<BoundConfigurable>.reset()
-        refreshStatusAsync()
+        status.refreshAsync()
         launchSection.reset()
-    }
-
-    private fun refreshStatusAsync() {
-        statusLabel.text = "Checking..."
-        statusLabel.foreground = UIUtil.getLabelForeground()
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val version = AcpClientBinaryResolver(AGENT_ID, "junie").detectVersion()
-            ApplicationManager.getApplication().invokeLater {
-                if (version != null) {
-                    statusLabel.text = "✓ Junie CLI found — $version"
-                    statusLabel.foreground = JBColor(0x008000, 0x4EC94E)
-                } else {
-                    statusLabel.text =
-                        "Junie CLI not found on PATH — install from junie.jetbrains.com"
-                    statusLabel.foreground = JBColor.RED
-                }
-            }
-        }
     }
 
     /**
