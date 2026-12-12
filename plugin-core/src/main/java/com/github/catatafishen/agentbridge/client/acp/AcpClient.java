@@ -2158,7 +2158,7 @@ public abstract class AcpClient extends AbstractClient {
         }
 
         pb.command(environment.wrap(new LaunchRequest(
-            launchCommand, agentId(), project.getBasePath(), getSandboxConfigBinds(), env, mcpPort)));
+            launchCommand, agentId(), project.getBasePath(), getSandboxConfigBinds(), env, mcpPort, mcpEndpointPath())));
 
         LOG.info("Launching " + displayName() + " in " + environment.displayName() + ": "
             + String.join(" ", pb.command()));

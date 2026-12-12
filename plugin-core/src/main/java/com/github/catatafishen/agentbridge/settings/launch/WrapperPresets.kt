@@ -25,7 +25,8 @@ object WrapperPresets {
     val LAUNCHER_SCRIPT = Preset(
         label = "Launcher script (VM, sandbox tool)",
         hint = "Your script starts the agent somewhere else, for example inside a VM. It must make the project " +
-            "available at the same path and let the agent reach this machine's port $MCP_PORT.",
+            "available at the same path, let the agent reach this machine's port $MCP_PORT, and pass on the " +
+            "environment variables it receives (or use $AGENT_SHELL_COMMAND, which exports them).",
         name = "My VM",
         executable = "/path/to/launcher",
         args = listOf(PROJECT_DIR, MCP_PORT, AGENT_COMMAND),
@@ -34,13 +35,14 @@ object WrapperPresets {
     val DOCKER = Preset(
         label = "Docker container",
         hint = "Replace the image with one that has the agent CLI installed and signed in. On Linux, " +
-            "--network host lets the agent reach AgentBridge on 127.0.0.1.",
+            "--network host lets the agent reach AgentBridge on 127.0.0.1. The agent is started through sh, " +
+            "which sets the variables AgentBridge gives it inside the container.",
         name = "Docker",
         executable = "docker",
         args = listOf(
             "run", "-i", "--rm", "--network", "host",
-            "-v", "$PROJECT_DIR:$PROJECT_DIR", "-w", PROJECT_DIR,
-            "your-image-with-the-agent", AGENT_COMMAND,
+            "-v", "$PROJECT_DIR:$PROJECT_DIR",
+            "your-image-with-the-agent", "sh", "-c", AGENT_SHELL_COMMAND,
         ),
     )
 
