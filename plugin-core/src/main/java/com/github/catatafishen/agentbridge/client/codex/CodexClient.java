@@ -12,8 +12,11 @@ import com.github.catatafishen.agentbridge.model.ContentBlock;
 import com.github.catatafishen.agentbridge.model.Model;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
-import com.github.catatafishen.agentbridge.sandbox.BwrapSandbox;
-import com.github.catatafishen.agentbridge.sandbox.SandboxSettings;
+import com.github.catatafishen.agentbridge.launch.HostEnvironment;
+import com.github.catatafishen.agentbridge.launch.LaunchEnvironment;
+import com.github.catatafishen.agentbridge.launch.LaunchEnvironments;
+import com.github.catatafishen.agentbridge.launch.LaunchRequest;
+import com.github.catatafishen.agentbridge.launch.McpUrls;
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.McpInjectionMethod;
@@ -216,6 +219,8 @@ public final class CodexClient extends AbstractClient implements JsonRpcTranspor
     private final CodexApprovalHandler approvalHandler;
 
     private String resolvedBinaryPath;
+    /** Where the app-server runs; resolved in {@link #start()} before the binary. */
+    private LaunchEnvironment launchEnvironment = HostEnvironment.INSTANCE;
 
     public CodexClient(@NotNull AgentProfile profile,
                        @NotNull AgentConfig config,
@@ -268,6 +273,11 @@ public final class CodexClient extends AbstractClient implements JsonRpcTranspor
 
     @Override
     public void start() throws ClientException {
+        try {
+            launchEnvironment = LaunchEnvironments.requireForAgent(PROFILE_ID, profile.getDisplayName());
+        } catch (IOException e) {
+            throw new ClientException(e.getMessage(), e, false);
+        }
         resolvedBinaryPath = resolveBinary();
         launchAppServer();
         LOG.info("CodexClient started");
@@ -464,7 +474,6 @@ public final class CodexClient extends AbstractClient implements JsonRpcTranspor
     private void launchAppServer() throws ClientException {
         List<String> cmd = buildServerCommand();
         try {
-            LOG.info("Starting codex app-server: " + String.join(" ", cmd));
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.environment().putAll(
                 ShellEnvironment.getEnvironment());
@@ -472,11 +481,11 @@ public final class CodexClient extends AbstractClient implements JsonRpcTranspor
                 pb.directory(new File(project.getBasePath()));
             }
             pb.redirectErrorStream(false);
-
-            if (SandboxSettings.shouldSandbox(PROFILE_ID)) {
-                String projectPath = project.getBasePath();
-                BwrapSandbox.wrap(pb, resolvedBinaryPath, config.getSandboxConfigBinds(), projectPath);
-            }
+            pb.command(launchEnvironment.wrap(new LaunchRequest(
+                cmd, PROFILE_ID, project != null ? project.getBasePath() : null,
+                config.getSandboxConfigBinds(), Map.of(), mcpPort)));
+            LOG.info("Starting codex app-server in " + launchEnvironment.displayName() + ": "
+                + String.join(" ", pb.command()));
 
             appServerProcess.set(pb.start());
 
@@ -496,10 +505,16 @@ public final class CodexClient extends AbstractClient implements JsonRpcTranspor
 
     @NotNull
     private List<String> buildServerCommand() {
-        return buildServerCommandStatic(resolvedBinaryPath, mcpPort);
+        List<String> cmd = buildServerCommandStatic(resolvedBinaryPath, mcpPort, launchEnvironment.mcpHost());
+        cmd.addAll(profile.parsedExtraCliArgs());
+        return cmd;
     }
 
     static List<String> buildServerCommandStatic(@NotNull String binaryPath, int mcpPort) {
+        return buildServerCommandStatic(binaryPath, mcpPort, LaunchEnvironment.LOOPBACK_HOST);
+    }
+
+    static List<String> buildServerCommandStatic(@NotNull String binaryPath, int mcpPort, @NotNull String mcpHost) {
         List<String> cmd = new ArrayList<>();
         cmd.add(binaryPath);
         cmd.add("app-server");
@@ -513,7 +528,7 @@ public final class CodexClient extends AbstractClient implements JsonRpcTranspor
         // Inject MCP server via --config if mcpPort is available
         if (mcpPort > 0) {
             cmd.add(CMD_CONFIG);
-            cmd.add("mcp_servers.agentbridge.url=http://localhost:" + mcpPort + "/mcp");
+            cmd.add("mcp_servers.agentbridge.url=" + McpUrls.http(mcpHost, mcpPort, "/mcp"));
         }
 
         return cmd;
@@ -1082,6 +1097,10 @@ public final class CodexClient extends AbstractClient implements JsonRpcTranspor
     @NotNull
     private String resolveBinary() throws ClientException {
         String custom = profile.getCustomBinaryPath();
+        if (!launchEnvironment.runsAgentOnHost()) {
+            // Resolved inside the launch environment, where host paths mean nothing.
+            return custom.isEmpty() ? profile.getBinaryName() : custom;
+        }
         if (!custom.isEmpty()) {
             if (Files.isExecutable(Path.of(custom))) return custom;
             throw new ClientException("Codex binary not found at: " + custom, null, false);

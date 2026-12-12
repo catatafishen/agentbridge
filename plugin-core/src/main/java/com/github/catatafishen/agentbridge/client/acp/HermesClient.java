@@ -1,6 +1,5 @@
 package com.github.catatafishen.agentbridge.client.acp;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
@@ -40,7 +39,6 @@ public final class HermesClient extends AcpClient {
      * The prefix to strip is {@code mcp_agentbridge_}.
      */
     private static final String TOOL_PREFIX = "mcp_agentbridge_";
-    private static final String KEY_MCP_SERVERS = "mcpServers";
 
     public HermesClient(Project project) {
         super(project);
@@ -82,32 +80,7 @@ public final class HermesClient extends AcpClient {
      */
     @Override
     protected void customizeNewSession(String cwd, int mcpPort, JsonObject params) {
-        addMcpServerConfig(mcpPort, mcpEndpointPath(), params);
-    }
-
-    /**
-     * Adds the {@code mcpServers} array to session/new params.
-     * <p>
-     * Uses the ACP-standard HTTP MCP server shape:
-     * {@code {"type": "http", "name": "agentbridge", "url": "...", "headers": []}}.
-     * Hermes reads this list and registers the HTTP MCP server for the session.
-     */
-    static void addMcpServerConfig(int mcpPort, JsonObject params) {
-        addMcpServerConfig(mcpPort, "/mcp", params);
-    }
-
-    static void addMcpServerConfig(int mcpPort, String endpointPath, JsonObject params) {
-        JsonObject server = new JsonObject();
-        server.addProperty("type", "http");   // required discriminator for HttpMcpServer
-        server.addProperty("name", "agentbridge");
-        // Use 127.0.0.1 explicitly: on some systems "localhost" resolves to IPv6 (::1)
-        // while the MCP server binds to IPv4, causing connection failures.
-        server.addProperty("url", "http://127.0.0.1:" + mcpPort + endpointPath);
-        server.add("headers", new JsonArray());
-
-        JsonArray servers = new JsonArray();
-        servers.add(server);
-        params.add(KEY_MCP_SERVERS, servers);
+        addMcpServerConfig(mcpHttpUrl(mcpPort), params);
     }
 
     @Override

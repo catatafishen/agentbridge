@@ -1,9 +1,8 @@
 package com.github.catatafishen.agentbridge.settings
 
-import com.github.catatafishen.agentbridge.client.acp.AcpClient
 import com.github.catatafishen.agentbridge.client.acp.CopilotClient
 import com.github.catatafishen.agentbridge.services.AgentProfileManager
-import com.github.catatafishen.agentbridge.ui.ThemeColor
+import com.github.catatafishen.agentbridge.settings.launch.AgentLaunchSection
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.Configurable
 import com.intellij.openapi.options.SearchableConfigurable
@@ -19,30 +18,14 @@ import java.io.File
 import javax.swing.JComponent
 
 @Suppress("unused")
-class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) :
+class CopilotClientConfigurable(project: Project) :
     Configurable, SearchableConfigurable {
 
     private val statusLabel = JBLabel()
     private val billing = BillingConfigurable()
     private var configPanel: com.intellij.openapi.ui.DialogPanel? = null
 
-    private var liveBinaryFieldText: () -> String = { "" }
-    private var extraArgsField: javax.swing.JTextField? = null
-
-    private val sandboxSection = SandboxSettingsSection(
-        agentId = AGENT_ID,
-        displayName = "GitHub Copilot",
-        binaryPathProvider = {
-            liveBinaryFieldText().takeIf { it.isNotBlank() }
-                ?: AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID)
-        },
-        binaryNameProvider = { "copilot" },
-        extraArgsProvider = {
-            com.intellij.util.execution.ParametersListUtil.parse(
-                extraArgsField?.text?.trim().orEmpty()
-            )
-        },
-    )
+    private val launchSection = AgentLaunchSection(project, AGENT_ID, "GitHub Copilot", "copilot")
 
     override fun getDisplayName(): String = "GitHub Copilot"
     override fun getId(): String = ID
@@ -82,7 +65,8 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
                         "cannot detect tools like git, gh, or curl. This encourages the agent " +
                         "to use AgentBridge MCP tools instead, which preserves IDE buffer sync, " +
                         "enables follow-agent visibility, and routes API calls through the " +
-                        "plugin's identity hooks."
+                        "plugin's identity hooks. Has no effect when Copilot runs through a wrapper " +
+                        "(see Launch below)."
                 )
                 .bindSelected(
                     { AgentProfileManager.getInstance().getProfile(AGENT_ID)?.isStripNonEssentialPath ?: true },
@@ -92,21 +76,7 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
                 )
         }
         separator()
-        row("Copilot binary:") {
-            val cell = textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .applyToComponent {
-                    emptyText.text = "Auto-detect (leave empty)"
-                    sandboxSection.wireBinaryPathField(this)
-                }
-                .comment("Leave empty to auto-detect on PATH.")
-                .bindText(
-                    { AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID).orEmpty() },
-                    { AgentProfileManager.getInstance().saveBinaryPath(AGENT_ID, it.trim()) }
-                )
-            liveBinaryFieldText = { cell.component.text }
-        }
+        launchSection.binaryPathRow(this, "Copilot binary:")
         row("Excluded built-in tools:") {
             val excludedTools = textField()
                 .align(AlignX.FILL)
@@ -131,38 +101,10 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
                 excludedTools.component.text = CopilotClient.DEFAULT_EXCLUDED_BUILT_IN_TOOLS
             }
         }
-        row("Additional arguments:") {
-            textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .applyToComponent {
-                    emptyText.text = "e.g. --debug (leave empty for none)"
-                    extraArgsField = this
-                    sandboxSection.wireExtraArgsField(this)
-                }
-                .comment(
-                    "Extra CLI flags appended after all plugin-managed arguments when launching Copilot. " +
-                        "Quoted values are supported (e.g. <code>--flag \"value with spaces\"</code>). " +
-                        "Args are appended last, so they win for flags that take the last-wins value."
-                )
-                .bindText(
-                    { AgentProfileManager.getInstance().loadExtraCliArgs(AGENT_ID) },
-                    { AgentProfileManager.getInstance().saveExtraCliArgs(AGENT_ID, it.trim()) }
-                )
-        }
-        row("Bubble color:") {
-            cell(ThemeColorComboBox())
-                .comment(
-                    "Choose a theme-aware accent color for message bubbles when using GitHub Copilot."
-                )
-                .bindItem(
-                    { ThemeColor.fromKey(AcpClient.loadAgentBubbleColorKey(AGENT_ID)) },
-                    // SonarQube S6619 falsely reports `?.` as useless: bindItem setter receives ThemeColor?
-                    @Suppress("kotlin:S6619")
-                    { AcpClient.saveAgentBubbleColorKey(AGENT_ID, it?.name) }
-                )
-        }
-        sandboxSection.render(this@panel)
+        AgentPageRows.bubbleColorRow(
+            this, AGENT_ID, "Choose a theme-aware accent color for message bubbles when using GitHub Copilot."
+        )
+        launchSection.render(this@panel)
     }
 
     override fun isModified(): Boolean =
@@ -177,19 +119,18 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
         configPanel?.reset()
         billing.reset()
         refreshStatusAsync()
-        sandboxSection.reset()
+        launchSection.reset()
     }
 
     override fun disposeUIResources() {
         configPanel = null
         billing.disposeUIResources()
-        liveBinaryFieldText = { "" }
     }
 
     private fun refreshStatusAsync() {
         statusLabel.text = "Checking..."
         statusLabel.foreground = UIUtil.getLabelForeground()
-        val liveCustomPath = liveBinaryFieldText().trim()
+        val liveCustomPath = launchSection.typedBinaryPath()
         ApplicationManager.getApplication().executeOnPooledThread {
             var resolver: AgentBinaryResolver = AcpClientBinaryResolver(AGENT_ID, AGENT_ID, "copilot-cli")
             if (liveCustomPath.isNotEmpty()) {

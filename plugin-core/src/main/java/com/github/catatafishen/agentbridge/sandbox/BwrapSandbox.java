@@ -107,84 +107,28 @@ public final class BwrapSandbox {
     }
 
     /**
-     * Wraps a ProcessBuilder command to execute inside a bwrap sandbox.
-     * The command list of {@code pb} is modified in-place: bwrap and its arguments are
-     * prepended, with the original command following after {@code --}.
+     * Returns {@code command} wrapped in a bwrap sandbox: bwrap and its arguments, then
+     * {@code --}, then the original command (with the agent binary's symlinks resolved).
      *
-     * <p>Call {@link #isAvailable()} before invoking this method. If bwrap is unavailable
-     * this method throws rather than silently falling back, so callers can decide whether
-     * to abort or proceed unsandboxed.
+     * <p>If bwrap is unavailable this method throws rather than silently running the agent
+     * unsandboxed.</p>
      *
-     * @param pb              the ProcessBuilder whose command will be wrapped
+     * @param command         the agent command; its first element is the agent binary
      * @param agentBinaryPath absolute path to the agent binary
      * @param configBinds     paths to bind <b>writably</b> into the sandbox (e.g., agent auth
      *                        config dirs). Writable is required so the agent can persist
      *                        freshly acquired auth tokens back to the host.
+     * @param projectDir      the project directory, or {@code null}. An <em>empty</em> tmpfs is
+     *                        mounted at this path so the directory exists for the agent's cwd
+     *                        checks while its contents stay hidden; the agent reaches project
+     *                        files only through the AgentBridge MCP tools.
      * @throws IllegalStateException if bwrap is not available on this system
-     */
-    public static void wrap(
-        @NotNull ProcessBuilder pb,
-        @NotNull String agentBinaryPath,
-        @NotNull List<Path> configBinds
-    ) {
-        wrap(pb, agentBinaryPath, configBinds, null);
-    }
-
-    /**
-     * Wraps a ProcessBuilder command with bwrap and additionally makes {@code projectDir}
-     * available inside the sandbox so the agent can read/write the open project.
-     *
-     * @param pb              the ProcessBuilder whose command will be wrapped
-     * @param agentBinaryPath absolute path to the agent binary
-     * @param configBinds     paths to bind <b>writably</b> into the sandbox (e.g., agent auth
-     *                        config dirs). Writable is required so the agent can persist
-     *                        freshly acquired auth tokens back to the host.
-     * @param projectDir      absolute path of the project directory to mount writably into
-     *                        the sandbox, or {@code null} to skip the project-dir mount
-     * @throws IllegalStateException if bwrap is not available on this system
-     */
-    public static void wrap(
-        @NotNull ProcessBuilder pb,
-        @NotNull String agentBinaryPath,
-        @NotNull List<Path> configBinds,
-        @Nullable String projectDir
-    ) {
-        if (!isAvailable()) {
-            throw new IllegalStateException(
-                "bwrap sandbox requested but bwrap is not available on this system. " +
-                    "Install bubblewrap: https://github.com/containers/bubblewrap");
-        }
-
-        String realBinaryPath = resolveSymlink(agentBinaryPath);
-        List<String> pbCommand = pb.command();
-        List<String> commandForSandbox;
-        if (!realBinaryPath.equals(agentBinaryPath) && !pbCommand.isEmpty()) {
-            commandForSandbox = new ArrayList<>(pbCommand);
-            commandForSandbox.set(0, realBinaryPath);
-        } else {
-            commandForSandbox = pbCommand;
-        }
-
-        InterpreterResolution resolution = detectInterpreterResolution(realBinaryPath);
-        pb.command(buildWrappedCommandWithResolution(realBinaryPath, configBinds, commandForSandbox, resolution, projectDir));
-        LOG.info("Agent sandboxed with bwrap: " + agentBinaryPath
-            + (realBinaryPath.equals(agentBinaryPath) ? "" : " → " + realBinaryPath)
-            + " | configBinds=" + configBinds.size()
-            + " | interpreter=" + (resolution != null ? resolution.interpreterPath() : null)
-            + " | explicitCall=" + (resolution != null && resolution.requiresExplicitCall())
-            + " | projectDir=" + projectDir);
-    }
-
-    /**
-     * Returns a new command list with bwrap prepended, or throws if bwrap is unavailable.
-     * Convenience overload for callers that work with command lists rather than ProcessBuilders.
-     *
-     * @see #wrap(ProcessBuilder, String, List)
      */
     public static List<String> wrapCommand(
         @NotNull List<String> command,
         @NotNull String agentBinaryPath,
-        @NotNull List<Path> configBinds
+        @NotNull List<Path> configBinds,
+        @Nullable String projectDir
     ) {
         if (!isAvailable()) {
             throw new IllegalStateException(
@@ -199,7 +143,14 @@ public final class BwrapSandbox {
         } else {
             resolvedCommand = command;
         }
-        return buildWrappedCommand(realBinaryPath, configBinds, resolvedCommand);
+        InterpreterResolution resolution = detectInterpreterResolution(realBinaryPath);
+        LOG.info("Agent sandboxed with bwrap: " + agentBinaryPath
+            + (realBinaryPath.equals(agentBinaryPath) ? "" : " → " + realBinaryPath)
+            + " | configBinds=" + configBinds.size()
+            + " | interpreter=" + (resolution != null ? resolution.interpreterPath() : null)
+            + " | explicitCall=" + (resolution != null && resolution.requiresExplicitCall())
+            + " | projectDir=" + projectDir);
+        return buildWrappedCommandWithResolution(realBinaryPath, configBinds, resolvedCommand, resolution, projectDir);
     }
 
     /**
@@ -215,7 +166,7 @@ public final class BwrapSandbox {
      *
      * @param agentBinaryPath absolute path to the agent binary (may not yet exist on disk)
      * @param configBinds     writable bind-mount paths (auth/config dirs)
-     * @param projectDir      project directory to bind read-only into the sandbox, or {@code null}
+     * @param projectDir      project directory to hide behind an empty tmpfs, or {@code null}
      * @param originalCommand the command the plugin would run unsandboxed (binary + args)
      * @return the full command list as it would be passed to {@code exec()} — i.e. starting
      * with {@code bwrap} followed by the sandbox arguments and then the agent command

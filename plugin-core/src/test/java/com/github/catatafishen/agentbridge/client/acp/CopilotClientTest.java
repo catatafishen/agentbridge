@@ -429,7 +429,7 @@ class CopilotClientTest {
 
         @Test
         void createsNewConfigWhenNoneExists(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) throws Exception {
-            CopilotClient.mergeMcpConfigStatic(tempDir, 9876, "agentbridge", "http");
+            CopilotClient.mergeMcpConfigStatic(tempDir, "http://localhost:9876/mcp", "agentbridge", "http");
 
             java.nio.file.Path configPath = tempDir.resolve("mcp-config.json");
             assertTrue(java.nio.file.Files.exists(configPath));
@@ -458,7 +458,7 @@ class CopilotClientTest {
             java.nio.file.Path configPath = tempDir.resolve("mcp-config.json");
             java.nio.file.Files.writeString(configPath, root.toString());
 
-            CopilotClient.mergeMcpConfigStatic(tempDir, 1234, "agentbridge", "http");
+            CopilotClient.mergeMcpConfigStatic(tempDir, "http://localhost:1234/mcp", "agentbridge", "http");
 
             JsonObject updated = JsonParser.parseString(
                 java.nio.file.Files.readString(configPath)).getAsJsonObject();
@@ -487,7 +487,7 @@ class CopilotClientTest {
 
             java.nio.file.Files.writeString(tempDir.resolve("mcp-config.json"), root.toString());
 
-            CopilotClient.mergeMcpConfigStatic(tempDir, 5555, "agentbridge", "http");
+            CopilotClient.mergeMcpConfigStatic(tempDir, "http://localhost:5555/mcp", "agentbridge", "http");
 
             JsonObject updated = JsonParser.parseString(
                 java.nio.file.Files.readString(tempDir.resolve("mcp-config.json"))).getAsJsonObject();
@@ -503,7 +503,7 @@ class CopilotClientTest {
             root.addProperty("mcpServers", "corrupted");
             java.nio.file.Files.writeString(tempDir.resolve("mcp-config.json"), root.toString());
 
-            CopilotClient.mergeMcpConfigStatic(tempDir, 4321, "agentbridge", "http");
+            CopilotClient.mergeMcpConfigStatic(tempDir, "http://localhost:4321/mcp", "agentbridge", "http");
 
             JsonObject updated = JsonParser.parseString(
                 java.nio.file.Files.readString(tempDir.resolve("mcp-config.json"))).getAsJsonObject();

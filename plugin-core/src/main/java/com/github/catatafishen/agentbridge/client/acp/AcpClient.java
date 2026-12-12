@@ -29,8 +29,11 @@ import com.github.catatafishen.agentbridge.model.ContentBlockSerializer;
 import com.github.catatafishen.agentbridge.model.Model;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
-import com.github.catatafishen.agentbridge.sandbox.BwrapSandbox;
-import com.github.catatafishen.agentbridge.sandbox.SandboxSettings;
+import com.github.catatafishen.agentbridge.launch.HostEnvironment;
+import com.github.catatafishen.agentbridge.launch.LaunchEnvironment;
+import com.github.catatafishen.agentbridge.launch.LaunchEnvironments;
+import com.github.catatafishen.agentbridge.launch.LaunchRequest;
+import com.github.catatafishen.agentbridge.launch.McpUrls;
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager;
 import com.github.catatafishen.agentbridge.psi.review.EditApprovalDiffTabs;
 import com.github.catatafishen.agentbridge.psi.review.EditApprovalRequestParser;
@@ -148,6 +151,14 @@ public abstract class AcpClient extends AbstractClient {
     }
 
     private @Nullable String launchCwd;
+
+    /**
+     * Where the agent process runs. Set at launch, before any hook that builds MCP config runs;
+     * until then the agent is not running anywhere else, so MCP URLs point at this machine.
+     */
+    private final AtomicReference<LaunchEnvironment> launchEnvironment = new AtomicReference<>(HostEnvironment.INSTANCE);
+    /** MCP port of the current launch; used by {@link #commandInLaunchEnvironment} probes. */
+    private int launchMcpPort;
 
     /**
      * The absolute binary path the most recent launch resolved via {@link #resolveCommand}
@@ -2033,21 +2044,33 @@ public abstract class AcpClient extends AbstractClient {
         }
         launchCwd = cwd;
 
+        // Resolved before any hook runs: beforeLaunch, buildCommand and buildEnvironment may embed
+        // the MCP URL, whose host depends on where the agent runs.
+        LaunchEnvironment environment = LaunchEnvironments.requireForAgent(agentId(), displayName());
+        launchEnvironment.set(environment);
+        launchMcpPort = mcpPort;
+
         beforeLaunch(cwd, mcpPort);
 
         List<String> command = buildCommand(cwd, mcpPort);
 
-        // Resolve the binary to an absolute path so ProcessBuilder can find it even when
-        // it's installed via nvm/sdkman/homebrew in a non-standard location. Java's exec()
-        // does not search PATH the same way a shell does.
-        List<String> resolvedCommand = resolveCommand(command);
-        resolvedBinaryPath = resolvedCommand.getFirst();
+        List<String> resolvedCommand;
+        if (environment.runsAgentOnHost()) {
+            // Resolve the binary to an absolute path so ProcessBuilder can find it even when
+            // it's installed via nvm/sdkman/homebrew in a non-standard location. Java's exec()
+            // does not search PATH the same way a shell does.
+            resolvedCommand = resolveCommand(command);
 
-        // Validate the resolved binary exists before launching. resolveCommand() already tried
-        // the user-configured override, primary name, and all alternate names via the same
-        // AgentBinaryResolver used by the settings page. If it still couldn't resolve to an
-        // absolute path, the binary genuinely isn't installed.
-        validateResolvedBinary(resolvedCommand.getFirst(), displayName());
+            // Validate the resolved binary exists before launching. resolveCommand() already tried
+            // the user-configured override, primary name, and all alternate names via the same
+            // AgentBinaryResolver used by the settings page. If it still couldn't resolve to an
+            // absolute path, the binary genuinely isn't installed.
+            validateResolvedBinary(resolvedCommand.getFirst(), displayName());
+        } else {
+            // The binary lives inside the environment, so host paths mean nothing there.
+            resolvedCommand = commandForGuest(command);
+        }
+        resolvedBinaryPath = resolvedCommand.getFirst();
 
         List<String> launchCommand = finalizeCommand(resolvedCommand);
 
@@ -2061,8 +2084,9 @@ public abstract class AcpClient extends AbstractClient {
         // Strip non-essential PATH entries to prevent the agent CLI from detecting
         // and advertising tools (git, gh, curl) that should be accessed through MCP.
         // Must happen after ShellEnvironment merge (needs full PATH to strip from)
-        // and after resolveCommand (needs full PATH to find the binary).
-        if (shouldStripNonEssentialPath()) {
+        // and after resolveCommand (needs full PATH to find the binary). Skipped for wrappers:
+        // this process is the wrapper, and stripping its PATH would only break the wrapper.
+        if (environment.runsAgentOnHost() && shouldStripNonEssentialPath()) {
             String originalPath = pb.environment().getOrDefault("PATH", "");
             String resolvedBinaryDir = Path.of(resolvedCommand.getFirst()).getParent().toString();
             pb.environment().put("PATH", PathSanitizer.sanitize(originalPath, resolvedBinaryDir));
@@ -2075,14 +2099,12 @@ public abstract class AcpClient extends AbstractClient {
             pb.environment().putAll(env);
         }
 
-        LOG.info("Launching " + displayName() + ": " + String.join(" ", launchCommand));
-        LOG.info("Environment size: " + pb.environment().size() + " variables");
+        pb.command(environment.wrap(new LaunchRequest(
+            launchCommand, agentId(), project.getBasePath(), getSandboxConfigBinds(), env, mcpPort, mcpEndpointPath())));
 
-        // Wrap in bwrap sandbox if enabled. Must happen after environment setup (bwrap inherits
-        // the parent's env vars) and after resolveCommand (we need the resolved binary path).
-        if (SandboxSettings.shouldSandbox(agentId())) {
-            BwrapSandbox.wrap(pb, resolvedCommand.getFirst(), getSandboxConfigBinds(), cwd);
-        }
+        LOG.info("Launching " + displayName() + " in " + environment.displayName() + ": "
+            + String.join(" ", pb.command()));
+        LOG.info("Environment size: " + pb.environment().size() + " variables");
 
         Process process = pb.start();
         ClientProcessRegistry.register(process);
@@ -2305,8 +2327,55 @@ public abstract class AcpClient extends AbstractClient {
         return NestedSessionPolicy.endpointPath(getNestedSessionKey());
     }
 
+    /**
+     * {@code command} wrapped to run in the agent's launch environment, for probes such as
+     * {@code <agent> --version} before the agent itself starts. Only valid during launch.
+     */
+    protected final @NotNull List<String> commandInLaunchEnvironment(@NotNull List<String> command) throws IOException {
+        return launchEnvironment.get().wrap(new LaunchRequest(
+            command, agentId(), project.getBasePath(), getSandboxConfigBinds(), Map.of(), launchMcpPort, mcpEndpointPath()));
+    }
+
+    /** Whether the agent binary runs on this machine, so it can be probed or inspected from here. */
+    protected final boolean agentRunsOnHost() {
+        return launchEnvironment.get().runsAgentOnHost();
+    }
+
+    /** Host name the agent uses to reach this project's MCP server; depends on where the agent runs. */
+    protected final @NotNull String mcpHost() {
+        return launchEnvironment.get().mcpHost();
+    }
+
+    /** HTTP URL of this client's MCP endpoint as the agent must address it. */
+    protected final @NotNull String mcpHttpUrl(int mcpPort) {
+        return McpUrls.http(mcpHost(), mcpPort, mcpEndpointPath());
+    }
+
+    /**
+     * The agent command for an environment whose agent binary is not on this machine: the user's
+     * custom binary path, used as written, or else the bare binary name to resolve on the
+     * environment's PATH.
+     */
+    private List<String> commandForGuest(List<String> command) {
+        if (command.isEmpty()) return command;
+        var profile = AgentProfileManager.getInstance().getProfile(agentId());
+        String binary = profile == null ? "" : profile.getCustomBinaryPath();
+        if (binary.isEmpty()) {
+            binary = profile == null ? command.getFirst() : profile.getBinaryName();
+        }
+        List<String> guestCommand = new ArrayList<>(command);
+        guestCommand.set(0, binary);
+        return guestCommand;
+    }
+
     @Nullable
     protected final JsonObject buildMcpStdioServer(String serverName, int mcpPort) {
+        LaunchEnvironment environment = launchEnvironment.get();
+        if (!environment.supportsStdioMcp()) {
+            throw new IllegalStateException(displayName() + " asked for a stdio MCP connection, which cannot work in '"
+                + environment.displayName() + "': the bridge runs this machine's Java runtime. "
+                + "Run " + displayName() + " on this machine, or use a version that supports MCP over HTTP.");
+        }
         List<String> command = McpStdioLaunch.buildCommand(mcpPort, mcpEndpointPath());
         if (command == null) {
             LOG.warn("Cannot build stdio MCP server config — " + McpStdioLaunch.describeUnavailable());
@@ -2350,7 +2419,31 @@ public abstract class AcpClient extends AbstractClient {
                 "Cannot configure HTTP MCP server — the in-IDE MCP server is not running "
                     + "(no port available). IntelliJ tools will be unavailable.");
         }
-        return buildMcpHttpServerJson(serverName, mcpPort, mcpEndpointPath());
+        return buildMcpHttpServerJson(serverName, mcpHttpUrl(mcpPort));
+    }
+
+    /**
+     * Sets {@code mcpServers} in {@code session/new} params to the single AgentBridge HTTP server,
+     * shape {@code {"type": "http", "name": "agentbridge", "url": "...", "headers": []}}. Used by the
+     * agents that take MCP servers only from {@code session/new} (Hermes, Vibe, OpenCode v1).
+     *
+     * <p>On this machine the URL uses 127.0.0.1, not "localhost": on some systems "localhost"
+     * resolves to IPv6 (::1) while the MCP server binds to IPv4.</p>
+     */
+    static void addMcpServerConfig(@NotNull String mcpUrl, @NotNull JsonObject params) {
+        JsonArray servers = new JsonArray();
+        servers.add(buildMcpHttpServerJson("agentbridge", mcpUrl));
+        params.add("mcpServers", servers);
+    }
+
+    /** {@link #addMcpServerConfig(String, JsonObject)} for this machine's {@code /mcp} endpoint. */
+    static void addMcpServerConfig(int mcpPort, @NotNull JsonObject params) {
+        addMcpServerConfig(mcpPort, "/mcp", params);
+    }
+
+    /** {@link #addMcpServerConfig(String, JsonObject)} for an endpoint path on this machine. */
+    static void addMcpServerConfig(int mcpPort, @NotNull String endpointPath, @NotNull JsonObject params) {
+        addMcpServerConfig(McpUrls.http(LaunchEnvironment.LOOPBACK_HOST, mcpPort, endpointPath), params);
     }
 
     /**
@@ -2364,15 +2457,11 @@ public abstract class AcpClient extends AbstractClient {
      * in-IDE {@link com.github.catatafishen.agentbridge.services.McpHttpServer} does not require
      * authentication headers. (See issue #948.)</p>
      */
-    static @NotNull JsonObject buildMcpHttpServerJson(String serverName, int mcpPort) {
-        return buildMcpHttpServerJson(serverName, mcpPort, "/mcp");
-    }
-
-    static @NotNull JsonObject buildMcpHttpServerJson(String serverName, int mcpPort, String endpointPath) {
+    static @NotNull JsonObject buildMcpHttpServerJson(String serverName, String url) {
         JsonObject server = new JsonObject();
         server.addProperty("type", "http");
         server.addProperty("name", serverName);
-        server.addProperty("url", "http://127.0.0.1:" + mcpPort + endpointPath);
+        server.addProperty("url", url);
         server.add("headers", new JsonArray());
         return server;
     }

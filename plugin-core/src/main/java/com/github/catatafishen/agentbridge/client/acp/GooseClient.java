@@ -1,10 +1,13 @@
 package com.github.catatafishen.agentbridge.client.acp;
 
+import com.github.catatafishen.agentbridge.services.AgentProfile;
+import com.github.catatafishen.agentbridge.services.AgentProfileManager;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -65,7 +68,15 @@ public final class GooseClient extends AcpClient {
 
     @Override
     protected List<String> buildCommand(String cwd, int mcpPort) {
-        return List.of(AGENT_ID, "acp");
+        AgentProfile profile = AgentProfileManager.getInstance().getProfile(AGENT_ID);
+        return buildCommand(profile != null ? profile.parsedExtraCliArgs() : List.of());
+    }
+
+    /** {@code goose acp} followed by the user's additional arguments. */
+    static List<String> buildCommand(List<String> extraCliArgs) {
+        List<String> cmd = new ArrayList<>(List.of(AGENT_ID, "acp"));
+        cmd.addAll(extraCliArgs);
+        return cmd;
     }
 
     @Override
