@@ -2,80 +2,46 @@ package com.github.catatafishen.agentbridge.settings
 
 import com.github.catatafishen.agentbridge.client.acp.GooseClient
 import com.github.catatafishen.agentbridge.settings.launch.AgentLaunchSection
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.project.Project
-import com.intellij.ui.HyperlinkLabel
-import com.intellij.ui.JBColor
-import com.intellij.ui.components.JBLabel
-import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.panel
-import com.intellij.util.ui.UIUtil
 
 @Suppress("unused")
 class GooseClientConfigurable(project: Project) :
     BoundConfigurable("Goose"),
     SearchableConfigurable {
 
-    private val statusLabel = JBLabel()
+    private val status = AgentStatusRow(
+        "Goose", "goose not found on PATH — install from goose-docs.ai/docs/getting-started/installation"
+    ) { AcpClientBinaryResolver(AGENT_ID, "goose") }
     private val launchSection = AgentLaunchSection(project, AGENT_ID, "Goose", "goose")
 
     override fun getId(): String = ID
 
     override fun createPanel() = panel {
-        row("Status:") { cell(statusLabel) }
-        row {
-            text(
-                "Ensure <code>goose</code> is installed and available on your PATH. " +
-                    "Install with <code>curl -fsSL " +
-                    "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash</code> " +
-                    "(installs to <code>~/.local/bin</code>) or <code>brew install block-goose-cli</code>. " +
-                    "Run <code>goose configure</code> to set up your model provider.",
-                MAX_LINE_LENGTH_WORD_WRAP
-            ).applyToComponent { foreground = UIUtil.getContextHelpForeground() }
-        }
-        row {
-            val link = HyperlinkLabel("Goose documentation")
-            link.setHyperlinkTarget("https://goose-docs.ai/docs/guides/acp-clients/")
-            cell(link)
-        }
-        separator()
+        status.render(this)
+        AgentPageRows.installHintRows(
+            this,
+            "Ensure <code>goose</code> is installed and available on your PATH. " +
+                "Install with <code>curl -fsSL " +
+                "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash</code> " +
+                "(installs to <code>~/.local/bin</code>) or <code>brew install block-goose-cli</code>. " +
+                "Run <code>goose configure</code> to set up your model provider.",
+            "Goose documentation",
+            "https://goose-docs.ai/docs/guides/acp-clients/"
+        )
         launchSection.binaryPathRow(
-            this,
-            "Goose binary:",
-            "Leave empty to auto-detect on PATH. Override if goose is not on PATH."
+            this, "Goose binary:", "Leave empty to auto-detect on PATH. Override if goose is not on PATH."
         )
-        AgentAppearanceRows.bubbleColorRow(
-            this,
-            AGENT_ID,
-            "Choose a theme-aware accent color for Goose message bubbles."
-        )
+        AgentPageRows.bubbleColorRow(this, AGENT_ID, "Choose a theme-aware accent color for Goose message bubbles.")
         launchSection.render(this@panel)
     }
 
     override fun reset() {
         super<BoundConfigurable>.reset()
-        refreshStatusAsync()
+        status.refreshAsync()
         launchSection.reset()
-    }
-
-    private fun refreshStatusAsync() {
-        statusLabel.text = "Checking..."
-        statusLabel.foreground = UIUtil.getLabelForeground()
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val version = AcpClientBinaryResolver(AGENT_ID, "goose").detectVersion()
-            ApplicationManager.getApplication().invokeLater {
-                if (version != null) {
-                    statusLabel.text = "✓ Goose found — $version"
-                    statusLabel.foreground = JBColor(0x008000, 0x4EC94E)
-                } else {
-                    statusLabel.text =
-                        "goose not found on PATH — install from goose-docs.ai/docs/getting-started/installation"
-                    statusLabel.foreground = JBColor.RED
-                }
-            }
-        }
     }
 
     companion object {
