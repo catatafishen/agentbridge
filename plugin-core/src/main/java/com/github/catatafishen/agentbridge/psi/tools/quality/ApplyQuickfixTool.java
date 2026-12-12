@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.psi.tools.quality;
 
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
+import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
 import com.github.catatafishen.agentbridge.psi.ToolUtils;
 import com.github.catatafishen.agentbridge.psi.tools.file.FileTool;
 import com.github.catatafishen.agentbridge.services.McpCallContext;
@@ -103,9 +104,14 @@ public final class ApplyQuickfixTool extends QualityTool implements Replayable {
             return "Error: 'path', 'line', and '" + PARAM_INSPECTION_ID + "' parameters are required";
         }
         QuickfixRequest request = QuickfixRequest.from(args, handler, isReplay);
-        CompletableFuture<String> resultFuture = new CompletableFuture<>();
 
-        EdtUtil.invokeLater(() -> applyQuickfixSafely(request, resultFuture));
+        // Analysis phase off the EDT: running the inspection visitor there fails for languages whose
+        // analysis forbids the EDT (Kotlin K2: "Analysis is not allowed: Called in the EDT thread").
+        QuickfixTarget target = PlatformApiCompat.readActionCompute(() -> resolveQuickfixTarget(request));
+        if (target.error() != null) return target.error();
+
+        CompletableFuture<String> resultFuture = new CompletableFuture<>();
+        EdtUtil.invokeLater(() -> applyQuickfixSafely(request, target, resultFuture));
 
         String result = resultFuture.get(30, TimeUnit.SECONDS);
         if (shouldFollowFile(result)) {
@@ -120,19 +126,21 @@ public final class ApplyQuickfixTool extends QualityTool implements Replayable {
         return SimpleStatusRenderer.INSTANCE;
     }
 
-    private void applyQuickfixSafely(@NotNull QuickfixRequest request,
+    private void applyQuickfixSafely(@NotNull QuickfixRequest request, @NotNull QuickfixTarget target,
                                      @NotNull CompletableFuture<String> resultFuture) {
         try {
-            resultFuture.complete(applyQuickfixOnEdt(request));
+            resultFuture.complete(applyQuickfixOnEdt(request, target));
         } catch (Exception e) {
             LOG.warn("Error in applyQuickfix", e);
             resultFuture.complete(ToolUtils.ERROR_PREFIX + e.getMessage());
         }
     }
 
-    private String applyQuickfixOnEdt(@NotNull QuickfixRequest request) {
-        QuickfixTarget target = resolveQuickfixTarget(request);
-        if (target.error() != null) return target.error();
+    private String applyQuickfixOnEdt(@NotNull QuickfixRequest request, @NotNull QuickfixTarget target) {
+        if (target.document().getModificationStamp() != target.analyzedStamp()) {
+            return "Error: " + request.pathStr() + " changed while the problem was being analyzed. "
+                + "Call apply_quickfix again.";
+        }
 
         // Write phase: only the actual fix application needs WriteAction.
         // notifyEditComplete() must run even if WriteAction.run itself throws before
@@ -156,7 +164,7 @@ public final class ApplyQuickfixTool extends QualityTool implements Replayable {
     }
 
     private QuickfixTarget resolveQuickfixTarget(@NotNull QuickfixRequest request) {
-        VirtualFile vf = resolveVirtualFile(request.pathStr());
+        VirtualFile vf = resolveVirtualFileWithFallback(request.pathStr());
         if (vf == null) {
             return QuickfixTarget.error(ToolUtils.ERROR_PREFIX + ToolUtils.ERROR_FILE_NOT_FOUND + request.pathStr());
         }
@@ -187,7 +195,7 @@ public final class ApplyQuickfixTool extends QualityTool implements Replayable {
         List<com.intellij.codeInspection.ProblemDescriptor> lineProblems =
             findProblemsOnLine(toolWrapper.getTool(), psiFile, lineStartOffset, lineEndOffset);
         if (lineProblems.isEmpty()) return QuickfixTarget.error(noProblemsMessage(request));
-        return new QuickfixTarget(vf, document, lineProblems, null);
+        return new QuickfixTarget(vf, document, document.getModificationStamp(), lineProblems, null);
     }
 
     @org.jetbrains.annotations.Nullable
@@ -223,11 +231,15 @@ public final class ApplyQuickfixTool extends QualityTool implements Replayable {
         }
     }
 
-    private record QuickfixTarget(VirtualFile vf, Document document,
+    /**
+     * Result of the background analysis. {@code analyzedStamp} is the document's modification stamp when the
+     * problems were computed; the EDT phase refuses to apply a fix if the document changed since.
+     */
+    private record QuickfixTarget(VirtualFile vf, Document document, long analyzedStamp,
                                   List<com.intellij.codeInspection.ProblemDescriptor> lineProblems,
                                   @org.jetbrains.annotations.Nullable String error) {
         static QuickfixTarget error(@NotNull String message) {
-            return new QuickfixTarget(null, null, List.of(), message);
+            return new QuickfixTarget(null, null, -1, List.of(), message);
         }
     }
 
