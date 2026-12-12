@@ -54,8 +54,11 @@ any agent.
   set on the agent page is used as written.
 - **Copilot and Kiro** read agent definitions that AgentBridge writes to `~/.copilot` and `~/.kiro` on your machine. The
   environment must share those directories.
-- **Junie** connects to AgentBridge only over stdio, which needs your machine's Java runtime, so it cannot run in a
-  custom environment.
+- **Environment variables.** AgentBridge sets some variables for the agent (for example `OPENCODE_CONFIG_CONTENT`).
+  The wrapper process receives them, but a container or VM does not see them unless they are passed on. Use
+  `{agentShellCommand}` (as the Docker preset does with `sh -c`), which exports them, or forward them in your script.
+- **Junie** connects to AgentBridge only over stdio, which needs your machine's Java runtime and the plugin's files, so
+  it only runs directly on this machine (not in the Bubblewrap sandbox or a custom environment).
 
 ## Example: a VM such as Claude Cage
 
@@ -78,10 +81,10 @@ unchanged, because the agent talks to AgentBridge over them.
 
 ## Known limitations
 
-- **Claude over HTTP.** On your machine, Claude reaches AgentBridge through a small stdio bridge. In a custom
-  environment it connects over HTTP instead, because the bridge needs your machine's Java runtime. If Claude reports
-  "MCP disconnected" after a long pause, please report it.
+- **Claude over HTTP.** On your machine, Claude reaches AgentBridge through a small stdio bridge. In the Bubblewrap
+  sandbox and in custom environments it connects over HTTP instead, because the bridge needs your machine's Java
+  runtime and plugin files. If Claude reports "MCP disconnected" after a long pause, please report it.
 - **Switching agents mid-conversation** copies the conversation into the new agent's session files on your machine.
   An agent in a custom environment does not see those files unless the environment shares its home directory.
-- **OpenCode** in a custom environment cannot be version-probed from here, so it gets the configuration that works for
-  every version, and subagent transcripts are not shown.
+- **OpenCode** in a custom environment is version-checked by running `opencode --version` through the wrapper before
+  each start, which can add a few seconds if the wrapper starts a VM or container.

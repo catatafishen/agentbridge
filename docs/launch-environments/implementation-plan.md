@@ -24,24 +24,33 @@ Branch `feat/agent-launch-wrapper`. The first PR (draft) covers phases 0–4. Ph
   - Copilot and Codex used `localhost`. They now use `127.0.0.1`, which is what the server binds.
 - `buildMcpStdioServer` refuses to run where the stdio bridge cannot work, so Goose and Kiro fail clearly instead of
   passing host Java paths to a VM.
-- Claude in a wrapper gets an inline HTTP `--mcp-config` JSON. No host temp file and no host Java path is passed.
+- Only this machine supports the stdio bridge. Bubblewrap hides the IDE's Java runtime and the plugin jar (and the
+  project, where Claude's config file was written), so the sandbox uses HTTP like the wrappers. This fixes Claude under
+  bwrap, which had no working MCP connection, and blocks Junie there instead of letting it fail.
+- Claude in the sandbox or a wrapper gets an inline HTTP `--mcp-config` JSON. No host temp file and no host Java path
+  is passed.
   - **Open risk:** Claude's stdio bridge was chosen because the JDK HTTP server closes idle keep-alive sockets, which
-    Claude reported as "MCP disconnected". The HTTP path in wrappers may show this. A server-side fix (`Connection:
-    close` on non-streaming responses) is a follow-up.
-- In a wrapper, OpenCode skips the host version probe. An unknown version gets the v1-safe config and no transcript
-  port.
+    Claude reported as "MCP disconnected". The HTTP path may show this. A server-side fix (`Connection: close` on
+    non-streaming responses) is a follow-up.
+- In a wrapper, OpenCode's version is probed by running `opencode --version` through the same wrapper
+  (`AcpClient.commandInLaunchEnvironment`), so v2 keeps its v2 configuration.
+- `{mcpUrl}` carries the agent's real endpoint path, including a nested session's own path.
 
 ## Phase 2: wrapper environments — done
 
 - `WrapperDefinition` (stored form) and `WrapperCommandBuilder` (validation, expansion, POSIX quoting via
   `CommandLineUtil.posixQuote`).
 - `WrapperEnvironment`:
-  - Resolves the wrapper executable on the shell PATH, with `PATHEXT` on Windows (`BinaryDetector`).
+  - Resolves the wrapper executable by scanning the PATH directories directly, with `PATHEXT` on Windows
+    (`BinaryDetector.findAllBinaryPaths`). The value is user input, so it never goes through a shell.
+  - An executable that contains a placeholder (e.g. `$PROJECT_DIR$/launcher`) is checked only at launch.
   - Passes the agent binary name, or the custom path, through unresolved.
   - Skips host binary validation and PATH stripping.
 - `LaunchEnvironmentSettings` (application level) stores the wrappers and per-agent selections, migrates the old
   toggles, and moves agents back to this machine when their wrapper is removed.
-- `LaunchCompatibility`: Junie is blocked in wrappers (stdio only). Copilot, Kiro and Goose get warnings.
+- `LaunchCompatibility`: Junie runs only directly on this machine (stdio only). Copilot and Kiro warn about home
+  directory files in wrappers; Kiro and Goose warn that they need HTTP MCP wherever stdio is unavailable.
+- Bubblewrap re-checks availability when it last failed, so installing it takes effect without an IDE restart.
 - **Not done:** rejecting `fs/write_text_file` requests to absolute paths outside the project. This needs its own
   review of the ACP file-system handler and is tracked as a follow-up.
 
