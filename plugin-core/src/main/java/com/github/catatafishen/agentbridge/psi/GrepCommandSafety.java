@@ -3,10 +3,12 @@ package com.github.catatafishen.agentbridge.psi;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -80,19 +82,23 @@ public final class GrepCommandSafety {
      * A single {@code grep}/{@code rg} invocation found in a command.
      *
      * @param readsPipedStdin whether the previous command pipes its stdout into this one
-     * @param paths           explicit file/directory operands, or {@code null} when an operand
-     *                        contains a glob — the shell expands those before grep runs, so the
-     *                        real targets cannot be known here and the invocation must be
-     *                        treated as unsafe rather than guessed at
+     * @param paths           explicit file/directory operands, or {@code null} when a relative
+     *                        operand contains a glob — the shell expands it against its working
+     *                        directory before grep runs, so the real targets cannot be known here
+     *                        and the invocation must be treated as unsafe rather than guessed at
+     * @param globRoots       for each absolute glob operand, the literal directory it expands
+     *                        under: {@code /var/log/idea.[0-9]*.log} can only match files below
+     *                        {@code /var/log}
      */
-    public record GrepInvocation(boolean readsPipedStdin, @Nullable List<String> paths) {
+    public record GrepInvocation(boolean readsPipedStdin, @Nullable List<String> paths,
+                                 @NotNull List<String> globRoots) {
 
         /**
          * A pipe filter consumes the previous command's stdout and never opens a file, so no
          * file can be stale.
          */
         public boolean isPipeFilter() {
-            return readsPipedStdin && paths != null && paths.isEmpty();
+            return readsPipedStdin && paths != null && paths.isEmpty() && globRoots.isEmpty();
         }
     }
 
@@ -107,8 +113,8 @@ public final class GrepCommandSafety {
         for (CommandSegment segment : splitIntoSegments(tokenizeQuoteAware(command))) {
             int grepIndex = indexOfGrep(segment.tokens());
             if (grepIndex < 0) continue;
-            invocations.add(new GrepInvocation(
-                segment.fedByPipe(), collectPathArgs(segment.tokens(), grepIndex + 1)));
+            PathArgs args = collectPathArgs(segment.tokens(), grepIndex + 1);
+            invocations.add(new GrepInvocation(segment.fedByPipe(), args.paths(), args.globRoots()));
         }
         // A $(...) still runs, but the tokenizer sees it as part of a word.
         for (String inner : commandSubstitutions(command)) {
@@ -123,16 +129,38 @@ public final class GrepCommandSafety {
      * quoting ({@code $'...'}, where {@code \'} does not end the quote), and a comment (a
      * {@code )} or quote inside it would be misread).
      */
-    private static final Pattern HIDDEN_COMMANDS = Pattern.compile(
-        "`|\\$'|[<>]\\(|(?:^|\\s)#|(?:^|[\\s;&|(])(?:eval|(?:ba|z|da|k)?sh\\s+(?:-\\w+\\s+)*-\\w*c)(?=\\s|$)");
+    private static final Pattern HIDDEN_SYNTAX = Pattern.compile("`|\\$'|[<>]\\(|(?:^|\\s)#");
+
+    /** {@code eval} or a shell command word; a shell only hides commands when given {@code -c}. */
+    private static final Pattern EVAL_OR_SHELL = Pattern.compile("(?:^|[\\s;&|(])(eval|(?:ba|z|da|k)?sh)(?=\\s|$)");
+
+    private static final Pattern WORD_FLAG = Pattern.compile("-\\w+");
 
     /**
      * Returns {@code true} when {@code command} holds shell text that may run commands this
-     * parser cannot see (see {@link #HIDDEN_COMMANDS}). Such a command cannot be proven to grep
-     * only outside source roots.
+     * parser cannot see (see {@link #HIDDEN_SYNTAX} and {@link #EVAL_OR_SHELL}). Such a command
+     * cannot be proven to grep only outside source roots.
      */
     public static boolean hidesCommands(@NotNull String command) {
-        return HIDDEN_COMMANDS.matcher(command).find();
+        if (HIDDEN_SYNTAX.matcher(command).find()) return true;
+        Matcher m = EVAL_OR_SHELL.matcher(command);
+        while (m.find()) {
+            if (m.group(1).equals("eval") || hasScriptFlag(command.substring(m.end()))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether the flags leading {@code rest} (the text after a shell command word) include one that
+     * ends in {@code c}, alone or combined ({@code -c}, {@code -lc}): the shell then runs the next
+     * argument as a script. Scanning stops at the first word that is not a flag.
+     */
+    private static boolean hasScriptFlag(@NotNull String rest) {
+        for (String word : rest.trim().split("\\s+")) {
+            if (!WORD_FLAG.matcher(word).matches()) return false;
+            if (word.endsWith("c")) return true;
+        }
+        return false;
     }
 
     /**
@@ -145,20 +173,23 @@ public final class GrepCommandSafety {
     static @NotNull List<String> commandSubstitutions(@NotNull String command) {
         List<String> out = new ArrayList<>();
         char quote = 0;
-        for (int i = 0; i < command.length(); i++) {
+        int i = 0;
+        while (i < command.length()) {
             char c = command.charAt(i);
+            int next = i + 1;
             if (quote == '\'') {
                 if (c == '\'') quote = 0;
             } else if (c == '\\') {
-                i++; // an escaped quote or $ is literal
+                next = i + 2; // an escaped quote or $ is literal
             } else if (c == '"' || (c == '\'' && quote == 0)) {
                 quote = nextQuote(quote, c);
             } else if (startsSubstitution(command, i)) {
                 int end = matchingParen(command, i + 1);
                 if (end < 0) break;
                 out.add(command.substring(i + 2, end));
-                i = end;
+                next = end + 1;
             }
+            i = next;
         }
         return out;
     }
@@ -175,10 +206,12 @@ public final class GrepCommandSafety {
     private static int matchingParen(@NotNull String s, int open) {
         int depth = 0;
         char quote = 0;
-        for (int i = open; i < s.length(); i++) {
+        int i = open;
+        while (i < s.length()) {
             char c = s.charAt(i);
+            int next = i + 1;
             if (c == '\\' && quote != '\'') {
-                i++;
+                next = i + 2; // the escaped character is literal
             } else if (quote != 0) {
                 if (c == quote) quote = 0;
             } else if (c == '\'' || c == '"') {
@@ -188,6 +221,7 @@ public final class GrepCommandSafety {
             } else if (c == ')' && --depth == 0) {
                 return i;
             }
+            i = next;
         }
         return -1;
     }
@@ -284,9 +318,9 @@ public final class GrepCommandSafety {
     }
 
     /**
-     * Returns the explicit path operands of the first {@code grep}/{@code rg} invocation, or an
-     * empty list when there are none, when an operand contains a glob, or when the command does
-     * not invoke grep.
+     * Returns the explicit non-glob path operands of the first {@code grep}/{@code rg} invocation,
+     * or an empty list when there are none, when an operand contains a relative glob, or when the
+     * command does not invoke grep.
      */
     static @NotNull List<String> firstInvocationPaths(@NotNull String command) {
         List<GrepInvocation> invocations = analyze(command);
@@ -334,24 +368,65 @@ public final class GrepCommandSafety {
         return token.equalsIgnoreCase("grep") || token.equalsIgnoreCase("rg") ? i : -1;
     }
 
+    private record PathArgs(@Nullable List<String> paths, @NotNull List<String> globRoots) {
+    }
+
     /**
-     * Collects the path operands that follow a grep invocation, or returns {@code null} when one
-     * of them contains a glob.
+     * Collects the path operands that follow a grep invocation. Absolute glob operands contribute
+     * their {@link #globRoot literal directory}; a relative glob makes the paths {@code null}.
      */
-    private static @Nullable List<String> collectPathArgs(List<Token> tokens, int from) {
+    private static @NotNull PathArgs collectPathArgs(List<Token> tokens, int from) {
         Operands operands = stripFlags(tokens, from);
         List<String> paths = new ArrayList<>();
+        List<String> globRoots = new ArrayList<>();
         boolean patternConsumed = operands.patternConsumed();
         for (String operand : operands.values()) {
             if (!patternConsumed) {
                 patternConsumed = true;
             } else if (containsGlob(operand)) {
-                return null;
+                String root = globRoot(operand);
+                if (root == null) return new PathArgs(null, List.of());
+                globRoots.add(root);
             } else {
                 paths.add(operand);
             }
         }
-        return paths;
+        return new PathArgs(paths, globRoots);
+    }
+
+    /**
+     * Returns the literal directory an absolute glob operand expands under — the text before the
+     * first glob character, cut back to the last {@code /} — or {@code null} for a relative glob,
+     * which expands against the shell's working directory and so cannot be placed. Glob characters
+     * never match {@code /} across that prefix, so every match lies below the returned directory.
+     */
+    static @Nullable String globRoot(@NotNull String operand) {
+        if (!operand.startsWith("/") && !operand.startsWith("~/")) return null;
+        int firstGlob = firstGlobIndex(operand);
+        int lastSlash = operand.lastIndexOf('/', firstGlob);
+        return lastSlash <= 0 ? "/" : operand.substring(0, lastSlash);
+    }
+
+    /**
+     * Returns {@code true} when {@code dir} neither contains nor lies inside any of {@code roots},
+     * so a glob expanding below {@code dir} cannot reach a file under one of them.
+     */
+    public static boolean isClearOf(@NotNull Path dir, @NotNull List<Path> roots) {
+        Path normalized = dir.normalize();
+        for (Path root : roots) {
+            Path r = root.normalize();
+            if (r.startsWith(normalized) || normalized.startsWith(r)) return false;
+        }
+        return true;
+    }
+
+    private static int firstGlobIndex(String s) {
+        int first = s.length();
+        for (char c : new char[]{'*', '?', '['}) {
+            int i = s.indexOf(c);
+            if (i >= 0) first = Math.min(first, i);
+        }
+        return first;
     }
 
     /**
