@@ -22,10 +22,14 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
+import com.intellij.psi.PsiReference;
+import com.intellij.psi.search.searches.ReferencesSearch;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.QueryExecutor;
 import com.intellij.util.ui.UIUtil;
 import org.jetbrains.annotations.NotNull;
 
+import javax.swing.SwingUtilities;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -863,5 +867,93 @@ public class RefactoringToolsExtendedTest extends BasePlatformTestCase {
         assertTrue("Declaration file must be counted, got: " + result, result.contains("in 1 file(s)"));
         assertTrue("Declaration file must be listed, got: " + result,
             result.lines().anyMatch(l -> l.startsWith("  - ") && l.endsWith("RenameUnused.java")));
+    }
+
+    /**
+     * Regression for issue #1359: renaming a Kotlin symbol failed with "Analysis is not allowed: Called in the EDT
+     * thread", because the usage search ran on the EDT and K2 refuses analysis there. The search must run on a
+     * background thread; this records the thread of every reference search the rename triggers.
+     */
+    public void testRenameSearchesUsagesOffTheEdt() throws Exception {
+        VirtualFile vf = createTestFile("RenameOffEdt.java", String.join("\n",
+            "public class RenameOffEdt {",
+            "    private int helper() { return 1; }",
+            "    int run() { return helper() + helper(); }",
+            "}",
+            ""));
+        AtomicBoolean searched = new AtomicBoolean();
+        AtomicBoolean searchedOnEdt = new AtomicBoolean();
+        QueryExecutor<PsiReference, ReferencesSearch.SearchParameters> recorder = (params, consumer) -> {
+            searched.set(true);
+            if (SwingUtilities.isEventDispatchThread()) searchedOnEdt.set(true);
+            return true;
+        };
+        ReferencesSearch.EP_NAME.getPoint().registerExtension(recorder, getTestRootDisposable());
+
+        String result = executeSync(() -> refactorTool.execute(args(
+            "operation", "rename",
+            "path", vf.getPath(),
+            "symbol", "helper",
+            "new_name", "compute")));
+
+        assertFalse("Rename must succeed, got: " + result, result.startsWith("Error"));
+        assertTrue("Rename must report both usages, got: " + result, result.contains("Updated 2 usages"));
+        assertTrue("The rename must search references", searched.get());
+        assertFalse("References must be searched off the EDT", searchedOnEdt.get());
+        String after = documentText(vf);
+        assertTrue("Declaration and usages must be renamed:\n" + after,
+            after.contains("int compute()") && after.contains("compute() + compute()"));
+    }
+
+    /**
+     * Safe-delete of a used symbol must list the usages and change nothing.
+     */
+    public void testSafeDeleteOfAUsedSymbolListsUsagesAndChangesNothing() throws Exception {
+        String content = String.join("\n",
+            "public class SafeDeleteUsed {",
+            "    private int helper() { return 1; }",
+            "    int run() { return helper(); }",
+            "}",
+            "");
+        VirtualFile vf = createTestFile("SafeDeleteUsed.java", content);
+
+        String result = executeSync(() -> refactorTool.execute(args(
+            "operation", "safe_delete",
+            "path", vf.getPath(),
+            "symbol", "helper")));
+
+        assertTrue("Safe-delete must refuse, got: " + result, result.startsWith("Cannot safely delete 'helper'"));
+        assertTrue("The usage must be listed, got: " + result, result.contains("SafeDeleteUsed.java:3"));
+        assertEquals("Nothing may change", content, documentText(vf));
+    }
+
+    /**
+     * Safe-delete of an unused symbol deletes it.
+     */
+    public void testSafeDeleteOfAnUnusedSymbolDeletesIt() throws Exception {
+        VirtualFile vf = createTestFile("SafeDeleteUnused.java", String.join("\n",
+            "public class SafeDeleteUnused {",
+            "    private void unusedHelper() {}",
+            "    void keep() {}",
+            "}",
+            ""));
+
+        String result = executeSync(() -> refactorTool.execute(args(
+            "operation", "safe_delete",
+            "path", vf.getPath(),
+            "symbol", "unusedHelper")));
+
+        assertTrue("Safe-delete must succeed, got: " + result, result.startsWith("Safely deleted 'unusedHelper'"));
+        String after = documentText(vf);
+        assertFalse("The method must be gone:\n" + after, after.contains("unusedHelper"));
+        assertTrue("Other members must remain:\n" + after, after.contains("void keep()"));
+    }
+
+    private static String documentText(VirtualFile vf) {
+        return ApplicationManager.getApplication().runReadAction((Computable<String>) () -> {
+            var doc = FileDocumentManager.getInstance().getDocument(vf);
+            assertNotNull("File must have a document: " + vf.getPath(), doc);
+            return doc.getText();
+        });
     }
 }

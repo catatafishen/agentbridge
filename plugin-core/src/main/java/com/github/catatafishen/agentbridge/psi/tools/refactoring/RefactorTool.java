@@ -17,20 +17,29 @@ import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
 import com.intellij.psi.PsiNamedElement;
 import com.intellij.psi.PsiReference;
-import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.search.LocalSearchScope;
 import com.intellij.psi.search.searches.ReferencesSearch;
+import com.intellij.psi.util.PsiModificationTracker;
+import com.intellij.refactoring.RenameRefactoring;
 import com.intellij.usageView.UsageInfo;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+/**
+ * Renames or safe-deletes a symbol in two phases. Resolving the symbol and searching its usages runs under a
+ * background read action: for Kotlin (K2) that search needs the Analysis API, which refuses to run on the EDT
+ * ("Analysis is not allowed: Called in the EDT thread", issue #1359). Only applying the change runs on the EDT,
+ * inside a write action, and only if no PSI changed since the usages were found.
+ */
 @SuppressWarnings("java:S112")
 public final class RefactorTool extends RefactoringTool {
 
@@ -39,6 +48,8 @@ public final class RefactorTool extends RefactoringTool {
     private static final String PARAM_NEW_NAME = "new_name";
     private static final String PARAM_OPERATION = "operation";
     private static final String PARAM_TEXT_OCCURRENCES = "search_text_occurrences";
+    private static final String OP_RENAME = "rename";
+    private static final String OP_SAFE_DELETE = "safe_delete";
     private static final int TIMEOUT_SECONDS = 30;
     private static final int MAX_LISTED_FILES = 20;
 
@@ -98,28 +109,50 @@ public final class RefactorTool extends RefactoringTool {
         return RefactorRenderer.INSTANCE;
     }
 
+    private record Request(String operation, String pathStr, String symbolName, int targetLine,
+                           @Nullable String newName, boolean textSearch) {
+    }
+
+    /**
+     * Outcome of the background phase. Either {@code finalResult} is set (an error, or a safe-delete usage report
+     * that needs no edit), or the target plus what the EDT phase needs to apply the change.
+     *
+     * @param psiModCount the project's PSI modification count when the usages were found
+     */
+    private record Prepared(@Nullable String finalResult,
+                            @Nullable VirtualFile vf, @Nullable Document document,
+                            @Nullable PsiNamedElement target, long psiModCount,
+                            @Nullable RenameRefactoring rename, @Nullable List<UsageInfo> usages,
+                            @NotNull Set<VirtualFile> touched, boolean textSearchIgnored) {
+        static Prepared done(@NotNull String result) {
+            return new Prepared(result, null, null, null, -1, null, null, Set.of(), false);
+        }
+    }
+
     @Override
     public @NotNull String execute(@NotNull JsonObject args) throws Exception {
         if (!args.has(PARAM_OPERATION) || !args.has("path") || !args.has(PARAM_SYMBOL)) {
             return "Error: 'operation', 'path', and 'symbol' parameters are required";
         }
-        String operation = args.get(PARAM_OPERATION).getAsString();
-        String pathStr = args.get("path").getAsString();
-        String symbolName = args.get(PARAM_SYMBOL).getAsString();
-        int targetLine = args.has("line") ? args.get("line").getAsInt() : -1;
-        String newName = args.has(PARAM_NEW_NAME) ? args.get(PARAM_NEW_NAME).getAsString() : null;
-        boolean textSearch = args.has(PARAM_TEXT_OCCURRENCES) && args.get(PARAM_TEXT_OCCURRENCES).getAsBoolean();
+        Request request = new Request(
+            args.get(PARAM_OPERATION).getAsString(),
+            args.get("path").getAsString(),
+            args.get(PARAM_SYMBOL).getAsString(),
+            args.has("line") ? args.get("line").getAsInt() : -1,
+            args.has(PARAM_NEW_NAME) ? args.get(PARAM_NEW_NAME).getAsString() : null,
+            args.has(PARAM_TEXT_OCCURRENCES) && args.get(PARAM_TEXT_OCCURRENCES).getAsBoolean());
 
-        if ("rename".equals(operation) && (newName == null || newName.isEmpty())) {
+        if (OP_RENAME.equals(request.operation()) && (request.newName() == null || request.newName().isEmpty())) {
             return "Error: 'new_name' is required for rename operation";
         }
 
-        CompletableFuture<String> resultFuture = new CompletableFuture<>();
+        Prepared prepared = PlatformApiCompat.readActionCompute(() -> prepareSafely(request));
+        if (prepared.finalResult() != null) return prepared.finalResult();
 
+        CompletableFuture<String> resultFuture = new CompletableFuture<>();
         EdtUtil.invokeLater(() -> {
             try {
-                String result = resolveAndRefactor(operation, pathStr, symbolName, targetLine, newName, textSearch);
-                resultFuture.complete(result);
+                resultFuture.complete(apply(request, prepared));
             } catch (Exception e) {
                 resultFuture.complete(ToolUtils.ERROR_PREFIX + e.getMessage());
             }
@@ -131,39 +164,115 @@ public final class RefactorTool extends RefactoringTool {
         } catch (TimeoutException e) {
             // The refactoring is queued or running on the EDT and cannot be cancelled from here,
             // so it may still complete. Reporting a plain failure hid applied changes (issue #1238).
-            return "Error: '" + operation + "' of '" + symbolName + "' did not finish within " + TIMEOUT_SECONDS
-                + "s. It may still be running and may have been partially or fully applied. "
+            return "Error: '" + request.operation() + "' of '" + request.symbolName() + "' did not finish within "
+                + TIMEOUT_SECONDS + "s. It may still be running and may have been partially or fully applied. "
                 + "Check git_status / git_diff before retrying; do not issue further refactor calls until it settles.";
         }
         if (!result.startsWith("Error")) {
-            FileTool.followFileIfEnabled(project, pathStr, Math.max(targetLine, 1), Math.max(targetLine, 1),
+            int line = Math.max(request.targetLine(), 1);
+            FileTool.followFileIfEnabled(project, request.pathStr(), line, line,
                 FileTool.HIGHLIGHT_EDIT, FileTool.agentLabel(project) + " refactored");
         }
         return result;
     }
 
-    private String resolveAndRefactor(String operation, String pathStr, String symbolName,
-                                      int targetLine, String newName, boolean textSearch) throws Exception {
-        VirtualFile vf = resolveVirtualFile(pathStr);
-        if (vf == null) return ToolUtils.ERROR_PREFIX + ToolUtils.ERROR_FILE_NOT_FOUND + pathStr;
+    // ── Background phase: resolve the symbol and find its usages ─────────────
+
+    private Prepared prepareSafely(@NotNull Request request) {
+        try {
+            return prepare(request);
+        } catch (com.intellij.openapi.progress.ProcessCanceledException e) {
+            throw e;
+        } catch (Exception e) {
+            LOG.warn("Refactoring error", e);
+            return Prepared.done("Error during refactoring: " + e.getMessage());
+        }
+    }
+
+    private Prepared prepare(@NotNull Request request) {
+        VirtualFile vf = resolveVirtualFile(request.pathStr());
+        if (vf == null) return Prepared.done(ToolUtils.ERROR_PREFIX + ToolUtils.ERROR_FILE_NOT_FOUND + request.pathStr());
 
         PsiFile psiFile = PsiManager.getInstance(project).findFile(vf);
-        if (psiFile == null) return ToolUtils.ERROR_PREFIX + ToolUtils.ERROR_CANNOT_PARSE + pathStr;
+        if (psiFile == null) return Prepared.done(ToolUtils.ERROR_PREFIX + ToolUtils.ERROR_CANNOT_PARSE + request.pathStr());
 
         Document document = FileDocumentManager.getInstance().getDocument(vf);
-        PsiNamedElement targetElement = findNamedElement(psiFile, document, symbolName, targetLine);
-        if (targetElement == null) {
-            return "Error: Symbol '" + symbolName + "' not found in " + pathStr +
-                (targetLine > 0 ? " at line " + targetLine : "") +
-                ". Use search_symbols to find the correct name and location.";
+        PsiNamedElement target = findNamedElement(psiFile, document, request.symbolName(), request.targetLine());
+        if (target == null) {
+            return Prepared.done("Error: Symbol '" + request.symbolName() + "' not found in " + request.pathStr()
+                + (request.targetLine() > 0 ? " at line " + request.targetLine() : "")
+                + ". Use search_symbols to find the correct name and location.");
         }
 
-        FileTool.notifyBeforeEdit(project, vf, document);
+        long modCount = PsiModificationTracker.getInstance(project).getModificationCount();
+        return switch (request.operation()) {
+            case OP_RENAME -> prepareRename(request, vf, document, target, modCount);
+            case OP_SAFE_DELETE -> prepareSafeDelete(request, vf, document, target, modCount);
+            case "inline" -> Prepared.done("Error: 'inline' refactoring is not yet supported via this tool. "
+                + "Use edit_text to manually inline the code.");
+            case "extract_method" -> Prepared.done("Error: 'extract_method' requires a code selection range "
+                + "which is not well-suited for tool-based invocation. Use edit_text to manually extract the method.");
+            default -> Prepared.done("Error: Unknown operation '" + request.operation()
+                + "'. Supported: rename, safe_delete");
+        };
+    }
+
+    private Prepared prepareRename(@NotNull Request request, @NotNull VirtualFile vf, @Nullable Document document,
+                                   @NotNull PsiNamedElement target, long modCount) {
+        // Locally-scoped symbols (locals, parameters) can never be referenced from comments or
+        // non-code files elsewhere; a text search for a common word like "include" rewrote
+        // LICENSE, docs and C++ #include lines across the repo (issue #1238).
+        boolean localSymbol = target.getUseScope() instanceof LocalSearchScope;
+        boolean textSearch = request.textSearch() && !localSymbol;
+
+        RenameRefactoring rename = com.intellij.refactoring.RefactoringFactory.getInstance(project)
+            .createRename(target, request.newName());
+        rename.setSearchInComments(textSearch);
+        rename.setSearchInNonJavaFiles(textSearch);
+        UsageInfo[] usages = rename.findUsages();
+
+        // VirtualFile handles survive file renames (e.g. renaming a class renames its file), so the
+        // paths are resolved only after the refactoring. The declaration file is always included:
+        // an unused symbol has no usages but its own file still changes.
+        Set<VirtualFile> touched = new LinkedHashSet<>();
+        PsiFile declarationFile = target.getContainingFile();
+        if (declarationFile != null && declarationFile.getVirtualFile() != null) {
+            touched.add(declarationFile.getVirtualFile());
+        }
+        for (UsageInfo usage : usages) {
+            VirtualFile file = usage.getVirtualFile();
+            if (file != null) touched.add(file);
+        }
+        return new Prepared(null, vf, document, target, modCount, rename, List.of(usages), touched,
+            request.textSearch() && localSymbol);
+    }
+
+    private Prepared prepareSafeDelete(@NotNull Request request, @NotNull VirtualFile vf, @Nullable Document document,
+                                       @NotNull PsiNamedElement target, long modCount) {
+        // The symbol's own use scope, as the platform's safe-delete uses: the project scope missed every usage
+        // when the file lies outside the project content (e.g. an attached external directory), and the symbol
+        // was then deleted although it was still used.
+        var refs = ReferencesSearch.search(target, target.getUseScope()).findAll();
+        if (!refs.isEmpty()) return Prepared.done(formatUsageReport(request.symbolName(), refs));
+        return new Prepared(null, vf, document, target, modCount, null, null, Set.of(), false);
+    }
+
+    // ── EDT phase: apply the change ──────────────────────────────────────────
+
+    private String apply(@NotNull Request request, @NotNull Prepared prepared) throws Exception {
+        if (PsiModificationTracker.getInstance(project).getModificationCount() != prepared.psiModCount()) {
+            return "Error: The project changed while the usages of '" + request.symbolName()
+                + "' were being searched. Nothing was changed; call refactor again.";
+        }
+
+        FileTool.notifyBeforeEdit(project, prepared.vf(), prepared.document());
         String[] result = new String[1];
         try {
             PlatformApiCompat.writeActionRunAndWait(() -> {
                 try {
-                    result[0] = executeRefactoring(operation, targetElement, symbolName, newName, pathStr, textSearch);
+                    result[0] = OP_RENAME.equals(request.operation())
+                        ? applyRename(request, prepared)
+                        : applySafeDelete(request, prepared);
                 } catch (Exception e) {
                     LOG.warn("Refactoring error", e);
                     result[0] = "Error during refactoring: " + e.getMessage();
@@ -179,67 +288,29 @@ public final class RefactorTool extends RefactoringTool {
         return result[0];
     }
 
-    private String executeRefactoring(String operation, PsiNamedElement targetElement,
-                                      String symbolName, String newName, String pathStr,
-                                      boolean textSearch) {
-        return switch (operation) {
-            case "rename" -> performRename(targetElement, symbolName, newName, pathStr, textSearch);
-            case "safe_delete" -> performSafeDelete(targetElement, symbolName, pathStr);
-            case "inline" -> "Error: 'inline' refactoring is not yet supported via this tool. " +
-                "Use edit_text to manually inline the code.";
-            case "extract_method" -> "Error: 'extract_method' requires a code selection range " +
-                "which is not well-suited for tool-based invocation. " +
-                "Use edit_text to manually extract the method.";
-            default -> "Error: Unknown operation '" + operation + "'. Supported: rename, safe_delete";
-        };
-    }
-
-    private String performRename(PsiNamedElement targetElement, String symbolName,
-                                 String newName, String pathStr, boolean textSearchRequested) {
-        // Locally-scoped symbols (locals, parameters) can never be referenced from comments or
-        // non-code files elsewhere; a text search for a common word like "include" rewrote
-        // LICENSE, docs and C++ #include lines across the repo (issue #1238).
-        boolean localSymbol = targetElement.getUseScope() instanceof LocalSearchScope;
-        boolean textSearch = textSearchRequested && !localSymbol;
-
-        var factory = com.intellij.refactoring.RefactoringFactory.getInstance(project);
-        var rename = factory.createRename(targetElement, newName);
-        rename.setSearchInComments(textSearch);
-        rename.setSearchInNonJavaFiles(textSearch);
-        // VirtualFile handles survive file renames (e.g. renaming a class renames its file), so the
-        // paths are resolved only after the refactoring. The declaration file is always included:
-        // an unused symbol has no usages but its own file still changes.
-        Set<VirtualFile> touched = new LinkedHashSet<>();
-        PsiFile declarationFile = targetElement.getContainingFile();
-        if (declarationFile != null && declarationFile.getVirtualFile() != null) {
-            touched.add(declarationFile.getVirtualFile());
+    private String applyRename(@NotNull Request request, @NotNull Prepared prepared) {
+        RenameRefactoring rename = prepared.rename();
+        List<UsageInfo> usages = prepared.usages();
+        if (rename == null || usages == null) {
+            throw new IllegalStateException("rename prepared without a refactoring or usages");
         }
-        int[] usageCount = new int[1];
         CommandProcessor.getInstance().executeCommand(
             project,
-            () -> {
-                UsageInfo[] usages = rename.findUsages();
-                usageCount[0] = usages.length;
-                for (UsageInfo usage : usages) {
-                    VirtualFile file = usage.getVirtualFile();
-                    if (file != null) touched.add(file);
-                }
-                rename.doRefactoring(usages);
-            },
-            "Rename " + symbolName + " to " + newName,
+            () -> rename.doRefactoring(usages.toArray(UsageInfo.EMPTY_ARRAY)),
+            "Rename " + request.symbolName() + " to " + request.newName(),
             null
         );
 
         PsiDocumentManager.getInstance(project).commitAllDocuments();
         Set<String> touchedFiles = new TreeSet<>();
-        for (VirtualFile file : touched) touchedFiles.add(relativize(file));
+        for (VirtualFile file : prepared.touched()) touchedFiles.add(relativize(file));
 
         StringBuilder sb = new StringBuilder()
-            .append("Renamed '").append(symbolName).append("' to '").append(newName).append("'\n")
-            .append("  Updated ").append(usageCount[0]).append(" usages in ")
+            .append("Renamed '").append(request.symbolName()).append("' to '").append(request.newName()).append("'\n")
+            .append("  Updated ").append(usages.size()).append(" usages in ")
             .append(touchedFiles.size()).append(" file(s).\n")
-            .append("  File: ").append(pathStr).append('\n');
-        if (textSearchRequested && localSymbol) {
+            .append("  File: ").append(request.pathStr()).append('\n');
+        if (prepared.textSearchIgnored()) {
             sb.append("  Note: search_text_occurrences ignored — the symbol is locally scoped.\n");
         }
         int shown = 0;
@@ -253,29 +324,24 @@ public final class RefactorTool extends RefactoringTool {
         return sb.toString().stripTrailing();
     }
 
+    private String applySafeDelete(@NotNull Request request, @NotNull Prepared prepared) {
+        PsiNamedElement target = prepared.target();
+        if (target == null) throw new IllegalStateException("safe_delete prepared without a target");
+        CommandProcessor.getInstance().executeCommand(
+            project,
+            target::delete,
+            "Safe Delete " + request.symbolName(),
+            null
+        );
+        PsiDocumentManager.getInstance(project).commitAllDocuments();
+
+        return "Safely deleted '" + request.symbolName() + "' (no usages found).\n  File: " + request.pathStr();
+    }
+
     private String relativize(VirtualFile file) {
         String basePath = project.getBasePath();
         String path = file.getPath();
         return basePath != null && path.startsWith(basePath + "/") ? path.substring(basePath.length() + 1) : path;
-    }
-
-    private String performSafeDelete(PsiNamedElement targetElement, String symbolName, String pathStr) {
-        var refs = ReferencesSearch.search(targetElement, GlobalSearchScope.projectScope(project)).findAll();
-
-        if (!refs.isEmpty()) {
-            return formatUsageReport(symbolName, refs);
-        }
-
-        CommandProcessor.getInstance().executeCommand(
-            project,
-            targetElement::delete,
-            "Safe Delete " + symbolName,
-            null
-        );
-        PsiDocumentManager.getInstance(project).commitAllDocuments();
-        FileDocumentManager.getInstance().saveAllDocuments();
-
-        return "Safely deleted '" + symbolName + "' (no usages found).\n  File: " + pathStr;
     }
 
     private String formatUsageReport(String symbolName, Collection<PsiReference> refs) {
