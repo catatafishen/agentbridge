@@ -116,6 +116,11 @@ public final class WrapperCommandBuilder {
         return problems;
     }
 
+    /** Whether {@code value} contains a placeholder that is only known at launch. */
+    public static boolean containsPlaceholder(@NotNull String value) {
+        return value.contains(PROJECT_DIR) || BRACE_TOKEN.matcher(value).find();
+    }
+
     /**
      * The command for {@code definition} with every placeholder expanded. The executable is returned
      * as written; resolving it on PATH is up to the caller.

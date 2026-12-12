@@ -19,9 +19,16 @@ class LaunchCompatibilityTest {
     }
 
     @Test
-    void junieCanRunOnThisMachineAndInBubblewrap() {
+    void junieCanRunOnlyDirectlyOnThisMachine() {
         assertNull(LaunchCompatibility.blockingReason("junie", HostEnvironment.INSTANCE));
-        assertNull(LaunchCompatibility.blockingReason("junie", BwrapEnvironment.INSTANCE));
+        // Bubblewrap hides the Java runtime and plugin jar the stdio bridge needs.
+        assertNotNull(LaunchCompatibility.blockingReason("junie", BwrapEnvironment.INSTANCE));
+    }
+
+    @Test
+    void onlyThisMachineSupportsTheStdioBridge() {
+        assertEquals(true, HostEnvironment.INSTANCE.supportsStdioMcp());
+        assertEquals(false, BwrapEnvironment.INSTANCE.supportsStdioMcp());
     }
 
     @Test
@@ -39,10 +46,34 @@ class LaunchCompatibilityTest {
     }
 
     @Test
+    void agentsThatFallBackToStdioWarnWhereverStdioIsUnavailable() {
+        assertEquals(1, LaunchCompatibility.warnings("goose", BwrapEnvironment.INSTANCE).size());
+        assertEquals(1, LaunchCompatibility.warnings("kiro", BwrapEnvironment.INSTANCE).size());
+        assertEquals(List.of(), LaunchCompatibility.warnings("goose", HostEnvironment.INSTANCE));
+    }
+
+    @Test
     void wrappersReachMcpAtTheConfiguredHostAndNeverRunTheAgentHere() {
         assertEquals("10.0.2.2", WRAPPER.mcpHost());
         assertEquals(false, WRAPPER.runsAgentOnHost());
         assertEquals(false, WRAPPER.supportsStdioMcp());
+    }
+
+    @Test
+    void anExecutableWithAPlaceholderIsCheckedOnlyAtLaunch() {
+        WrapperEnvironment projectLauncher = new WrapperEnvironment(WrapperDefinition.create(
+            "VM", "$PROJECT_DIR$/no-such-launcher", List.of("{agentCommand}"), "127.0.0.1"));
+        assertNull(projectLauncher.unavailableReason());
+    }
+
+    @Test
+    void mcpUrlPlaceholderUsesTheAgentsOwnEndpointPath() throws Exception {
+        WrapperEnvironment wrapper = new WrapperEnvironment(WrapperDefinition.create(
+            "VM", "launcher", List.of("--mcp={mcpUrl}", "{agentCommand}"), "10.0.2.2"));
+        LaunchRequest nested = new LaunchRequest(List.of("opencode", "acp"), "opencode", null, List.of(),
+            java.util.Map.of(), 8642, "/mcp/nested/abc");
+
+        assertEquals("--mcp=http://10.0.2.2:8642/mcp/nested/abc", wrapper.preview(nested).get(1));
     }
 
     @Test

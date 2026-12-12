@@ -53,12 +53,16 @@ public record WrapperEnvironment(@NotNull WrapperDefinition definition) implemen
         return definition.effectiveMcpHost();
     }
 
-    /** Looks the executable up on PATH, so call it off the UI thread. */
+    /**
+     * Looks the executable up on PATH, so call it off the UI thread. An executable that contains a
+     * placeholder (e.g. {@code $PROJECT_DIR$/launcher}) is only checked at launch, once it can be expanded.
+     */
     @Override
     public @Nullable String unavailableReason() {
         List<String> problems = WrapperCommandBuilder.validate(definition);
         if (!problems.isEmpty()) return problems.getFirst();
         String executable = definition.executable.trim();
+        if (WrapperCommandBuilder.containsPlaceholder(executable)) return null;
         if (resolveExecutable(executable) == null) return "Executable not found: " + executable;
         return null;
     }
@@ -85,19 +89,21 @@ public record WrapperEnvironment(@NotNull WrapperDefinition definition) implemen
     private WrapperCommandBuilder.Context context(@NotNull LaunchRequest request) {
         return new WrapperCommandBuilder.Context(
             request.agentCommand(), request.agentEnv(), request.projectDir(), request.agentId(),
-            request.mcpPort(), McpUrls.http(mcpHost(), request.mcpPort(), "/mcp"));
+            request.mcpPort(), McpUrls.http(mcpHost(), request.mcpPort(), request.mcpPath()));
     }
 
     /**
      * Absolute path of {@code executable}: as given if it contains a path separator and exists,
-     * otherwise looked up on the shell PATH (with {@code PATHEXT} on Windows, so {@code docker}
-     * finds {@code docker.exe}).
+     * otherwise the first match in the PATH directories (with {@code PATHEXT} on Windows, so
+     * {@code docker} finds {@code docker.exe}). The value is user input, so it is never passed to a
+     * shell: the directories are scanned directly.
      */
     @Nullable
     private static String resolveExecutable(@NotNull String executable) {
         if (executable.contains("/") || executable.contains("\\")) {
             return new File(executable).isFile() ? executable : null;
         }
-        return BinaryDetector.findBinaryPath(executable);
+        List<String> found = BinaryDetector.findAllBinaryPaths(executable);
+        return found.isEmpty() ? null : found.getFirst();
     }
 }

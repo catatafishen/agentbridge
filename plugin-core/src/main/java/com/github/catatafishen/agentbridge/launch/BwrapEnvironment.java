@@ -31,10 +31,24 @@ public final class BwrapEnvironment extends LocalEnvironment {
         return "Bubblewrap sandbox";
     }
 
+    /**
+     * No: the stdio bridge runs the IDE's Java runtime and the plugin jar by host path, and the
+     * sandbox hides the home directory (where both usually live) and the project (where Claude's
+     * config file would be written). Agents in the sandbox connect over HTTP instead.
+     */
+    @Override
+    public boolean supportsStdioMcp() {
+        return false;
+    }
+
     @Override
     public @Nullable String unavailableReason() {
         if (!SystemInfo.isLinux) return "Bubblewrap is only available on Linux";
-        if (!BwrapSandbox.isAvailable()) return "bwrap is not installed (install the bubblewrap package)";
+        if (!BwrapSandbox.isAvailable()) {
+            // The result is cached; check again so installing bubblewrap takes effect without a restart.
+            BwrapSandbox.forceRecheck();
+            if (!BwrapSandbox.isAvailable()) return "bwrap is not installed (install the bubblewrap package)";
+        }
         return null;
     }
 

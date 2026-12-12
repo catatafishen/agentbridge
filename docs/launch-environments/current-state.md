@@ -86,8 +86,8 @@ in a guest still calls the host MCP server, so its calls keep matching.
 1. **Claude, Junie and stdio fallbacks probably fail under bwrap.** This is inferred from the code and has not been
    tested. Claude is wrapped without the project directory, bwrap mounts an empty tmpfs over the project and uses
    `--chdir /tmp`, and the JBR and plugin jar are not bound. That makes the `--mcp-config` file and the stdio proxy
-   unavailable inside the sandbox. HTTP-MCP agents such as Copilot are unaffected. Switching wrapped agents to HTTP MCP
-   (phase 1) fixes this as a side effect.
+   unavailable inside the sandbox. HTTP-MCP agents such as Copilot are unaffected. Confirmed in review; fixed in this
+   PR by treating the sandbox like a wrapper for MCP (HTTP only), which also blocks Junie there.
 2. **The bwrap help text is wrong.** `SandboxSettingsSection` and the `BwrapSandbox.wrap` Javadoc say the project is
    mounted. The code hides it so that the agent has to go through MCP.
 3. **Dead configuration code.** `McpInjectionMethod`, `ProfileBasedAgentConfig.buildAcpProcess`, `prepareForLaunch`,

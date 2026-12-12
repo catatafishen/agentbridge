@@ -25,6 +25,11 @@ public final class HostEnvironment extends LocalEnvironment {
     }
 
     @Override
+    public boolean supportsStdioMcp() {
+        return true;
+    }
+
+    @Override
     public @Nullable String unavailableReason() {
         return null;
     }

@@ -157,6 +157,8 @@ public abstract class AcpClient extends AbstractClient {
      * until then the agent is not running anywhere else, so MCP URLs point at this machine.
      */
     private final AtomicReference<LaunchEnvironment> launchEnvironment = new AtomicReference<>(HostEnvironment.INSTANCE);
+    /** MCP port of the current launch; used by {@link #commandInLaunchEnvironment} probes. */
+    private int launchMcpPort;
 
     /**
      * The absolute binary path the most recent launch resolved via {@link #resolveCommand}
@@ -2046,6 +2048,7 @@ public abstract class AcpClient extends AbstractClient {
         // the MCP URL, whose host depends on where the agent runs.
         LaunchEnvironment environment = LaunchEnvironments.requireForAgent(agentId(), displayName());
         launchEnvironment.set(environment);
+        launchMcpPort = mcpPort;
 
         beforeLaunch(cwd, mcpPort);
 
@@ -2097,7 +2100,7 @@ public abstract class AcpClient extends AbstractClient {
         }
 
         pb.command(environment.wrap(new LaunchRequest(
-            launchCommand, agentId(), project.getBasePath(), getSandboxConfigBinds(), env, mcpPort)));
+            launchCommand, agentId(), project.getBasePath(), getSandboxConfigBinds(), env, mcpPort, mcpEndpointPath())));
 
         LOG.info("Launching " + displayName() + " in " + environment.displayName() + ": "
             + String.join(" ", pb.command()));
@@ -2322,6 +2325,15 @@ public abstract class AcpClient extends AbstractClient {
      */
     protected final @NotNull String mcpEndpointPath() {
         return NestedSessionPolicy.endpointPath(getNestedSessionKey());
+    }
+
+    /**
+     * {@code command} wrapped to run in the agent's launch environment, for probes such as
+     * {@code <agent> --version} before the agent itself starts. Only valid during launch.
+     */
+    protected final @NotNull List<String> commandInLaunchEnvironment(@NotNull List<String> command) throws IOException {
+        return launchEnvironment.get().wrap(new LaunchRequest(
+            command, agentId(), project.getBasePath(), getSandboxConfigBinds(), Map.of(), launchMcpPort, mcpEndpointPath()));
     }
 
     /** Whether the agent binary runs on this machine, so it can be probed or inspected from here. */

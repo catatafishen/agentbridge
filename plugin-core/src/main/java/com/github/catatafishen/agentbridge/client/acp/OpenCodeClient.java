@@ -54,6 +54,7 @@ import java.util.function.Supplier;
 public final class OpenCodeClient extends AcpClient {
 
     private static final Logger LOG = Logger.getInstance(OpenCodeClient.class);
+    private static final int WRAPPED_VERSION_PROBE_TIMEOUT_MS = 60_000;
     private static final String AGENT_ID = "opencode";
     private static final String BUILD_AGENT = "build";
     private static final String PLAN_AGENT = "plan";
@@ -517,12 +518,26 @@ public final class OpenCodeClient extends AcpClient {
     @Override
     protected List<String> finalizeCommand(List<String> resolvedCommand) {
         List<String> cmd = new ArrayList<>(resolvedCommand);
-        // Inside another launch environment the binary cannot be probed from here. An unknown
-        // version gets the v1-safe config and no --port, whose transcript server would not be
-        // reachable from this machine anyway.
-        probedVersion = agentRunsOnHost() ? OpenCodeVersionProbe.probe(resolvedCommand.getFirst()) : null;
+        probedVersion = agentRunsOnHost()
+            ? OpenCodeVersionProbe.probe(resolvedCommand.getFirst())
+            : probeVersionInLaunchEnvironment(resolvedCommand.getFirst());
         pinServerPort(cmd, () -> probedVersion);
         return cmd;
+    }
+
+    /**
+     * Runs {@code opencode --version} through the launch environment, so a wrapped OpenCode v2 still
+     * gets its v2 configuration. The wrapper may have to start a VM or container first, hence the
+     * longer timeout. An unknown version gets the configuration that is safe for every version.
+     */
+    private @Nullable String probeVersionInLaunchEnvironment(String binary) {
+        try {
+            return OpenCodeVersionProbe.probe(commandInLaunchEnvironment(List.of(binary, "--version")),
+                WRAPPED_VERSION_PROBE_TIMEOUT_MS);
+        } catch (IOException e) {
+            LOG.warn("Could not probe the OpenCode version in the launch environment: " + e.getMessage());
+            return null;
+        }
     }
 
     /**
