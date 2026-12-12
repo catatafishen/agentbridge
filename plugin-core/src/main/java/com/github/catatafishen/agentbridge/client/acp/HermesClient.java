@@ -1,7 +1,5 @@
 package com.github.catatafishen.agentbridge.client.acp;
 
-import com.github.catatafishen.agentbridge.launch.LaunchEnvironment;
-import com.github.catatafishen.agentbridge.launch.McpUrls;
 import com.google.gson.JsonObject;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
@@ -82,26 +80,7 @@ public final class HermesClient extends AcpClient {
      */
     @Override
     protected void customizeNewSession(String cwd, int mcpPort, JsonObject params) {
-        addMcpServerConfig(mcpHost(), mcpPort, mcpEndpointPath(), params);
-    }
-
-    /**
-     * Adds the {@code mcpServers} array to session/new params.
-     * <p>
-     * Uses the ACP-standard HTTP MCP server shape:
-     * {@code {"type": "http", "name": "agentbridge", "url": "...", "headers": []}}.
-     * Hermes reads this list and registers the HTTP MCP server for the session.
-     */
-    static void addMcpServerConfig(int mcpPort, JsonObject params) {
-        addMcpServerConfig(mcpPort, "/mcp", params);
-    }
-
-    static void addMcpServerConfig(int mcpPort, String endpointPath, JsonObject params) {
-        addMcpServerConfig(LaunchEnvironment.LOOPBACK_HOST, mcpPort, endpointPath, params);
-    }
-
-    static void addMcpServerConfig(String mcpHost, int mcpPort, String endpointPath, JsonObject params) {
-        putAgentBridgeHttpMcpServer(params, McpUrls.http(mcpHost, mcpPort, endpointPath));
+        addMcpServerConfig(mcpHttpUrl(mcpPort), params);
     }
 
     @Override

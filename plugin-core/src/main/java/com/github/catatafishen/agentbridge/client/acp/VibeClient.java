@@ -1,7 +1,5 @@
 package com.github.catatafishen.agentbridge.client.acp;
 
-import com.github.catatafishen.agentbridge.launch.LaunchEnvironment;
-import com.github.catatafishen.agentbridge.launch.McpUrls;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
 import com.google.gson.JsonObject;
@@ -78,25 +76,7 @@ public final class VibeClient extends AcpClient {
      */
     @Override
     protected void customizeNewSession(String cwd, int mcpPort, JsonObject params) {
-        addMcpServerConfig(mcpHost(), mcpPort, mcpEndpointPath(), params);
-    }
-
-    /**
-     * Adds the {@code mcpServers} array to session/new params.
-     * <p>
-     * Vibe supports HTTP MCP servers via its {@code config.toml} or session injection.
-     * Shape: {@code {"type": "http", "name": "agentbridge", "url": "..."}}.
-     */
-    static void addMcpServerConfig(int mcpPort, JsonObject params) {
-        addMcpServerConfig(mcpPort, "/mcp", params);
-    }
-
-    static void addMcpServerConfig(int mcpPort, String endpointPath, JsonObject params) {
-        addMcpServerConfig(LaunchEnvironment.LOOPBACK_HOST, mcpPort, endpointPath, params);
-    }
-
-    static void addMcpServerConfig(String mcpHost, int mcpPort, String endpointPath, JsonObject params) {
-        putAgentBridgeHttpMcpServer(params, McpUrls.http(mcpHost, mcpPort, endpointPath));
+        addMcpServerConfig(mcpHttpUrl(mcpPort), params);
     }
 
     @Override

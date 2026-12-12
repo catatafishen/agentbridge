@@ -22,6 +22,7 @@ import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.Panel
 import com.intellij.ui.dsl.builder.bindText
@@ -55,8 +56,6 @@ internal class AgentLaunchSection(
     private val displayName: String,
     /** Binary name looked up on PATH when no path is configured, e.g. `copilot`. */
     private val binaryName: String,
-    /** The binary path as currently typed on the page; blank falls back to the stored path, then [binaryName]. */
-    private val binaryPathProvider: () -> String?,
 ) {
 
     private val environmentModel = DefaultComboBoxModel<LaunchEnvironment>()
@@ -74,6 +73,10 @@ internal class AgentLaunchSection(
         font = Font(Font.MONOSPACED, Font.PLAIN, JBUI.Fonts.label().size)
         background = UIUtil.getPanelBackground()
         border = JBUI.Borders.empty(4)
+    }
+    private val binaryPathField = JBTextField().apply {
+        emptyText.text = "Auto-detect (leave empty)"
+        onTextChange(this)
     }
 
     /** Bumped on every refresh so a slow availability check cannot overwrite a newer one. */
@@ -136,8 +139,26 @@ internal class AgentLaunchSection(
         reloadEnvironments(fromSettings = true)
     }
 
-    /** Refreshes the preview as the user edits the binary path. */
-    fun wireBinaryPathField(field: JTextComponent) = onTextChange(field)
+    /**
+     * The "<agent> binary" row. The section owns the field, so the command preview always shows
+     * the path being typed. Place it where the page lists installation details.
+     */
+    fun binaryPathRow(panel: Panel, label: String, comment: String = "Leave empty to auto-detect on PATH.") =
+        with(panel) {
+            row(label) {
+                cell(binaryPathField)
+                    .align(AlignX.FILL)
+                    .resizableColumn()
+                    .comment(comment)
+                    .bindText(
+                        { AgentProfileManager.getInstance().loadBinaryPath(agentId).orEmpty() },
+                        { AgentProfileManager.getInstance().saveBinaryPath(agentId, it.trim()) }
+                    )
+            }
+        }
+
+    /** The binary path as currently typed; blank means auto-detect. */
+    fun typedBinaryPath(): String = binaryPathField.text.trim()
 
     /** Called by the configurable's `reset()` to refresh status and preview. */
     fun reset() = refresh()
@@ -205,9 +226,7 @@ internal class AgentLaunchSection(
     }
 
     private fun previewRequest(): LaunchRequest {
-        val binary = binaryPathProvider().orEmpty().trim()
-            .ifEmpty { AgentProfileManager.getInstance().loadBinaryPath(agentId).orEmpty() }
-            .ifEmpty { binaryName }
+        val binary = typedBinaryPath().ifEmpty { binaryName }
         val command = listOf(binary, LaunchPreviewFormatter.MANAGED_ARGUMENTS) +
             ParametersListUtil.parse(extraArgsField?.text?.trim().orEmpty())
         val configDirs = AgentConfig.sandboxConfigBindsForAgentId(agentId, Path.of(SystemProperties.getUserHome()))

@@ -1,10 +1,7 @@
 package com.github.catatafishen.agentbridge.settings
 
-import com.github.catatafishen.agentbridge.client.acp.AcpClient
 import com.github.catatafishen.agentbridge.client.acp.HermesClient
-import com.github.catatafishen.agentbridge.services.AgentProfileManager
 import com.github.catatafishen.agentbridge.settings.launch.AgentLaunchSection
-import com.github.catatafishen.agentbridge.ui.ThemeColor
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.SearchableConfigurable
@@ -12,10 +9,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
-import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
-import com.intellij.ui.dsl.builder.bindItem
-import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.UIUtil
 
@@ -25,8 +19,7 @@ class HermesClientConfigurable(project: Project) :
     SearchableConfigurable {
 
     private val statusLabel = JBLabel()
-    private var binaryPathField: javax.swing.JTextField? = null
-    private val launchSection = AgentLaunchSection(project, AGENT_ID, "Hermes", "hermes") { binaryPathField?.text }
+    private val launchSection = AgentLaunchSection(project, AGENT_ID, "Hermes", "hermes")
 
     override fun getId(): String = ID
 
@@ -45,31 +38,16 @@ class HermesClientConfigurable(project: Project) :
             cell(link)
         }
         separator()
-        row("Hermes binary:") {
-            textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .applyToComponent {
-                    emptyText.text = "Auto-detect (leave empty)"
-                    binaryPathField = this
-                    launchSection.wireBinaryPathField(this)
-                }
-                .comment("Leave empty to auto-detect on PATH. Override if hermes is not on PATH.")
-                .bindText(
-                    { AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID).orEmpty() },
-                    { AgentProfileManager.getInstance().saveBinaryPath(AGENT_ID, it.trim()) }
-                )
-        }
-        row("Bubble color:") {
-            cell(ThemeColorComboBox())
-                .comment("Choose a theme-aware accent color for Hermes message bubbles.")
-                .bindItem(
-                    { ThemeColor.fromKey(AcpClient.loadAgentBubbleColorKey(AGENT_ID)) },
-                    // SonarQube S6619 falsely reports `?.` as useless: bindItem setter receives ThemeColor?
-                    @Suppress("kotlin:S6619")
-                    { AcpClient.saveAgentBubbleColorKey(AGENT_ID, it?.name) }
-                )
-        }
+        launchSection.binaryPathRow(
+            this,
+            "Hermes binary:",
+            "Leave empty to auto-detect on PATH. Override if hermes is not on PATH."
+        )
+        AgentAppearanceRows.bubbleColorRow(
+            this,
+            AGENT_ID,
+            "Choose a theme-aware accent color for Hermes message bubbles."
+        )
         launchSection.render(this@panel)
     }
 
