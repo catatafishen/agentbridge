@@ -26,16 +26,8 @@ class ClaudeCliClientConfigurable(project: Project) :
     }
 
     private var binaryPathField: javax.swing.JTextField? = null
-    private val launchSection = AgentLaunchSection(
-        project = project,
-        agentId = AgentProfileManager.CLAUDE_CLI_PROFILE_ID,
-        displayName = "Claude CLI",
-        binaryName = "claude",
-        binaryPathProvider = {
-            binaryPathField?.text?.takeIf { it.isNotBlank() }
-                ?: profile()?.customBinaryPath
-        },
-    )
+    private val launchSection =
+        AgentLaunchSection(project, AgentProfileManager.CLAUDE_CLI_PROFILE_ID, "Claude CLI", "claude") { binaryPathField?.text }
 
     override fun getId(): String = ID
 

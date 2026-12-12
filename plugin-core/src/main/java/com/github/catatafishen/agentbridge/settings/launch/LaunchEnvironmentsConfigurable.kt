@@ -135,8 +135,9 @@ class LaunchEnvironmentsConfigurable(private val project: Project) : Configurabl
     private fun selectedWrapper(): WrapperDefinition? =
         (table.selectedObject as? WrapperEnvironment)?.definition()
 
-    private fun refreshRows() {
-        val environments = LaunchEnvironments.all(wrappers)
+    private fun refreshRows() = showRows(LaunchEnvironments.all(wrappers))
+
+    private fun showRows(environments: List<LaunchEnvironment>) {
         model.items = environments
         // Availability checks may look executables up on PATH; run them off the UI thread.
         ApplicationManager.getApplication().executeOnPooledThread {
@@ -156,7 +157,7 @@ class LaunchEnvironmentsConfigurable(private val project: Project) : Configurabl
     private class UsedByColumn : ColumnInfo<LaunchEnvironment, String>("Used by") {
         override fun valueOf(item: LaunchEnvironment): String =
             agentNames(LaunchEnvironmentSettings.getInstance().agentsUsing(item.id())).joinToString(", ")
-                .ifEmpty { if (item.id() == HostEnvironment.ID) "All other agents" else "" }
+                .ifEmpty { if (item.id() == HostEnvironment.HOST_ID) "All other agents" else "" }
     }
 
     private inner class StatusColumn : ColumnInfo<LaunchEnvironment, String>("Status") {

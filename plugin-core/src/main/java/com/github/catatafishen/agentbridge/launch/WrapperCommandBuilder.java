@@ -72,8 +72,16 @@ public final class WrapperCommandBuilder {
         List<String> problems = new ArrayList<>();
         if (definition.name.isBlank()) problems.add("Name is empty.");
         if (definition.executable.isBlank()) problems.add("Executable is empty.");
+        problems.addAll(commandSlotProblems(definition.args));
+        problems.addAll(unknownPlaceholderProblems(definition));
+        return problems;
+    }
 
-        long commandSlots = definition.args.stream()
+    /** Problems with where the agent command goes: exactly one slot, and {@link #AGENT_COMMAND} on its own line. */
+    @NotNull
+    private static List<String> commandSlotProblems(@NotNull List<String> args) {
+        List<String> problems = new ArrayList<>();
+        long commandSlots = args.stream()
             .filter(arg -> arg.equals(AGENT_COMMAND) || arg.contains(AGENT_SHELL_COMMAND))
             .count();
         if (commandSlots == 0) {
@@ -82,12 +90,19 @@ public final class WrapperCommandBuilder {
         } else if (commandSlots > 1) {
             problems.add("Use " + AGENT_COMMAND + " or " + AGENT_SHELL_COMMAND + " exactly once.");
         }
-        for (String arg : definition.args) {
+        for (String arg : args) {
             if (arg.contains(AGENT_COMMAND) && !arg.equals(AGENT_COMMAND)) {
                 problems.add(AGENT_COMMAND + " must be on its own line because it expands to several "
                     + "arguments. To embed the agent command in a string, use " + AGENT_SHELL_COMMAND + ".");
             }
         }
+        return problems;
+    }
+
+    /** One problem per distinct {@code {token}} in the executable or arguments that is not a placeholder. */
+    @NotNull
+    private static List<String> unknownPlaceholderProblems(@NotNull WrapperDefinition definition) {
+        List<String> problems = new ArrayList<>();
         Set<String> unknown = new LinkedHashSet<>();
         for (String value : allValues(definition)) {
             Matcher matcher = BRACE_TOKEN.matcher(value);

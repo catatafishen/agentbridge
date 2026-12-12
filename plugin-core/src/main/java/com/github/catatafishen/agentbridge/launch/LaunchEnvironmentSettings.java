@@ -74,14 +74,14 @@ public final class LaunchEnvironmentSettings
         migrateLegacySandboxToggles();
     }
 
-    /** The id of the environment {@code agentId} runs in; {@link HostEnvironment#ID} by default. */
+    /** The id of the environment {@code agentId} runs in; {@link HostEnvironment#HOST_ID} by default. */
     @NotNull
     public synchronized String getSelectedId(@NotNull String agentId) {
-        return state.selections.getOrDefault(agentId, HostEnvironment.ID);
+        return state.selections.getOrDefault(agentId, HostEnvironment.HOST_ID);
     }
 
     public synchronized void setSelectedId(@NotNull String agentId, @NotNull String environmentId) {
-        if (HostEnvironment.ID.equals(environmentId)) {
+        if (HostEnvironment.HOST_ID.equals(environmentId)) {
             state.selections.remove(agentId);
         } else {
             state.selections.put(agentId, environmentId);
@@ -137,7 +137,7 @@ public final class LaunchEnvironmentSettings
         if (isLinux) {
             for (String agentId : LEGACY_SANDBOX_AGENT_IDS) {
                 if (legacyEnabled.test(agentId) && !target.selections.containsKey(agentId)) {
-                    target.selections.put(agentId, BwrapEnvironment.ID);
+                    target.selections.put(agentId, BwrapEnvironment.BWRAP_ID);
                 }
             }
         }
@@ -154,7 +154,7 @@ public final class LaunchEnvironmentSettings
         List<String> moved = new ArrayList<>();
         selections.entrySet().removeIf(entry -> {
             String id = entry.getValue();
-            boolean builtIn = HostEnvironment.ID.equals(id) || BwrapEnvironment.ID.equals(id);
+            boolean builtIn = HostEnvironment.HOST_ID.equals(id) || BwrapEnvironment.BWRAP_ID.equals(id);
             if (builtIn || wrapperIds.contains(id)) return false;
             moved.add(entry.getKey());
             return true;

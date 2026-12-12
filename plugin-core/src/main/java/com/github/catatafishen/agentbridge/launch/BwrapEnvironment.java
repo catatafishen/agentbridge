@@ -13,9 +13,9 @@ import java.util.List;
  * the project contents are hidden from the agent's built-in tools; it reaches the project through
  * the AgentBridge MCP tools. The network namespace is shared, so the agent reaches MCP on loopback.
  */
-public final class BwrapEnvironment implements LaunchEnvironment {
+public final class BwrapEnvironment extends LocalEnvironment {
 
-    public static final String ID = "bwrap";
+    public static final String BWRAP_ID = "bwrap";
     public static final BwrapEnvironment INSTANCE = new BwrapEnvironment();
 
     private BwrapEnvironment() {
@@ -23,27 +23,12 @@ public final class BwrapEnvironment implements LaunchEnvironment {
 
     @Override
     public @NotNull String id() {
-        return ID;
+        return BWRAP_ID;
     }
 
     @Override
     public @NotNull String displayName() {
         return "Bubblewrap sandbox";
-    }
-
-    @Override
-    public boolean runsAgentOnHost() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsStdioMcp() {
-        return true;
-    }
-
-    @Override
-    public @NotNull String mcpHost() {
-        return LOOPBACK_HOST;
     }
 
     @Override

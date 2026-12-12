@@ -28,16 +28,7 @@ class OpenCodeClientConfigurable(project: Project) :
     private val refreshResultLabel = JBLabel()
     private val genericSettings = GenericSettings(AGENT_ID)
     private var binaryPathField: javax.swing.JTextField? = null
-    private val launchSection = AgentLaunchSection(
-        project = project,
-        agentId = AGENT_ID,
-        displayName = "OpenCode",
-        binaryName = "opencode",
-        binaryPathProvider = {
-            binaryPathField?.text?.takeIf { it.isNotBlank() }
-                ?: AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID)
-        },
-    )
+    private val launchSection = AgentLaunchSection(project, AGENT_ID, "OpenCode", "opencode") { binaryPathField?.text }
 
     override fun getId(): String = ID
 

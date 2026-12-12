@@ -135,7 +135,7 @@ public class ProfileBasedAgentConfig implements AgentConfig {
     public void prepareForLaunch(@Nullable String projectBasePath) {
         String prependTarget = profile.getPrependInstructionsTo();
         if (prependTarget != null && !prependTarget.isEmpty()) {
-            boolean sandboxEnabled = BwrapEnvironment.ID.equals(
+            boolean sandboxEnabled = BwrapEnvironment.BWRAP_ID.equals(
                 LaunchEnvironmentSettings.getInstance().getSelectedId(profile.getId()));
             InstructionsManager.ensureInstructions(projectBasePath, prependTarget,
                 profile.getAdditionalInstructions(), sandboxEnabled);

@@ -13,17 +13,18 @@ import java.util.List;
  * Runs the agent through a user-defined wrapper command (see {@link WrapperDefinition}). The agent
  * binary is resolved inside the wrapper, not on this machine, and the agent reaches MCP over HTTP at
  * {@link WrapperDefinition#effectiveMcpHost()}.
+ *
+ * @param definition the stored definition; copied in and out because {@link WrapperDefinition} is mutable
  */
-public final class WrapperEnvironment implements LaunchEnvironment {
+public record WrapperEnvironment(@NotNull WrapperDefinition definition) implements LaunchEnvironment {
 
-    private final WrapperDefinition definition;
-
-    public WrapperEnvironment(@NotNull WrapperDefinition definition) {
-        this.definition = definition.copy();
+    public WrapperEnvironment {
+        definition = definition.copy();
     }
 
-    @NotNull
-    public WrapperDefinition definition() {
+    /** A copy of the definition, so callers cannot change this environment. */
+    @Override
+    public @NotNull WrapperDefinition definition() {
         return definition.copy();
     }
 

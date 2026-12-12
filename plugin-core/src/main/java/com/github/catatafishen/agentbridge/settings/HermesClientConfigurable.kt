@@ -26,16 +26,7 @@ class HermesClientConfigurable(project: Project) :
 
     private val statusLabel = JBLabel()
     private var binaryPathField: javax.swing.JTextField? = null
-    private val launchSection = AgentLaunchSection(
-        project = project,
-        agentId = AGENT_ID,
-        displayName = "Hermes",
-        binaryName = "hermes",
-        binaryPathProvider = {
-            binaryPathField?.text?.takeIf { it.isNotBlank() }
-                ?: AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID)
-        },
-    )
+    private val launchSection = AgentLaunchSection(project, AGENT_ID, "Hermes", "hermes") { binaryPathField?.text }
 
     override fun getId(): String = ID
 

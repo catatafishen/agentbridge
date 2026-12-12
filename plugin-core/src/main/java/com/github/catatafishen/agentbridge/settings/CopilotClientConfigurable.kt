@@ -29,16 +29,7 @@ class CopilotClientConfigurable(project: Project) :
 
     private var liveBinaryFieldText: () -> String = { "" }
 
-    private val launchSection = AgentLaunchSection(
-        project = project,
-        agentId = AGENT_ID,
-        displayName = "GitHub Copilot",
-        binaryName = "copilot",
-        binaryPathProvider = {
-            liveBinaryFieldText().takeIf { it.isNotBlank() }
-                ?: AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID)
-        },
-    )
+    private val launchSection = AgentLaunchSection(project, AGENT_ID, "GitHub Copilot", "copilot") { liveBinaryFieldText() }
 
     override fun getDisplayName(): String = "GitHub Copilot"
     override fun getId(): String = ID

@@ -129,12 +129,10 @@ internal class WrapperEnvironmentDialog(
     private fun updatePreview() {
         val agent = previewAgentCombo.selectedItem as? AgentProfile ?: return
         val definition = definition()
-        val problems = WrapperCommandBuilder.validate(definition)
-        previewArea.text = if (problems.isNotEmpty()) {
-            problems.joinToString("\n") { "✗ $it" }
-        } else {
-            LaunchEnvironmentText.preview(WrapperEnvironment(definition), previewRequest(agent))
-        }
+        previewArea.text = WrapperCommandBuilder.validate(definition)
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString("\n") { "✗ $it" }
+            ?: LaunchEnvironmentText.preview(WrapperEnvironment(definition), previewRequest(agent))
         previewArea.caretPosition = 0
     }
 

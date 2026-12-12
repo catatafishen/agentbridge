@@ -156,7 +156,7 @@ public abstract class AcpClient extends AbstractClient {
      * Where the agent process runs. Set at launch, before any hook that builds MCP config runs;
      * until then the agent is not running anywhere else, so MCP URLs point at this machine.
      */
-    private volatile @NotNull LaunchEnvironment launchEnvironment = HostEnvironment.INSTANCE;
+    private final AtomicReference<LaunchEnvironment> launchEnvironment = new AtomicReference<>(HostEnvironment.INSTANCE);
 
     /**
      * The absolute binary path the most recent launch resolved via {@link #resolveCommand}
@@ -2045,7 +2045,7 @@ public abstract class AcpClient extends AbstractClient {
         // Resolved before any hook runs: beforeLaunch, buildCommand and buildEnvironment may embed
         // the MCP URL, whose host depends on where the agent runs.
         LaunchEnvironment environment = LaunchEnvironments.requireForAgent(agentId(), displayName());
-        launchEnvironment = environment;
+        launchEnvironment.set(environment);
 
         beforeLaunch(cwd, mcpPort);
 
@@ -2326,12 +2326,12 @@ public abstract class AcpClient extends AbstractClient {
 
     /** Whether the agent binary runs on this machine, so it can be probed or inspected from here. */
     protected final boolean agentRunsOnHost() {
-        return launchEnvironment.runsAgentOnHost();
+        return launchEnvironment.get().runsAgentOnHost();
     }
 
     /** Host name the agent uses to reach this project's MCP server; depends on where the agent runs. */
     protected final @NotNull String mcpHost() {
-        return launchEnvironment.mcpHost();
+        return launchEnvironment.get().mcpHost();
     }
 
     /** HTTP URL of this client's MCP endpoint as the agent must address it. */
@@ -2358,9 +2358,10 @@ public abstract class AcpClient extends AbstractClient {
 
     @Nullable
     protected final JsonObject buildMcpStdioServer(String serverName, int mcpPort) {
-        if (!launchEnvironment.supportsStdioMcp()) {
+        LaunchEnvironment environment = launchEnvironment.get();
+        if (!environment.supportsStdioMcp()) {
             throw new IllegalStateException(displayName() + " asked for a stdio MCP connection, which cannot work in '"
-                + launchEnvironment.displayName() + "': the bridge runs this machine's Java runtime. "
+                + environment.displayName() + "': the bridge runs this machine's Java runtime. "
                 + "Run " + displayName() + " on this machine, or use a version that supports MCP over HTTP.");
         }
         List<String> command = McpStdioLaunch.buildCommand(mcpPort, mcpEndpointPath());
@@ -2407,6 +2408,17 @@ public abstract class AcpClient extends AbstractClient {
                     + "(no port available). IntelliJ tools will be unavailable.");
         }
         return buildMcpHttpServerJson(serverName, mcpHttpUrl(mcpPort));
+    }
+
+    /**
+     * Sets {@code mcpServers} in {@code session/new} params to the single AgentBridge HTTP server at
+     * {@code url}. On this machine the URL uses 127.0.0.1, not "localhost": on some systems
+     * "localhost" resolves to IPv6 (::1) while the MCP server binds to IPv4.
+     */
+    static void putAgentBridgeHttpMcpServer(@NotNull JsonObject params, @NotNull String url) {
+        JsonArray servers = new JsonArray();
+        servers.add(buildMcpHttpServerJson("agentbridge", url));
+        params.add("mcpServers", servers);
     }
 
     /**

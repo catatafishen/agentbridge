@@ -47,7 +47,7 @@ object LaunchEnvironmentText {
             is BwrapEnvironment -> environment.preview(request)
             is WrapperEnvironment -> environment.preview(request)
             else -> environment.wrap(request)
-        }
+        }.toList()
         LaunchPreviewFormatter.format(command)
     } catch (e: IOException) {
         "Cannot build the command: ${e.message}"

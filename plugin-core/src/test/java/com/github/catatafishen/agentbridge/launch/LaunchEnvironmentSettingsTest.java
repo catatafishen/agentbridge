@@ -18,7 +18,7 @@ class LaunchEnvironmentSettingsTest {
 
         LaunchEnvironmentSettings.migrateLegacySandbox(state, "copilot"::equals, true);
 
-        assertEquals(Map.of("copilot", BwrapEnvironment.ID), state.selections);
+        assertEquals(Map.of("copilot", BwrapEnvironment.BWRAP_ID), state.selections);
         assertTrue(state.legacySandboxMigrated);
     }
 
@@ -40,7 +40,7 @@ class LaunchEnvironmentSettingsTest {
         LaunchEnvironmentSettings.migrateLegacySandbox(state, id -> true, true);
 
         assertEquals("wrapper-1", state.selections.get("copilot"));
-        assertEquals(BwrapEnvironment.ID, state.selections.get("claude-cli"));
+        assertEquals(BwrapEnvironment.BWRAP_ID, state.selections.get("claude-cli"));
     }
 
     @Test
@@ -48,11 +48,11 @@ class LaunchEnvironmentSettingsTest {
         Map<String, String> selections = new LinkedHashMap<>();
         selections.put("claude-cli", "wrapper-gone");
         selections.put("codex", "wrapper-kept");
-        selections.put("copilot", BwrapEnvironment.ID);
+        selections.put("copilot", BwrapEnvironment.BWRAP_ID);
 
         List<String> moved = LaunchEnvironmentSettings.dropSelectionsNotIn(selections, Set.of("wrapper-kept"));
 
         assertEquals(List.of("claude-cli"), moved);
-        assertEquals(Map.of("codex", "wrapper-kept", "copilot", BwrapEnvironment.ID), selections);
+        assertEquals(Map.of("codex", "wrapper-kept", "copilot", BwrapEnvironment.BWRAP_ID), selections);
     }
 }
