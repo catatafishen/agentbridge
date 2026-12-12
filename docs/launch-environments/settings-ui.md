@@ -1,130 +1,127 @@
 # Settings UI
 
-## Problem today
+## Problems with the old layout
 
-- Each agent page ends with a "Sandbox (Experimental)" group: a bwrap status line, a checkbox and a command preview.
-  It only works on Linux. Its help text says the project is mounted, which is wrong (the code hides it).
-- Adding a second launch mechanism as another group or checkbox would leave the user to work out which one takes
-  precedence.
+- Every agent page ended with a "Sandbox (Experimental)" group: a bwrap status line, a checkbox and a command preview.
+  It only worked on Linux, and its help text said the project was mounted, while the code hides it.
+- "Additional arguments" was repeated on eight pages with slightly different wording. Two of them (Claude, Codex) were
+  ignored by the client, and Goose had no field at all.
+- A second launch mechanism added as another group or checkbox would have left the user to work out which one wins.
 
 ## Principles
 
 1. **Define once, pick per agent.** Wrapper details live on one shared page. Agent pages have a single selector.
-2. **One choice, no combinations.** Each agent runs in exactly one environment. Nothing can be stacked.
-3. **Always show what will run.** The resolved-command preview stays on the agent page and is driven by the same pure
-   `LaunchEnvironment.wrap()` used at launch.
-4. **Explain why something is unavailable.** Unavailable or incompatible environments stay in the list, disabled, with
-   a reason. They are not hidden.
+2. **One choice, no combinations.** An agent runs in exactly one environment, and nothing stacks. A wrapper script can
+   still call bwrap itself.
+3. **Always show what will run.** The command preview uses the same `LaunchEnvironment.wrap()` as the real launch.
+4. **Explain, don't hide.** An environment that is unavailable (bwrap missing, executable not found) or incompatible
+   (Junie in a wrapper) stays in the list and says why. Incompatible choices are rejected on Apply.
+5. **Same controls, same place, on every agent page.** Launch controls come from one shared component, so all nine
+   CLI agent pages behave and read identically.
 
 ## Settings tree
 
 ```text
 AgentBridge
 └── Agents
-    ├── Launch Environments      <- new
-    ├── GitHub Copilot
-    ├── Claude CLI
-    └── …
+    ├── GitHub Copilot … Codex         (one page per CLI agent; each has a "Launch" group)
+    ├── Built-in Agent (Koog)          (runs in the IDE; no "Launch" group)
+    └── Launch Environments            (new: the shared list of places agents can run)
 ```
 
-## Agent page: "Launch" group (replaces "Sandbox (Experimental)")
+## Agent page: the "Launch" group (`AgentLaunchSection`)
+
+This group replaces "Sandbox (Experimental)" and is the same on every CLI agent page:
 
 ```text
-┌ Launch ───────────────────────────────────────────────────────────────┐
-│ Run in:   [ Host (this machine)                 ▾ ]   Manage…          │
-│           ├ Host (this machine)                                        │
-│           ├ Bubblewrap sandbox        (Linux only)                     │
-│           ├ Docker: node-20                                            │
-│           └ Cage VM                                                    │
-│                                                                        │
-│ ⚠ Copilot writes ~/.copilot/agents on the host; make sure the guest    │
-│   home contains them.                       (only when relevant)       │
-│                                                                        │
-│ Exact command:                                                         │
-│   /Users/me/bin/cage-agent /Users/me/proj 8642 claude --verbose …      │
-│                                                                        │
-│ AgentBridge tools run on this machine with your approvals. The         │
-│ agent's own tools (e.g. Bash) run inside the selected environment.     │
-└────────────────────────────────────────────────────────────────────────┘
+┌ Launch ──────────────────────────────────────────────────────────────────┐
+│ Run in:  [ This machine            ▾ ]   Manage environments…             │
+│ AgentBridge starts Claude CLI directly on this machine.                   │  description of the choice
+│ ✗ Cannot be used here: bwrap is not installed …                           │  only when unavailable/blocked
+│ ⚠ AgentBridge writes Copilot's agent definitions to ~/.copilot …          │  only when relevant
+│ Additional arguments: [                                        ]          │  moved here from each page
+│ ▸ Command preview                                                         │  collapsed by default
+│ AgentBridge tools (file edits, run_command, run configurations) run on    │
+│ this machine with your approvals. Claude CLI's own built-in tools run in  │
+│ Docker.                                                                   │  answers "where does what run"
+└───────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Manage…** opens *Launch Environments*.
-- Changing the selection offers to restart running sessions, using the existing `offerSessionRestart`.
-- The binary-path field label changes to "Binary path (inside <env>)" for wrapper environments. Its status text says
-  that it is checked at launch, not on the host.
-- The static note at the bottom answers the issue's question about where commands run.
-- Koog does not have this group.
+- **Manage environments…** jumps to the Launch Environments page within the open Settings dialog.
+- The list reloads whenever the page is shown, so an environment applied on the other page appears without reopening
+  Settings.
+- Changing the environment offers to restart running sessions of that agent.
+- "Additional arguments" belongs to the launch, so it lives here. All nine clients now apply it; Claude, Codex and Goose
+  did not before.
+- Copilot's "Hide system PATH" checkbox stays on its page and says that it has no effect through a wrapper.
 
-## Launch Environments page
+## Launch Environments page (`LaunchEnvironmentsConfigurable`)
 
-This follows the Custom MCP Servers page: a table with add, edit and remove actions.
+- An intro paragraph explains the model: where the agent runs versus where AgentBridge runs.
+- A table with the columns **Name**, **Used by** and **Status**:
+  - **This machine (built-in)** is used by "All other agents".
+  - **Bubblewrap sandbox (built-in)** shows ✓ Available or ✗ the reason.
+  - User wrappers can be added, edited (also by double-click) and removed. Built-ins cannot be edited or removed.
+- Removing a wrapper that agents use asks first and names those agents. On Apply they move back to this machine.
+- A footnote lists the requirements: same project path, a reachable MCP port, and shared home directories for
+  Copilot and Kiro.
 
-| Column  | Content                                                             |
-|---------|---------------------------------------------------------------------|
-| Name    | `Bubblewrap sandbox` (built-in), `Docker: node-20`, `Cage VM`       |
-| Type    | Built-in / Wrapper                                                  |
-| Used by | `Claude CLI, Codex`                                                 |
-| Status  | `Available`, `Linux only`, `Executable not found: cage-agent`      |
-
-- "Host" is implicit and not listed.
-- Bubblewrap is listed, cannot be removed, and has no editable fields in v1. Its row shows the bwrap version and status.
-- Removing an environment that agents use falls back explicitly: they are switched to Host, and the confirmation dialog
-  names them.
-
-### Wrapper dialog
-
-The dialog reuses the `CustomMcpConfigurable.ServerDialog` patterns: a preset combo with a hint line, fields, a live
-"Resolved:" preview and wrapped help text.
+### Wrapper dialog (`WrapperEnvironmentDialog`)
 
 ```text
-Preset:      [ Docker container ▾ ]   (only when adding)
-             Docker container · SSH host · Custom script
-             hint: "Mounts the project at the same path; MCP via host.docker.internal"
-Name:        [ Docker: node-20                 ]
-Executable:  [ docker                        📁 ]
-Arguments:   ┌─────────────────────────────────┐   Insert placeholder ▾
-(one per     │ run                             │     {agentCommand}
- line)       │ -i                              │     {agentShellCommand}
-             │ --rm                            │     {mcpPort}  {mcpUrl}
-             │ -v                              │     $PROJECT_DIR$  {agentId}
-             │ $PROJECT_DIR$:$PROJECT_DIR$     │
-             │ …                               │
-             │ {agentCommand}                  │
-             └─────────────────────────────────┘
-MCP host as seen from guest: [ 127.0.0.1 ]   ⓘ Use a tunnel ({mcpPort}) or
-                                               shared network; see docs
-[x] Forward AgentBridge-set environment variables to the agent
-ⓘ The project must be at the same absolute path inside the guest.
-
-Preview (Claude CLI, this project):
-  docker run -i --rm -v /home/me/proj:/home/me/proj … claude --verbose …
-  MCP: http://127.0.0.1:8642/mcp
+Start from:  [ Launcher script (VM, sandbox tool) ▾ ]     only when adding
+             hint for the preset
+Name:        [ My VM ]
+Executable:  [ /path/to/launcher ]
+Arguments:   ┌──────────────────┐
+             │ $PROJECT_DIR$    │
+             │ {mcpPort}        │
+             │ {agentCommand}   │
+             └──────────────────┘
+             Insert placeholder…                           popup with each placeholder explained
+MCP host:    [ 127.0.0.1 ]                                 help: share the network or forward the port
+┌ Preview ───────────────────────┐
+│ For agent: [ Claude CLI ▾ ]    │                         preview depends on the agent
+│ /path/to/launcher              │
+│   /home/me/proj                │
+│   8642                         │
+│   claude …                     │
+└────────────────────────────────┘
 ```
 
-- The preview has an agent combo, defaulting to the first agent that uses this environment, because the expanded
-  `{agentCommand}` depends on the agent.
-- Validation errors (missing `{agentCommand}`/`{agentShellCommand}`, unknown placeholder, executable not found) appear
-  inline under the preview, and OK is disabled while any are present.
-- Presets:
-  - **Docker container**
-  - **SSH host**: uses `{agentShellCommand}` and `-R {mcpPort}:127.0.0.1:{mcpPort}`
-  - **Custom script**: `executable` + `$PROJECT_DIR$` + `{agentCommand}`
+Validation problems (missing or duplicate command slot, unknown placeholder) appear in the preview and block OK.
 
-  There is no Cage preset. The docs link to a Cage example.
+## UI and logic separation
+
+| UI (thin)                         | Logic (unit-tested)                                                         |
+|-----------------------------------|-----------------------------------------------------------------------------|
+| `AgentLaunchSection`              | `LaunchEnvironments`, `LaunchCompatibility`, `LaunchEnvironmentText`        |
+| `LaunchEnvironmentsConfigurable`  | `LaunchEnvironmentSettings` (migration, selection cleanup)                  |
+| `WrapperEnvironmentDialog`        | `WrapperCommandBuilder` (validate, expand, shell quoting), `WrapperPresets` |
+| previews                          | `LaunchPreviewFormatter`                                                    |
 
 ## Migration
 
-- If `agentbridge.sandbox.<agentId>.enabled = true`, the agent's selection becomes `bwrap`. Migration runs once; the old
-  key is read but not written afterwards.
-- An agent with no selection stays on `host`.
-- `SandboxSettingsSection` is replaced by `LaunchEnvironmentSection`. The bwrap preview logic moves into
-  `BwrapEnvironment.wrap()`.
+On first load, `LaunchEnvironmentSettings` reads the old `agentbridge.sandbox.<agentId>.enabled` keys:
 
-## UI/logic split (per AGENTS.md)
+- **On Linux**, an enabled agent moves to the Bubblewrap sandbox.
+- **Elsewhere**, the toggle never had an effect, so the agent stays on this machine.
+- The old keys are then removed.
 
-| UI (thin)                                   | Logic (unit-tested)                                                           |
-|---------------------------------------------|-------------------------------------------------------------------------------|
-| `LaunchEnvironmentSection.kt` (agent page)  | `LaunchEnvironmentResolver` (selection → environment, availability and compatibility reasons) |
-| `LaunchEnvironmentsConfigurable.kt` (table) | `WrapperLaunchSpec` (`resolve` / `describe` / `validate`)                     |
-| `WrapperEnvironmentDialog.kt`               | `WrapperPresets`, `ShellCommandQuoter` (for `{agentShellCommand}`)           |
-| `LaunchPreviewFormatter` callers            | `LaunchPreviewFormatter` (one argument per line, secret masking)              |
+Bubblewrap used to fall back silently to an unsandboxed launch when `bwrap` was missing. A selected environment that
+cannot be used now stops the launch with a message that says how to fix it.
+
+## Direction for agent pages
+
+The agent pages have grown one field at a time, and Koog will add configuration that depends on which provider it
+connects to. The Launch group is the first building block meant to keep the pages consistent. The proposed next steps,
+not part of this PR, are:
+
+1. **Shared sections for what every CLI agent has.** An "Installation" section (status, install hint, binary path)
+   and an "Appearance" section (bubble color), built the same way as `AgentLaunchSection`. An agent page then reads
+   *Installation → agent-specific → Launch → Appearance*, and only the agent-specific part differs between pages.
+2. **Tabs for alternative configurations.** Copilot already uses tabs ("Configuration", "Billing Data"). Koog's
+   per-provider settings fit the same pattern: one tab per configured provider connection, each built from shared
+   sections, instead of one long page that shows or hides fields based on a combo box.
+3. **Settings that apply to all agents** (timeouts, startup instructions, launch environments) stay on the Agents group
+   page or its shared child pages, never repeated on each agent page.
