@@ -222,6 +222,7 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
     public void invalidateOnWorktreeChange(@NotNull String operation) {
         if (snapshots.isEmpty() && deletedFiles.isEmpty() && newFiles.isEmpty()) return;
         LOG.info("Invalidating review session due to: " + operation);
+        AgentEditHighlighter.getInstance(project).clearAll();
         wipeAllTrackedState();
         completeGate();
     }
@@ -1146,6 +1147,12 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
         LOG.info("Agent edit review session ended");
     }
 
+    /**
+     * Does not touch {@link AgentEditHighlighter}: it is disposed alongside this service and clears its own
+     * highlighters. Looking it up here would fail during a dynamic plugin unload (the service is already
+     * unregistered), and the failed lookup is cached under the plugin's class, keeping the old plugin
+     * class loader alive.
+     */
     @Override
     public void dispose() {
         wipeAllTrackedState();
@@ -1157,11 +1164,6 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
     }
 
     private void wipeAllTrackedState() {
-        // Guard project-service calls: AgentEditHighlighter may have never been instantiated,
-        // so calling getInstance() during disposal triggers lazy creation against a disposed project.
-        if (!project.isDisposed()) {
-            AgentEditHighlighter.getInstance(project).clearAll();
-        }
         snapshots.clear();
         deletedFiles.clear();
         newFiles.clear();

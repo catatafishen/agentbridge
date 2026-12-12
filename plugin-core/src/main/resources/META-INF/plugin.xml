@@ -415,6 +415,11 @@ GitHub Copilot, Claude Code, OpenAI Codex, JetBrains Junie, Amazon Kiro, OpenCod
       implementation="com.github.catatafishen.agentbridge.psi.AgentFileDecorator"/>
   </extensions>
 
+  <applicationListeners>
+    <listener class="com.github.catatafishen.agentbridge.services.PluginUnloadCleanup"
+              topic="com.intellij.ide.plugins.DynamicPluginListener"/>
+  </applicationListeners>
+
   <actions>
     <action id="AgentBridge.Prompt.Send"
             class="com.github.catatafishen.agentbridge.ui.PromptShortcutAction"
