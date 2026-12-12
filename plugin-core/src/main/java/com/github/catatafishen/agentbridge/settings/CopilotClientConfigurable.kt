@@ -3,6 +3,7 @@ package com.github.catatafishen.agentbridge.settings
 import com.github.catatafishen.agentbridge.client.acp.AcpClient
 import com.github.catatafishen.agentbridge.client.acp.CopilotClient
 import com.github.catatafishen.agentbridge.services.AgentProfileManager
+import com.github.catatafishen.agentbridge.settings.launch.AgentLaunchSection
 import com.github.catatafishen.agentbridge.ui.ThemeColor
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.Configurable
@@ -19,7 +20,7 @@ import java.io.File
 import javax.swing.JComponent
 
 @Suppress("unused")
-class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) :
+class CopilotClientConfigurable(project: Project) :
     Configurable, SearchableConfigurable {
 
     private val statusLabel = JBLabel()
@@ -27,20 +28,15 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
     private var configPanel: com.intellij.openapi.ui.DialogPanel? = null
 
     private var liveBinaryFieldText: () -> String = { "" }
-    private var extraArgsField: javax.swing.JTextField? = null
 
-    private val sandboxSection = SandboxSettingsSection(
+    private val launchSection = AgentLaunchSection(
+        project = project,
         agentId = AGENT_ID,
         displayName = "GitHub Copilot",
+        binaryName = "copilot",
         binaryPathProvider = {
             liveBinaryFieldText().takeIf { it.isNotBlank() }
                 ?: AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID)
-        },
-        binaryNameProvider = { "copilot" },
-        extraArgsProvider = {
-            com.intellij.util.execution.ParametersListUtil.parse(
-                extraArgsField?.text?.trim().orEmpty()
-            )
         },
     )
 
@@ -82,7 +78,8 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
                         "cannot detect tools like git, gh, or curl. This encourages the agent " +
                         "to use AgentBridge MCP tools instead, which preserves IDE buffer sync, " +
                         "enables follow-agent visibility, and routes API calls through the " +
-                        "plugin's identity hooks."
+                        "plugin's identity hooks. Has no effect when Copilot runs through a wrapper " +
+                        "(see Launch below)."
                 )
                 .bindSelected(
                     { AgentProfileManager.getInstance().getProfile(AGENT_ID)?.isStripNonEssentialPath ?: true },
@@ -98,7 +95,7 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
                 .resizableColumn()
                 .applyToComponent {
                     emptyText.text = "Auto-detect (leave empty)"
-                    sandboxSection.wireBinaryPathField(this)
+                    launchSection.wireBinaryPathField(this)
                 }
                 .comment("Leave empty to auto-detect on PATH.")
                 .bindText(
@@ -131,25 +128,6 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
                 excludedTools.component.text = CopilotClient.DEFAULT_EXCLUDED_BUILT_IN_TOOLS
             }
         }
-        row("Additional arguments:") {
-            textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .applyToComponent {
-                    emptyText.text = "e.g. --debug (leave empty for none)"
-                    extraArgsField = this
-                    sandboxSection.wireExtraArgsField(this)
-                }
-                .comment(
-                    "Extra CLI flags appended after all plugin-managed arguments when launching Copilot. " +
-                        "Quoted values are supported (e.g. <code>--flag \"value with spaces\"</code>). " +
-                        "Args are appended last, so they win for flags that take the last-wins value."
-                )
-                .bindText(
-                    { AgentProfileManager.getInstance().loadExtraCliArgs(AGENT_ID) },
-                    { AgentProfileManager.getInstance().saveExtraCliArgs(AGENT_ID, it.trim()) }
-                )
-        }
         row("Bubble color:") {
             cell(ThemeColorComboBox())
                 .comment(
@@ -162,7 +140,7 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
                     { AcpClient.saveAgentBubbleColorKey(AGENT_ID, it?.name) }
                 )
         }
-        sandboxSection.render(this@panel)
+        launchSection.render(this@panel)
     }
 
     override fun isModified(): Boolean =
@@ -177,7 +155,7 @@ class CopilotClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) 
         configPanel?.reset()
         billing.reset()
         refreshStatusAsync()
-        sandboxSection.reset()
+        launchSection.reset()
     }
 
     override fun disposeUIResources() {

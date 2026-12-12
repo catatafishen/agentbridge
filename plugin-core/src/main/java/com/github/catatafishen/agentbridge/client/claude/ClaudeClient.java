@@ -14,8 +14,11 @@ import com.github.catatafishen.agentbridge.model.Model;
 import com.github.catatafishen.agentbridge.model.PlanUsage;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
-import com.github.catatafishen.agentbridge.sandbox.BwrapSandbox;
-import com.github.catatafishen.agentbridge.sandbox.SandboxSettings;
+import com.github.catatafishen.agentbridge.launch.HostEnvironment;
+import com.github.catatafishen.agentbridge.launch.LaunchEnvironment;
+import com.github.catatafishen.agentbridge.launch.LaunchEnvironments;
+import com.github.catatafishen.agentbridge.launch.LaunchRequest;
+import com.github.catatafishen.agentbridge.launch.McpUrls;
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.GenericSettings;
@@ -109,6 +112,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
     private static final String SUBTYPE_ERROR = "error";
     private static final String STOP_REASON_END_TURN = "end_turn";
     private static final String PROFILE_FLAG = "--profile";
+    private static final String MCP_CONFIG_FLAG = "--mcp-config";
     private static final int STDERR_BUFFER_MAX_LINES = 100;
     private static final String SUBTYPE_INIT = "init";
     private static final String FIELD_SLASH_COMMANDS = "slash_commands";
@@ -207,6 +211,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
     private final ClaudeModelCatalog modelCatalog = new ClaudeModelCatalog();
 
     private String resolvedBinaryPath;
+    /** Where each prompt's CLI process runs; resolved in {@link #start()} before the binary. */
+    private LaunchEnvironment launchEnvironment = HostEnvironment.INSTANCE;
 
     public ClaudeClient(@NotNull AgentProfile profile,
                         @NotNull AgentConfig config,
@@ -241,6 +247,11 @@ public final class ClaudeClient extends AbstractClaudeClient {
 
     @Override
     public void start() throws ClientException {
+        try {
+            launchEnvironment = LaunchEnvironments.requireForAgent(PROFILE_ID, profile.getDisplayName());
+        } catch (IOException e) {
+            throw new ClientException(e.getMessage(), e, false);
+        }
         resolvedBinaryPath = resolveBinary();
         started = true;
         LOG.info("ClaudeClient started for profile: " + profile.getDisplayName());
@@ -445,10 +456,19 @@ public final class ClaudeClient extends AbstractClaudeClient {
 
         Path mcpConfig = null;
         try {
-            mcpConfig = writeMcpConfigIfNeeded();
-            if (mcpConfig != null) {
-                cmd.add("--mcp-config");
-                cmd.add(mcpConfig.toString());
+            if (launchEnvironment.supportsStdioMcp()) {
+                mcpConfig = writeMcpConfigIfNeeded();
+                if (mcpConfig != null) {
+                    cmd.add(MCP_CONFIG_FLAG);
+                    cmd.add(mcpConfig.toString());
+                }
+            } else if (mcpPort > 0) {
+                // The stdio proxy is preferred where it can run (see writeMcpConfigIfNeeded), but
+                // neither a host temp file nor the host's java/jar paths exist in another launch
+                // environment. HTTP is the only option there; the entry is passed inline because
+                // the CLI accepts JSON strings for this flag.
+                cmd.add(MCP_CONFIG_FLAG);
+                cmd.add(buildHttpMcpConfigJson(McpUrls.http(launchEnvironment.mcpHost(), mcpPort, "/mcp")));
             }
             String stopReason = runSubprocess(sessionId, cmd, fullPrompt, imageBlocks, onChunk, onUpdate, cancelled);
             return new PromptResponse(stopReason, null);
@@ -541,6 +561,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
             cmd.add("--resume");
             cmd.add(cliSessionId);
         }
+        cmd.addAll(profile.parsedExtraCliArgs());
         return cmd;
     }
 
@@ -1275,16 +1296,16 @@ public final class ClaudeClient extends AbstractClaudeClient {
     }
 
     /**
-     * Starts the CLI in the project directory with the user's shell environment, inside the sandbox when it is on.
+     * Starts the CLI in the project directory with the user's shell environment, inside the agent's launch environment.
      */
     @NotNull
     private Process launch(@NotNull List<String> cmd) throws IOException {
         Map<String, String> env = ShellEnvironment.getEnvironment();
         File workDir = (project != null && project.getBasePath() != null)
             ? new File(project.getBasePath()) : null;
-        List<String> effectiveCmd = SandboxSettings.shouldSandbox(PROFILE_ID) && resolvedBinaryPath != null
-            ? BwrapSandbox.wrapCommand(cmd, resolvedBinaryPath, config.getSandboxConfigBinds())
-            : cmd;
+        List<String> effectiveCmd = launchEnvironment.wrap(new LaunchRequest(
+            cmd, PROFILE_ID, workDir != null ? workDir.getPath() : null,
+            config.getSandboxConfigBinds(), Map.of(), mcpPort));
         return processFactory.start(effectiveCmd, env, workDir);
     }
 
@@ -1452,6 +1473,20 @@ public final class ClaudeClient extends AbstractClaudeClient {
         return root.toString();
     }
 
+    /** The Claude CLI {@code --mcp-config} JSON for the agentbridge HTTP MCP server at {@code url}. */
+    @NotNull
+    static String buildHttpMcpConfigJson(@NotNull String url) {
+        JsonObject server = new JsonObject();
+        server.addProperty("type", "http");
+        server.addProperty("url", url);
+
+        JsonObject servers = new JsonObject();
+        servers.add("agentbridge", server);
+        JsonObject root = new JsonObject();
+        root.add("mcpServers", servers);
+        return root.toString();
+    }
+
     private Path createPrivateMcpConfigFile() throws IOException {
         Path configDir = resolvePrivateMcpConfigDir();
         Files.createDirectories(configDir);
@@ -1499,6 +1534,10 @@ public final class ClaudeClient extends AbstractClaudeClient {
 
     private String resolveBinary() throws ClientException {
         String custom = profile.getCustomBinaryPath();
+        if (!launchEnvironment.runsAgentOnHost()) {
+            // Resolved inside the launch environment, where host paths mean nothing.
+            return custom.isEmpty() ? profile.getBinaryName() : custom;
+        }
         if (!custom.isEmpty()) {
             if (Files.isExecutable(Path.of(custom))) return custom;
             throw new ClientException("Claude binary not found at: " + custom, null, false);
