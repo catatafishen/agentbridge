@@ -1,6 +1,8 @@
 # Launch Environments (plan)
 
-Status: **planning**. Tracking issue: [#1357](https://github.com/catatafishen/agentbridge/issues/1357).
+Status: **implemented in a draft PR** (see [implementation-plan.md](implementation-plan.md) for what is done and what
+is not). Tracking issue: [#1357](https://github.com/catatafishen/agentbridge/issues/1357). User guide:
+[getting-started/launch-environments.md](../getting-started/launch-environments.md).
 
 Let users run any agent CLI (Claude Code, Codex, Copilot, OpenCode, Kiro, …) through a wrapper. The wrapper can be a
 Linux VM such as Claude Cage, a container, an ssh host or bubblewrap. AgentBridge's MCP server, approvals, diff review
@@ -44,9 +46,9 @@ The maintainers develop on Linux and occasionally test on Windows. macOS and Cag
 generic is unit-tested, and bwrap, Docker and ssh are tested manually on Linux. Cage validation depends on the
 reporter, as stated in the issue.
 
-## Decisions to confirm
+## Decisions (confirmed)
 
-| #  | Question                                                                    | Recommendation                                                                                       |
+| #  | Question                                                                    | Decision                                                                                             |
 |----|-----------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
 | D1 | Name shown to users                                                         | "Launch environment" in settings, "Run in" on agent pages                                            |
 | D2 | Should bwrap be an entry in the same selector?                              | Yes. One environment per agent, chosen by the user. A custom wrapper can call bwrap itself if needed |

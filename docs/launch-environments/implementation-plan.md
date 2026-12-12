@@ -1,123 +1,81 @@
-# Implementation Plan
+# Implementation Plan and Status
 
-All work goes on `feat/agent-launch-wrapper` as a series of commits, in line with the "do not fan out branches" rule.
-Phases 0–4 make up the first PR, which references #1357. Phase 5 is a separate follow-up PR after the first one is
-merged.
+Branch `feat/agent-launch-wrapper`. The first PR (draft) covers phases 0–4. Phase 5 is a follow-up PR.
 
-Every phase must leave `build_project` and `run_tests` green, with no new Sonar issues.
+## Phase 0: one launch abstraction — done
 
-## Phase 0: one launcher, no behaviour change
+- `launch/` package with `LaunchEnvironment`, `LaunchRequest`, `HostEnvironment`, `BwrapEnvironment` and
+  `WrapperEnvironment`.
+- The three launch paths (`AcpClient.launchProcess`, `ClaudeClient.runSubprocess`, `CodexClient.launchAppServer`)
+  resolve the agent's environment with `LaunchEnvironments.requireForAgent` and call `environment.wrap(request)`.
+  - Each keeps its own `ProcessBuilder`. A shared process launcher would have changed Claude's injectable process
+    factory and each path's stderr handling, for no gain.
+- `BwrapSandbox` has a single `wrapCommand(command, binary, binds, projectDir)` entry point.
+  - Its Javadoc now says the project is hidden.
+  - Claude now passes the project directory too, as the other agents already did, so its project contents are hidden
+    the same way.
+- A selected environment that cannot be used stops the launch with an actionable message. Bubblewrap no longer falls
+  back silently to running unsandboxed.
 
-1. Add the `launch/` package with `LaunchEnvironment`, `LaunchRequest`, `LaunchPlan`, `McpEndpoint`, `HostEnvironment`
-   and `BwrapEnvironment`. `BwrapEnvironment` delegates to `BwrapSandbox`.
-2. Add `AgentProcessLauncher`. Route `ClaudeClient.runSubprocess`, `CodexClient.launchAppServer` and
-   `AcpClient.launchProcess` through it.
-3. Remove the duplicated `BwrapSandbox.wrap` / `wrapCommand` call sites. Fix the bwrap help text and Javadoc so that
-   they say the project is hidden.
+## Phase 1: MCP endpoint from the environment — done
 
-**Tests:**
+- Every client takes the MCP host from the environment (`AcpClient.mcpHost()` / `mcpHttpUrl()`, `McpUrls`): Copilot
+  (`session/new` and `mcp-config.json`), Codex, OpenCode (env JSON and `session/new`), Hermes, Vibe, Goose and Kiro.
+  - Copilot and Codex used `localhost`. They now use `127.0.0.1`, which is what the server binds.
+- `buildMcpStdioServer` refuses to run where the stdio bridge cannot work, so Goose and Kiro fail clearly instead of
+  passing host Java paths to a VM.
+- Claude in a wrapper gets an inline HTTP `--mcp-config` JSON. No host temp file and no host Java path is passed.
+  - **Open risk:** Claude's stdio bridge was chosen because the JDK HTTP server closes idle keep-alive sockets, which
+    Claude reported as "MCP disconnected". The HTTP path in wrappers may show this. A server-side fix (`Connection:
+    close` on non-streaming responses) is a follow-up.
+- In a wrapper, OpenCode skips the host version probe. An unknown version gets the v1-safe config and no transcript
+  port.
 
-- Host passthrough.
-- The bwrap plan equals the old `BwrapSandbox` output for the same inputs (golden lists).
-- The launcher applies the plan's cwd and env overrides.
+## Phase 2: wrapper environments — done
 
-## Phase 1: MCP endpoint from the environment
+- `WrapperDefinition` (stored form) and `WrapperCommandBuilder` (validation, expansion, POSIX quoting via
+  `CommandLineUtil.posixQuote`).
+- `WrapperEnvironment`:
+  - Resolves the wrapper executable on the shell PATH, with `PATHEXT` on Windows (`BinaryDetector`).
+  - Passes the agent binary name, or the custom path, through unresolved.
+  - Skips host binary validation and PATH stripping.
+- `LaunchEnvironmentSettings` (application level) stores the wrappers and per-agent selections, migrates the old
+  toggles, and moves agents back to this machine when their wrapper is removed.
+- `LaunchCompatibility`: Junie is blocked in wrappers (stdio only). Copilot, Kiro and Goose get warnings.
+- **Not done:** rejecting `fs/write_text_file` requests to absolute paths outside the project. This needs its own
+  review of the ACP file-system handler and is tracked as a follow-up.
 
-1. Replace the hardcoded `localhost` / `127.0.0.1` with `environment.mcpEndpoint(port, path)` in:
-   - Copilot (`session/new` and `mcp-config.json`)
-   - Codex (`-c` URL)
-   - OpenCode (env JSON and `session/new`)
-   - Hermes, Vibe, Goose, Kiro
-   - `AcpClient.buildMcpHttpServerJson`
-   - nested-session paths
-2. Claude: when the environment is not the host, pass an HTTP server entry as inline `--mcp-config` JSON. First check
-   that the oldest supported CLI accepts a JSON string for this flag. If it does not, fall back to a file at a path the
-   guest can see, and document that requirement.
-3. Add `AgentLaunchTraits` to each client (`supportsHttpMcp`, `writesHostHomeConfig`, `needsEnvForwarding`).
+## Phase 3: settings UI — done
 
-**Tests:**
+See [settings-ui.md](settings-ui.md). All nine CLI agent pages use `AgentLaunchSection`. The Launch Environments page
+and the wrapper dialog are new. `SandboxSettings` and `SandboxSettingsSection` are removed.
 
-- The MCP JSON each client generates uses the endpoint host.
-- Claude chooses HTTP for non-host environments.
-- A trait-based incompatibility reason is produced for Junie.
+## Phase 4: documentation and visibility — partly done
 
-**Manual (Linux):** Claude and Copilot under bwrap. This should fix the probable Claude + bwrap MCP failure; record the
-before and after behaviour in the commit message.
-
-## Phase 2: wrapper environments
-
-1. `WrapperLaunchSpec` (stored form with macros) with `validate`, `resolve` and `describe`, following
-   `CustomMcpLaunchSpec`.
-2. `ShellCommandQuoter` for `{agentShellCommand}` (POSIX single-quote escaping). Use the `AuthCommandBuilder` pattern;
-   extract it if it is shareable.
-3. `WrapperEnvironment`:
-   - Skips host-side binary validation and uses the bare binary name unless a custom path is set.
-   - Resolves the wrapper executable through PATH, and through `findExecutableInWindowsPath` on Windows.
-4. `LaunchEnvironmentSettings` (application-level `PersistentStateComponent`, `agentbridgeLaunchEnvironments.xml`):
-   - Stores the wrapper definitions and an agent → environment-id map.
-   - Migrates the old `agentbridge.sandbox.<id>.enabled` keys once.
-5. Reject `fs/write_text_file` requests to absolute paths outside the project and the allowed external directories
-   (covers the case where the guest uses a different path namespace).
-
-**Tests:**
-
-- Placeholder expansion: argv splice, the shell string, ports, `$PROJECT_DIR$` without a project.
-- Quoting edge cases: spaces, quotes, `$`, newlines.
-- Validation: neither or both command placeholders present, unknown token.
-- Migration.
-- Removing an environment that is in use falls back to Host.
-- Secret masking.
-
-## Phase 3: settings UI
-
-1. `LaunchEnvironmentSection.kt` replaces `SandboxSettingsSection` on all 9 agent pages.
-2. `LaunchEnvironmentsConfigurable.kt` under *Agents*, with the table and `WrapperEnvironmentDialog.kt` (presets:
-   Docker, SSH, Custom script).
-3. Register the page in `plugin.xml` and remove the stale "Removed: sandbox …" comment.
-
-**Tests:** the logic classes listed in [settings-ui.md](settings-ui.md) (resolver precedence, compatibility reasons,
-preview formatting). The UI classes stay thin.
-
-## Phase 4: documentation and visibility
-
-1. User documentation, `docs/getting-started/launch-environments.md`:
-   - Docker and ssh walkthroughs.
-   - The same-path rule.
-   - How to reach MCP (shared network, tunnel).
-   - A **Cage example, marked untested by the maintainers**.
-2. Update `docs/ARCHITECTURE.md`, `docs/ADDING-A-NEW-AGENT.md` (declare `AgentLaunchTraits`) and
-   `docs/TOOL-GUARDRAILS.md` (built-in tools run in the guest).
-3. Show a small "in <env>" label in the session/agent header when the agent is not running on the host, so the user
-   can see where built-in tools run.
-4. Add a regression test that a denied MCP tool call returns an error and that nothing else runs.
+- **Done:** user guide `docs/getting-started/launch-environments.md`, including a Cage example marked untested.
+- **Done:** the agent page answers "where does what run" in the Launch group.
+- **Not done:** an "in <environment>" label in the chat header. Deferred until the layout of the agent pages is settled.
+- **Not done:** a regression test that a denied MCP tool call runs nothing else. Denials already return an error and
+  nothing falls back (`PsiBridgeService.checkPluginToolPermission`). The launch environment does not touch that path.
 
 ## Phase 5 (follow-up PR): reaching MCP through a host gateway
 
-1. Per-project bearer token on `McpHttpServer`, required for non-loopback connections.
-2. Opt-in bind address on the MCP server page.
-3. Auth header in every agent's MCP config, verified per agent. Agents that cannot send it are marked incompatible
-   with gateway mode.
-4. Add the token to the `McpStdioProxy` health check and its POSTs as well.
+1. A per-project bearer token on `McpHttpServer`, required for non-loopback connections.
+2. An opt-in bind address on the MCP server page.
+3. The auth header in every agent's MCP config, verified per agent.
+4. The token in `McpStdioProxy` requests.
 
-## Cleanup in this PR (clean as you code)
+## Tests
 
-These must be checked with `find_references` / git blame before removal:
+- `launch/WrapperCommandBuilderTest`: validation, expansion, the shell command and quoting.
+- `launch/LaunchEnvironmentSettingsTest`: migration rules and cleanup when a wrapper is removed.
+- `launch/LaunchCompatibilityTest`: blocked agents, warnings, MCP host and IPv6 URLs.
+- `settings/launch/LaunchPreviewFormatterTest`.
+- Client tests updated for MCP URLs from the environment, Claude's HTTP config, and Goose's additional arguments.
 
-- `McpInjectionMethod`
-- `ProfileBasedAgentConfig.buildAcpProcess`, `prepareForLaunch` and `resolveMcpTemplate`
-- `CommandOverrideAgentConfig`
-- `ActiveAgentManager.getCustomAcpCommand`
+## Manual testing still needed
 
-Remove them, or record them in `.agent-work/clarity-backlog.md` if they are out of scope.
-
-## Acceptance criteria for the first PR
-
-- [ ] With every agent on Host, the generated commands and configs are identical to `master`.
-- [ ] Bwrap selections migrate automatically, and Copilot under bwrap behaves as it does today.
-- [ ] A Docker wrapper on Linux, with the same-path mount and `--network host`, runs Claude and Codex. Their MCP tools
-  show filled chips, and the approval prompts appear in the IDE.
-- [ ] An ssh wrapper with `-R {mcpPort}` works against a Linux host (manual).
-- [ ] Junie shows as incompatible with wrappers, with a reason. Copilot and Kiro show the home-directory warning.
-- [ ] A denied `run_command` returns an error, and the test proves nothing else ran.
-- [ ] The PR description and issue comment say clearly that the macOS + Cage setup is untested and ask the reporter to
-  validate it.
+- Linux, Bubblewrap sandbox: Copilot (was tested before), Claude, Codex.
+- Linux, Docker preset with `--network host`: Claude and Codex.
+- SSH preset against a Linux host.
+- macOS with Claude Cage: the reporter of #1357.
