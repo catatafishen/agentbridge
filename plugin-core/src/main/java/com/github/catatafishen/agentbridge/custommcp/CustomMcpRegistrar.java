@@ -34,11 +34,19 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class CustomMcpRegistrar implements Disposable {
 
     private static final Logger LOG = Logger.getInstance(CustomMcpRegistrar.class);
+    private static final String STATUS_DISABLED = "Disabled";
+    private static final String STATUS_RUNNING = "Running";
 
     private final Project project;
     private final List<ServerStatusListener> statusListeners = new CopyOnWriteArrayList<>();
     private final List<ServerStateListener> stateListeners = new CopyOnWriteArrayList<>();
     private final CustomMcpSettings.SettingsListener settingsListener;
+    /**
+     * Kept so {@link #dispose()} can unsubscribe without a service lookup: during a plugin unload the
+     * settings service is already unregistered, and a failed lookup caches the plugin's class in the
+     * project's service container, which keeps the old plugin class loader alive.
+     */
+    private final CustomMcpSettings listenedSettings;
 
     /**
      * Maps server ID → set of proxy tool IDs currently registered for that server.
@@ -72,7 +80,8 @@ public final class CustomMcpRegistrar implements Disposable {
     public CustomMcpRegistrar(@NotNull Project project) {
         this.project = project;
         this.settingsListener = this::notifyAllStateListeners;
-        CustomMcpSettings.getInstance(project).addListener(settingsListener);
+        this.listenedSettings = CustomMcpSettings.getInstance(project);
+        listenedSettings.addListener(settingsListener);
     }
 
     public static CustomMcpRegistrar getInstance(@NotNull Project project) {
@@ -140,7 +149,7 @@ public final class CustomMcpRegistrar implements Disposable {
 
         for (CustomMcpServerConfig server : servers) {
             if (!server.isEnabled() || !server.isConfigured()) {
-                updateStatus(server.getId(), ServerStatus.DISABLED, "Disabled");
+                updateStatus(server.getId(), ServerStatus.DISABLED, STATUS_DISABLED);
             } else {
                 updateStatus(server.getId(), ServerStatus.LOADING, "Checking...");
             }
@@ -162,17 +171,17 @@ public final class CustomMcpRegistrar implements Disposable {
                 CustomMcpStdioClient client = createStdioClient(server);
                 try {
                     client.initialize();
-                    return new ProbeResult(ServerStatus.CONNECTED, "Running");
+                    return new ProbeResult(ServerStatus.CONNECTED, STATUS_RUNNING);
                 } finally {
                     client.close();
                 }
             } else {
                 String url = server.getEffectiveUrl();
-                if (url.isBlank()) return new ProbeResult(ServerStatus.DISABLED, "Disabled");
+                if (url.isBlank()) return new ProbeResult(ServerStatus.DISABLED, STATUS_DISABLED);
                 CustomMcpClient client = new CustomMcpClient(url, null, server.getHeadersMap());
                 try {
                     client.initialize();
-                    return new ProbeResult(ServerStatus.CONNECTED, "Running");
+                    return new ProbeResult(ServerStatus.CONNECTED, STATUS_RUNNING);
                 } finally {
                     client.close();
                 }
@@ -216,10 +225,10 @@ public final class CustomMcpRegistrar implements Disposable {
     @NotNull
     private static String defaultStatusDetail(@NotNull ServerStatus status) {
         return switch (status) {
-            case CONNECTED -> "Running";
+            case CONNECTED -> STATUS_RUNNING;
             case LOADING -> "Checking...";
             case ERROR -> "Connection failed";
-            case DISABLED -> "Disabled";
+            case DISABLED -> STATUS_DISABLED;
             case UNKNOWN -> "Unknown";
         };
     }
@@ -240,7 +249,7 @@ public final class CustomMcpRegistrar implements Disposable {
 
         for (CustomMcpServerConfig server : servers) {
             if (!server.isEnabled() || !server.isConfigured()) {
-                updateStatus(server.getId(), ServerStatus.DISABLED, server.isEnabled() ? "Incomplete configuration" : "Disabled");
+                updateStatus(server.getId(), ServerStatus.DISABLED, server.isEnabled() ? "Incomplete configuration" : STATUS_DISABLED);
             }
         }
 
@@ -251,7 +260,7 @@ public final class CustomMcpRegistrar implements Disposable {
         for (String serverId : toRemove) {
             unregisterServerTools(bridge, serverId);
             registeredByServer.remove(serverId);
-            updateStatus(serverId, ServerStatus.DISABLED, "Disabled");
+            updateStatus(serverId, ServerStatus.DISABLED, STATUS_DISABLED);
         }
 
         // Connect to each enabled server and register its tools
@@ -309,7 +318,7 @@ public final class CustomMcpRegistrar implements Disposable {
      */
     @Override
     public synchronized void dispose() {
-        CustomMcpSettings.getInstance(project).removeListener(settingsListener);
+        listenedSettings.removeListener(settingsListener);
         for (AutoCloseable client : clientByServer.values()) {
             closeQuietly(client);
         }
@@ -450,13 +459,14 @@ public final class CustomMcpRegistrar implements Disposable {
         }
         registeredByServer.put(server.getId(), registered);
         clientByServer.put(server.getId(), (AutoCloseable) rawClient);
-        updateStatus(server.getId(), ServerStatus.CONNECTED, "Running");
+        updateStatus(server.getId(), ServerStatus.CONNECTED, STATUS_RUNNING);
     }
 
     private static void closeClient(@NotNull Object client) {
         try {
             if (client instanceof AutoCloseable c) c.close();
         } catch (Exception ignored) {
+            // Best-effort: the client is being discarded and a failure to close it leaves nothing to recover.
         }
     }
 

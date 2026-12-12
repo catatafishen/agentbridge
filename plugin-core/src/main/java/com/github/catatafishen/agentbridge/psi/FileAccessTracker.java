@@ -4,11 +4,10 @@ import com.intellij.ide.projectView.ProjectView;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.util.concurrency.AppExecutorUtil;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -35,12 +34,6 @@ public final class FileAccessTracker {
     private static final Map<String, AccessType> accessMap = new ConcurrentHashMap<>();
     private static final Map<String, String> activeLabels = new ConcurrentHashMap<>();
     private static final Map<String, AtomicLong> labelGenerations = new ConcurrentHashMap<>();
-    private static final ScheduledExecutorService scheduler =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "agent-file-label-expiry");
-                t.setDaemon(true);
-                return t;
-            });
 
     private FileAccessTracker() {
     }
@@ -103,8 +96,12 @@ public final class FileAccessTracker {
         return existing;
     }
 
+    /**
+     * Uses the platform's shared scheduler rather than a plugin-owned thread: a thread created
+     * by this class would outlive a dynamic plugin unload and pin the old plugin class loader.
+     */
     private static void scheduleLabelExpiry(Project project, String key, long generation) {
-        scheduler.schedule(() -> {
+        AppExecutorUtil.getAppScheduledExecutorService().schedule(() -> {
             AtomicLong current = labelGenerations.get(key);
             if (current == null || current.get() != generation) {
                 return; // a newer access superseded this one

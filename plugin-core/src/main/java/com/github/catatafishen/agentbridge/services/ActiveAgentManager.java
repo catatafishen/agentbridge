@@ -24,6 +24,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -95,6 +96,8 @@ public final class ActiveAgentManager implements Disposable {
      * safely — the restart guard stays active until every active prompt has finished.
      */
     private final AtomicInteger inFlightPromptCount = new AtomicInteger(0);
+
+    private final AtomicBoolean shutDown = new AtomicBoolean();
 
     public ActiveAgentManager(@NotNull Project project) {
         this.project = project;
@@ -490,13 +493,24 @@ public final class ActiveAgentManager implements Disposable {
     @Override
     public void dispose() {
         LOG.info("ActiveAgentManager disposed");
+        shutdown();
+    }
+
+    /**
+     * Prepares the session to resume and stops the agent. Runs once: {@link PluginUnloadCleanup} calls it before a
+     * dynamic plugin unload, while every plugin service is still registered, because stopping a client looks up
+     * other services. Looked up from {@link #dispose()} instead, those services are already unregistered, and each
+     * failed lookup is cached under the plugin's class, keeping the old plugin class loader alive.
+     */
+    void shutdown() {
+        if (shutDown.getAndSet(true)) return;
 
         // Prepares the session the next IDE start resumes. Waited for, since async work may not finish during shutdown.
         try {
             sessionSwitchService.prepareSession(getActiveProfileId());
             sessionSwitchService.awaitPendingExport(3000);
         } catch (Exception e) {
-            LOG.warn("Failed to prepare the session during dispose: " + e.getMessage());
+            LOG.warn("Failed to prepare the session during shutdown: " + e.getMessage());
         }
 
         stop();
