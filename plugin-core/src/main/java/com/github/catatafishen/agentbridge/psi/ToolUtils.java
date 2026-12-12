@@ -1047,9 +1047,14 @@ public final class ToolUtils {
         java.nio.file.Path base = basePath != null ? java.nio.file.Path.of(basePath) : null;
         com.intellij.openapi.roots.ProjectFileIndex index =
             com.intellij.openapi.roots.ProjectFileIndex.getInstance(project);
+        java.util.List<java.nio.file.Path> sourceRoots = PlatformApiCompat.readActionCompute(() ->
+            java.util.Arrays.stream(com.intellij.openapi.roots.ProjectRootManager.getInstance(project)
+                    .getContentSourceRoots())
+                .map(VirtualFile::toNioPath)
+                .toList());
 
         for (GrepCommandSafety.GrepInvocation invocation : invocations) {
-            if (!isInvocationSafe(invocation, base, index)) return false;
+            if (!isInvocationSafe(invocation, base, index, sourceRoots)) return false;
         }
         return true;
     }
@@ -1057,20 +1062,39 @@ public final class ToolUtils {
     private static boolean isInvocationSafe(
         @NotNull GrepCommandSafety.GrepInvocation invocation,
         @Nullable java.nio.file.Path base,
-        @NotNull com.intellij.openapi.roots.ProjectFileIndex index
+        @NotNull com.intellij.openapi.roots.ProjectFileIndex index,
+        @NotNull java.util.List<java.nio.file.Path> sourceRoots
     ) {
         if (invocation.isPipeFilter()) return true;
 
         java.util.List<String> paths = invocation.paths();
-        // null = a glob operand the shell expands before grep runs, so the real targets are
-        // unknown here. Empty = no operand and nothing piped in, which searches the working
+        // null = a relative glob operand the shell expands against its working directory, so the
+        // real targets are unknown here. No operand at all and nothing piped in searches the working
         // directory (rg) or the terminal (grep). Neither can be proven safe.
-        if (paths == null || paths.isEmpty()) return false;
+        if (paths == null || (paths.isEmpty() && invocation.globRoots().isEmpty())) return false;
 
         for (String pathStr : paths) {
             if (!isPathOutsideSourceRoots(pathStr, base, index)) return false;
         }
+        for (String globRoot : invocation.globRoots()) {
+            if (!isGlobRootClearOfSourceRoots(globRoot, base, sourceRoots)) return false;
+        }
         return true;
+    }
+
+    /**
+     * An absolute glob can match anything below its literal directory, so that directory must neither contain a
+     * source root nor lie inside one. {@code /var/log/idea.*.log} passes; {@code ~/*} does not when the project
+     * lives under the home directory.
+     */
+    private static boolean isGlobRootClearOfSourceRoots(
+        @NotNull String globRoot,
+        @Nullable java.nio.file.Path base,
+        @NotNull java.util.List<java.nio.file.Path> sourceRoots
+    ) {
+        java.nio.file.Path dir = resolveCommandPath(globRoot, base);
+        if (dir == null) return false;
+        return GrepCommandSafety.isClearOf(dir, sourceRoots);
     }
 
     private static boolean isPathOutsideSourceRoots(
@@ -1086,7 +1110,7 @@ public final class ToolUtils {
             // File doesn't exist (yet?). Allow only when clearly outside the project root.
             return base == null || !resolved.startsWith(base);
         }
-        return com.intellij.openapi.application.ReadAction.compute(() ->
+        return PlatformApiCompat.readActionCompute(() ->
             !index.isInSource(vf) || index.isInGeneratedSources(vf));
     }
 
@@ -1105,9 +1129,9 @@ public final class ToolUtils {
     }
 
     /**
-     * Returns the explicit path operands of the first {@code grep}/{@code rg} invocation in
-     * {@code command}, or an empty list when there are none, when an operand contains a glob, or
-     * when the command does not invoke grep.
+     * Returns the explicit non-glob path operands of the first {@code grep}/{@code rg} invocation in
+     * {@code command}, or an empty list when there are none, when an operand contains a relative
+     * glob, or when the command does not invoke grep.
      */
     static java.util.List<String> extractGrepPaths(@NotNull String command) {
         return GrepCommandSafety.firstInvocationPaths(command);
@@ -1235,7 +1259,10 @@ public final class ToolUtils {
                 + "stale disk files). Use search_text or search_symbols to search live editor buffers. "
                 + "Note: grep IS allowed when it filters piped output (e.g. `gh pr checks 1 | grep -i build`) "
                 + "or targets paths outside the source roots (log files, downloaded CI artifacts, build/ "
-                + "output) — pipe into it, or pass an explicit file/dir argument, to use it.";
+                + "output) — pipe into it, or pass an explicit file/dir argument, to use it. A glob operand "
+                + "is accepted only with an absolute directory outside the source roots "
+                + "(e.g. `/var/log/app.*.log`); a relative glob expands against the shell's working "
+                + "directory, which cannot be checked.";
             case "find" -> "Error: find commands are not allowed via " + toolName + ". "
                 + "Use list_project_files to find files instead.";
             case "compile" -> "Error: Gradle compile tasks are not allowed via " + toolName + ". "

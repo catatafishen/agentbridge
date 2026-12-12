@@ -24,6 +24,106 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class GrepCommandSafetyTest {
 
+    /**
+     * Regression coverage for issue #1362: grep over rotated IDE logs
+     * ({@code /home/u/.cache/.../log/idea.[0-9]*.log}) was rejected because every glob was treated as
+     * unknowable, although an absolute glob can only expand below its literal directory.
+     */
+    @Nested
+    @DisplayName("absolute globs")
+    class AbsoluteGlobs {
+
+        @Test
+        @DisplayName("an absolute glob contributes its literal directory instead of making the paths unknown")
+        void absoluteGlobYieldsItsDirectory() {
+            GrepCommandSafety.GrepInvocation found = GrepCommandSafety.analyze(
+                "grep -h -E \"x|y\" /home/u/log/idea.log /home/u/log/idea.[0-9]*.log | cut -c1-400").getFirst();
+
+            assertEquals(List.of("/home/u/log/idea.log"), found.paths());
+            assertEquals(List.of("/home/u/log"), found.globRoots());
+            assertFalse(found.isPipeFilter());
+        }
+
+        @Test
+        @DisplayName("the glob root stops at the last slash before the first glob character")
+        void globRootStopsBeforeTheGlobSegment() {
+            assertEquals("/var/log", GrepCommandSafety.globRoot("/var/log/app-*/today.log"));
+            assertEquals("/var/log", GrepCommandSafety.globRoot("/var/log/?.log"));
+        }
+
+        @Test
+        @DisplayName("a glob directly under the filesystem root has root as its directory")
+        void globUnderRootYieldsRoot() {
+            assertEquals("/", GrepCommandSafety.globRoot("/*.log"));
+        }
+
+        @Test
+        @DisplayName("a home-relative glob keeps the tilde for the caller to expand")
+        void homeGlobKeepsTilde() {
+            assertEquals("~/logs", GrepCommandSafety.globRoot("~/logs/*.log"));
+            assertEquals("~", GrepCommandSafety.globRoot("~/*"));
+        }
+
+        @Test
+        @DisplayName("a relative glob has no root and still makes the paths unknown")
+        void relativeGlobHasNoRoot() {
+            assertNull(GrepCommandSafety.globRoot("logs/*.log"));
+            GrepCommandSafety.GrepInvocation found =
+                GrepCommandSafety.analyze("grep x /tmp/*.log logs/*.log").getFirst();
+            assertNull(found.paths());
+        }
+
+        @Test
+        @DisplayName("a directory is clear only when it neither contains nor lies inside a source root")
+        void clearOfSourceRoots() {
+            List<java.nio.file.Path> roots = List.of(java.nio.file.Path.of("/home/u/proj/src"));
+
+            assertTrue(GrepCommandSafety.isClearOf(java.nio.file.Path.of("/home/u/log"), roots));
+            assertFalse(GrepCommandSafety.isClearOf(java.nio.file.Path.of("/home/u"), roots),
+                "an ancestor of a source root can expand into it");
+            assertFalse(GrepCommandSafety.isClearOf(java.nio.file.Path.of("/home/u/proj/src/main"), roots),
+                "a directory inside a source root is source");
+            assertFalse(GrepCommandSafety.isClearOf(java.nio.file.Path.of("/home/u/log/../proj"), roots),
+                "the directory is normalized before comparing");
+        }
+    }
+
+    @Nested
+    @DisplayName("hidden commands")
+    class HiddenCommands {
+
+        @ParameterizedTest
+        @DisplayName("text that runs commands the parser cannot see is flagged")
+        @ValueSource(strings = {
+            "bash -c 'grep x src/A.java'",
+            "bash -lc 'grep x src/A.java'",
+            "sh -x -c 'grep x src/A.java'",
+            "echo ok; zsh -c 'grep x src/A.java'",
+            "eval grep x src/A.java",
+            "echo `grep x src/A.java`",
+            "cat <(grep x src/A.java)",
+            "echo $'a\\'b'",
+            "echo ok # ) grep x src/A.java",
+        })
+        void hiddenCommandsAreFlagged(String command) {
+            assertTrue(GrepCommandSafety.hidesCommands(command), command);
+        }
+
+        @ParameterizedTest
+        @DisplayName("a shell without -c, or a word merely containing 'sh' or 'eval', is not flagged")
+        @ValueSource(strings = {
+            "bash script.sh",
+            "sh -x script.sh",
+            "zsh --login",
+            "bash",
+            "evaluate --sh -c",
+            "gh pr checks 1 | grep -i build",
+        })
+        void plainCommandsAreNotFlagged(String command) {
+            assertFalse(GrepCommandSafety.hidesCommands(command), command);
+        }
+    }
+
     @Nested
     @DisplayName("pipe filters")
     class PipeFilters {
