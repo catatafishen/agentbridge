@@ -1,9 +1,7 @@
 package com.github.catatafishen.agentbridge.settings
 
-import com.github.catatafishen.agentbridge.client.acp.AcpClient
 import com.github.catatafishen.agentbridge.services.AgentProfileManager
 import com.github.catatafishen.agentbridge.settings.launch.AgentLaunchSection
-import com.github.catatafishen.agentbridge.ui.ThemeColor
 import com.github.catatafishen.agentbridge.ui.runAuthInEmbeddedTerminal
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.BoundConfigurable
@@ -12,10 +10,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
-import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
-import com.intellij.ui.dsl.builder.bindItem
-import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.UIUtil
 import javax.swing.JOptionPane
@@ -26,8 +21,7 @@ class CodexClientConfigurable(private val project: Project) :
     SearchableConfigurable {
 
     private val statusLabel = JBLabel(CHECKING)
-    private var binaryPathField: javax.swing.JTextField? = null
-    private val launchSection = AgentLaunchSection(project, PROFILE_ID, "Codex", "codex") { binaryPathField?.text }
+    private val launchSection = AgentLaunchSection(project, PROFILE_ID, "Codex", "codex")
 
     override fun getId(): String = ID
 
@@ -47,29 +41,12 @@ class CodexClientConfigurable(private val project: Project) :
             cell(link)
         }
         separator()
-        row("Codex binary path:") {
-            textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .applyToComponent {
-                    emptyText.text = "Auto-detect (leave empty)"
-                    binaryPathField = this
-                    launchSection.wireBinaryPathField(this)
-                }
-                .comment("Leave empty to auto-detect on PATH.")
-                .bindText(
-                    { AgentProfileManager.getInstance().loadBinaryPath(PROFILE_ID).orEmpty() },
-                    { AgentProfileManager.getInstance().saveBinaryPath(PROFILE_ID, it.trim()) }
-                )
-        }
-        row("Bubble color:") {
-            cell(ThemeColorComboBox())
-                .comment("Choose a theme-aware accent color for message bubbles when using Codex.")
-                .bindItem(
-                    { ThemeColor.fromKey(AcpClient.loadAgentBubbleColorKey(PROFILE_ID)) },
-                    { AcpClient.saveAgentBubbleColorKey(PROFILE_ID, it?.name) }
-                )
-        }
+        launchSection.binaryPathRow(this, "Codex binary path:")
+        AgentAppearanceRows.bubbleColorRow(
+            this,
+            PROFILE_ID,
+            "Choose a theme-aware accent color for message bubbles when using Codex."
+        )
         separator()
         // Button labels include literal CLI commands ("codex login") which must stay lowercase.
         @Suppress("DialogTitleCapitalization")

@@ -1,10 +1,8 @@
 package com.github.catatafishen.agentbridge.settings
 
-import com.github.catatafishen.agentbridge.client.acp.AcpClient
 import com.github.catatafishen.agentbridge.client.acp.CopilotClient
 import com.github.catatafishen.agentbridge.services.AgentProfileManager
 import com.github.catatafishen.agentbridge.settings.launch.AgentLaunchSection
-import com.github.catatafishen.agentbridge.ui.ThemeColor
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.Configurable
 import com.intellij.openapi.options.SearchableConfigurable
@@ -27,9 +25,7 @@ class CopilotClientConfigurable(project: Project) :
     private val billing = BillingConfigurable()
     private var configPanel: com.intellij.openapi.ui.DialogPanel? = null
 
-    private var liveBinaryFieldText: () -> String = { "" }
-
-    private val launchSection = AgentLaunchSection(project, AGENT_ID, "GitHub Copilot", "copilot") { liveBinaryFieldText() }
+    private val launchSection = AgentLaunchSection(project, AGENT_ID, "GitHub Copilot", "copilot")
 
     override fun getDisplayName(): String = "GitHub Copilot"
     override fun getId(): String = ID
@@ -80,21 +76,7 @@ class CopilotClientConfigurable(project: Project) :
                 )
         }
         separator()
-        row("Copilot binary:") {
-            val cell = textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .applyToComponent {
-                    emptyText.text = "Auto-detect (leave empty)"
-                    launchSection.wireBinaryPathField(this)
-                }
-                .comment("Leave empty to auto-detect on PATH.")
-                .bindText(
-                    { AgentProfileManager.getInstance().loadBinaryPath(AGENT_ID).orEmpty() },
-                    { AgentProfileManager.getInstance().saveBinaryPath(AGENT_ID, it.trim()) }
-                )
-            liveBinaryFieldText = { cell.component.text }
-        }
+        launchSection.binaryPathRow(this, "Copilot binary:")
         row("Excluded built-in tools:") {
             val excludedTools = textField()
                 .align(AlignX.FILL)
@@ -119,18 +101,9 @@ class CopilotClientConfigurable(project: Project) :
                 excludedTools.component.text = CopilotClient.DEFAULT_EXCLUDED_BUILT_IN_TOOLS
             }
         }
-        row("Bubble color:") {
-            cell(ThemeColorComboBox())
-                .comment(
-                    "Choose a theme-aware accent color for message bubbles when using GitHub Copilot."
-                )
-                .bindItem(
-                    { ThemeColor.fromKey(AcpClient.loadAgentBubbleColorKey(AGENT_ID)) },
-                    // SonarQube S6619 falsely reports `?.` as useless: bindItem setter receives ThemeColor?
-                    @Suppress("kotlin:S6619")
-                    { AcpClient.saveAgentBubbleColorKey(AGENT_ID, it?.name) }
-                )
-        }
+        AgentAppearanceRows.bubbleColorRow(
+            this, AGENT_ID, "Choose a theme-aware accent color for message bubbles when using GitHub Copilot."
+        )
         launchSection.render(this@panel)
     }
 
@@ -152,13 +125,12 @@ class CopilotClientConfigurable(project: Project) :
     override fun disposeUIResources() {
         configPanel = null
         billing.disposeUIResources()
-        liveBinaryFieldText = { "" }
     }
 
     private fun refreshStatusAsync() {
         statusLabel.text = "Checking..."
         statusLabel.foreground = UIUtil.getLabelForeground()
-        val liveCustomPath = liveBinaryFieldText().trim()
+        val liveCustomPath = launchSection.typedBinaryPath()
         ApplicationManager.getApplication().executeOnPooledThread {
             var resolver: AgentBinaryResolver = AcpClientBinaryResolver(AGENT_ID, AGENT_ID, "copilot-cli")
             if (liveCustomPath.isNotEmpty()) {
