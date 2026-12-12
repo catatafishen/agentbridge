@@ -4,6 +4,7 @@ import com.github.catatafishen.agentbridge.client.SlashCommandInfo
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager
 import com.github.catatafishen.agentbridge.services.AgentNudgeService
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.ex.EditorEx
@@ -22,9 +23,14 @@ import javax.swing.*
  * drag-and-drop handling, trigger-character detection, context menu, and
  * slash-command autocomplete. Constructed once per chat session when the
  * editor is created, and delegates user actions back to the host via [Callbacks].
+ *
+ * Listeners are registered against [parentDisposable] (the tool window), never the project:
+ * the project outlives a dynamic plugin unload, so project-scoped listeners would keep the
+ * prompt editor, the whole chat UI and the old plugin class loader alive.
  */
 internal class PromptEditorSetup(
     private val project: Project,
+    private val parentDisposable: Disposable,
     private val promptTextArea: EditorTextField,
     private val contextManager: PromptContextManager,
     private val pasteToScratchHandler: PasteToScratchHandler,
@@ -156,7 +162,7 @@ internal class PromptEditorSetup(
             }
         }.apply {
             selectionMode = ListSelectionModel.SINGLE_SELECTION
-            cellRenderer = object : javax.swing.DefaultListCellRenderer() {
+            cellRenderer = object : DefaultListCellRenderer() {
                 override fun getListCellRendererComponent(
                     list: JList<*>?,
                     value: Any?,
@@ -228,7 +234,7 @@ internal class PromptEditorSetup(
         }.registerCustomShortcutSet(
             PromptShortcutAction.resolveShortcutSet(
                 PromptShortcutAction.SEND_ID,
-                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0)
+                KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0)
             ),
             contentComponent
         )
@@ -247,7 +253,7 @@ internal class PromptEditorSetup(
             PromptShortcutAction.resolveShortcutSet(
                 PromptShortcutAction.NEW_LINE_ID,
                 KeyStroke.getKeyStroke(
-                    java.awt.event.KeyEvent.VK_ENTER,
+                    KeyEvent.VK_ENTER,
                     java.awt.event.InputEvent.SHIFT_DOWN_MASK
                 )
             ),
@@ -262,7 +268,7 @@ internal class PromptEditorSetup(
             PromptShortcutAction.resolveShortcutSet(
                 PromptShortcutAction.STOP_AND_SEND_ID,
                 KeyStroke.getKeyStroke(
-                    java.awt.event.KeyEvent.VK_ENTER,
+                    KeyEvent.VK_ENTER,
                     java.awt.event.InputEvent.CTRL_DOWN_MASK
                 )
             ),
@@ -277,7 +283,7 @@ internal class PromptEditorSetup(
             PromptShortcutAction.resolveShortcutSet(
                 PromptShortcutAction.QUEUE_ID,
                 KeyStroke.getKeyStroke(
-                    java.awt.event.KeyEvent.VK_ENTER,
+                    KeyEvent.VK_ENTER,
                     java.awt.event.InputEvent.CTRL_DOWN_MASK or java.awt.event.InputEvent.SHIFT_DOWN_MASK
                 )
             ),
@@ -293,7 +299,7 @@ internal class PromptEditorSetup(
         }.registerCustomShortcutSet(
             PromptShortcutAction.resolveShortcutSet(
                 PromptShortcutAction.STOP_AGENT_ID,
-                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0)
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)
             ),
             contentComponent
         )
@@ -306,7 +312,7 @@ internal class PromptEditorSetup(
             PromptShortcutAction.resolveShortcutSet(
                 PromptShortcutAction.SHOW_SHORTCUTS_ID,
                 KeyStroke.getKeyStroke(
-                    java.awt.event.KeyEvent.VK_SLASH,
+                    KeyEvent.VK_SLASH,
                     java.awt.event.InputEvent.CTRL_DOWN_MASK
                 )
             ),
@@ -340,7 +346,7 @@ internal class PromptEditorSetup(
             }
         }.registerCustomShortcutSet(
             CustomShortcutSet(
-                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_UP, 0)
+                KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0)
             ),
             contentComponent
         )
@@ -411,11 +417,11 @@ internal class PromptEditorSetup(
         editor.caretModel.addCaretListener(object : com.intellij.openapi.editor.event.CaretListener {
             override fun caretPositionChanged(event: com.intellij.openapi.editor.event.CaretEvent) =
                 updateHistoryIndicator()
-        }, project)
+        }, parentDisposable)
         editor.document.addDocumentListener(object : com.intellij.openapi.editor.event.DocumentListener {
             override fun documentChanged(event: com.intellij.openapi.editor.event.DocumentEvent) =
                 updateHistoryIndicator()
-        }, project)
+        }, parentDisposable)
     }
 
     /** Down-arrow: moves forward through recalled history, ending with an empty input. */
@@ -433,7 +439,7 @@ internal class PromptEditorSetup(
             }
         }.registerCustomShortcutSet(
             CustomShortcutSet(
-                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_DOWN, 0)
+                KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0)
             ),
             contentComponent
         )
@@ -447,9 +453,9 @@ internal class PromptEditorSetup(
 
     private fun registerPasteIntercept(editor: EditorEx, contentComponent: JComponent) {
         val pasteStrokes = setOf(
-            KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_V, java.awt.event.InputEvent.CTRL_DOWN_MASK),
-            KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_V, java.awt.event.InputEvent.META_DOWN_MASK),
-            KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_INSERT, java.awt.event.InputEvent.SHIFT_DOWN_MASK)
+            KeyStroke.getKeyStroke(KeyEvent.VK_V, java.awt.event.InputEvent.CTRL_DOWN_MASK),
+            KeyStroke.getKeyStroke(KeyEvent.VK_V, java.awt.event.InputEvent.META_DOWN_MASK),
+            KeyStroke.getKeyStroke(KeyEvent.VK_INSERT, java.awt.event.InputEvent.SHIFT_DOWN_MASK)
         )
         // Use IdeEventQueue preprocessor to intercept paste keystrokes before the editor
         // processes them — this avoids double-paste and focus side effects that occur when
@@ -458,7 +464,7 @@ internal class PromptEditorSetup(
             { event ->
                 handlePastePreprocess(event, editor, contentComponent, pasteStrokes)
             },
-            project
+            parentDisposable
         )
     }
 
@@ -492,7 +498,7 @@ internal class PromptEditorSetup(
                     contextManager.openFileSearchPopup()
                 }
             }
-        }, project)
+        }, parentDisposable)
     }
 
     private fun handlePastePreprocess(
@@ -501,9 +507,9 @@ internal class PromptEditorSetup(
         contentComponent: JComponent,
         pasteStrokes: Set<KeyStroke>
     ): Boolean {
-        if (event !is java.awt.event.KeyEvent) return false
+        if (event !is KeyEvent) return false
         if (editor.isDisposed) return false
-        if (event.id != java.awt.event.KeyEvent.KEY_PRESSED) return false
+        if (event.id != KeyEvent.KEY_PRESSED) return false
         if (KeyStroke.getKeyStrokeForEvent(event) !in pasteStrokes) return false
         val focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
         if (!SwingUtilities.isDescendingFrom(focused, contentComponent)) return false
@@ -531,7 +537,7 @@ internal class PromptEditorSetup(
         return true
     }
 
-    private fun handleImageOrFilePaste(event: java.awt.event.KeyEvent): Boolean {
+    private fun handleImageOrFilePaste(event: KeyEvent): Boolean {
         val clipboard = try {
             Toolkit.getDefaultToolkit().systemClipboard
         } catch (_: Exception) {
@@ -597,7 +603,7 @@ internal class PromptEditorSetup(
                         .findFileByIoFile(file) ?: continue
                     // No Document exists for binary files (e.g. images) — don't skip the
                     // chip on that account, just fall back to a zero line count.
-                    val doc = com.intellij.openapi.application.ApplicationManager.getApplication()
+                    val doc = ApplicationManager.getApplication()
                         .runReadAction<com.intellij.openapi.editor.Document?> {
                             com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(vf)
                         }

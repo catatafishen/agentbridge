@@ -257,7 +257,7 @@ class ChatToolWindowContent(
                     }
                 }
             }
-        project.messageBus.connect().subscribe(
+        project.messageBus.connect(toolWindow.disposable).subscribe(
             com.intellij.openapi.wm.ex.ToolWindowManagerListener.TOPIC,
             listener
         )
@@ -297,8 +297,8 @@ class ChatToolWindowContent(
      * alarm from stealing focus back if the user navigated away intentionally in that window.
      */
     private fun subscribeToFocusRestoreEvents() {
-        val alarm = com.intellij.util.Alarm(com.intellij.util.Alarm.ThreadToUse.SWING_THREAD, project)
-        val connection = project.messageBus.connect()
+        val alarm = com.intellij.util.Alarm(com.intellij.util.Alarm.ThreadToUse.SWING_THREAD, toolWindow.disposable)
+        val connection = project.messageBus.connect(toolWindow.disposable)
         connection.subscribe(
             com.github.catatafishen.agentbridge.psi.PsiBridgeService.FOCUS_RESTORE_TOPIC,
             com.github.catatafishen.agentbridge.psi.PsiBridgeService.FocusRestoreListener {
@@ -839,7 +839,7 @@ class ChatToolWindowContent(
 
     private fun createSessionStatsPanel(): com.github.catatafishen.agentbridge.ui.side.SessionStatsPanel {
         processingTimerPanel = ProcessingTimerPanel()
-        Disposer.register(project, processingTimerPanel)
+        Disposer.register(toolWindow.disposable, processingTimerPanel)
 
         val statsUsageGraphPanel = UsageGraphPanel().apply {
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -1331,10 +1331,17 @@ class ChatToolWindowContent(
     private inner class ContextGaugeAction : AnAction(
         "Context Window", "Context window: no usage reported yet", ContextGaugeIcon(null)
     ) {
+        init {
+            templatePresentation.disabledIcon = ContextGaugeIcon(null).disabled()
+        }
+
         override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
         override fun update(e: AnActionEvent) {
-            e.presentation.icon = ContextGaugeIcon(contextGauge.fraction())
+            val icon = ContextGaugeIcon(contextGauge.fraction())
+            e.presentation.icon = icon
+            // Supplied explicitly so the platform never derives and caches a disabled variant of our icon.
+            e.presentation.disabledIcon = icon.disabled()
             e.presentation.description = contextGauge.tooltip()
         }
 
@@ -1404,7 +1411,7 @@ class ChatToolWindowContent(
         pasteToScratchHandler = PasteToScratchHandler(project, promptTextArea, contextManager)
         pasteAttachmentHandler = PasteAttachmentHandler(project, promptTextArea, contextManager)
         promptEditorSetup = PromptEditorSetup(
-            project, promptTextArea, contextManager,
+            project, toolWindow.disposable, promptTextArea, contextManager,
             pasteToScratchHandler, pasteAttachmentHandler, agentManager,
             object : PromptEditorSetup.Callbacks {
                 override fun onSendOrStop() = onSendStopClicked()
@@ -2795,7 +2802,7 @@ class ChatToolWindowContent(
                 refreshShortcutHints()
             }
         }
-        Disposer.register(project, consolePanel)
+        Disposer.register(toolWindow.disposable, consolePanel)
 
         setupNudgeLifecycleListener()
 
