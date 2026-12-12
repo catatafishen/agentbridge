@@ -1,13 +1,10 @@
 package com.github.catatafishen.agentbridge.settings
 
-import com.github.catatafishen.agentbridge.client.acp.AcpClient
 import com.github.catatafishen.agentbridge.services.AgentProfileManager
 import com.github.catatafishen.agentbridge.settings.launch.AgentLaunchSection
-import com.github.catatafishen.agentbridge.ui.ThemeColor
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.project.Project
-import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.dsl.builder.*
@@ -25,9 +22,8 @@ class ClaudeCliClientConfigurable(project: Project) :
         font = Font(Font.MONOSPACED, Font.PLAIN, JBUI.Fonts.label().size)
     }
 
-    private var binaryPathField: javax.swing.JTextField? = null
     private val launchSection =
-        AgentLaunchSection(project, AgentProfileManager.CLAUDE_CLI_PROFILE_ID, "Claude CLI", "claude") { binaryPathField?.text }
+        AgentLaunchSection(project, AgentProfileManager.CLAUDE_CLI_PROFILE_ID, "Claude CLI", "claude")
 
     override fun getId(): String = ID
 
@@ -40,21 +36,7 @@ class ClaudeCliClientConfigurable(project: Project) :
             ).applyToComponent { foreground = UIUtil.getContextHelpForeground() }
         }
         separator()
-        row("Claude binary:") {
-            textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .applyToComponent {
-                    emptyText.text = "Auto-detect (leave empty)"
-                    binaryPathField = this
-                    launchSection.wireBinaryPathField(this)
-                }
-                .comment("Leave empty to auto-detect on PATH.")
-                .bindText(
-                    { profile()?.customBinaryPath.orEmpty() },
-                    { profile()?.customBinaryPath = it.trim() }
-                )
-        }
+        launchSection.binaryPathRow(this, "Claude binary:")
         row("Instructions file:") {
             textField()
                 .align(AlignX.FILL)
@@ -68,17 +50,11 @@ class ClaudeCliClientConfigurable(project: Project) :
                     { profile()?.prependInstructionsTo = it.trim() }
                 )
         }
-        row("Bubble color:") {
-            cell(ThemeColorComboBox())
-                .comment(
-                    "Choose a theme-aware accent color for Claude message bubbles. " +
-                        "Shared with Claude Code."
-                )
-                .bindItem(
-                    { ThemeColor.fromKey(AcpClient.loadAgentBubbleColorKey(BUBBLE_CLIENT_TYPE)) },
-                    { AcpClient.saveAgentBubbleColorKey(BUBBLE_CLIENT_TYPE, it?.name) }
-                )
-        }
+        AgentAppearanceRows.bubbleColorRow(
+            this,
+            BUBBLE_CLIENT_TYPE,
+            "Choose a theme-aware accent color for Claude message bubbles. Shared with Claude Code."
+        )
         separator()
         row {
             label(

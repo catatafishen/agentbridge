@@ -1079,26 +1079,4 @@ public final class OpenCodeClient extends AcpClient {
     private boolean isOpenCodeV2OrLater() {
         return isOpenCodeV2OrLater(openCodeVersion());
     }
-
-    /**
-     * Adds the {@code mcpServers} block to session/new params with type "http".
-     */
-    static void addMcpServerConfig(int mcpPort, JsonObject params) {
-        addMcpServerConfig(mcpPort, "/mcp", params);
-    }
-
-    static void addMcpServerConfig(int mcpPort, String endpointPath, JsonObject params) {
-        addMcpServerConfig(McpUrls.http(LaunchEnvironment.LOOPBACK_HOST, mcpPort, endpointPath), params);
-    }
-
-    static void addMcpServerConfig(String mcpUrl, JsonObject params) {
-        JsonObject server = new JsonObject();
-        server.addProperty("name", MCP_SERVER_NAME);
-        server.addProperty("type", "http");
-        server.addProperty("url", mcpUrl);
-        server.add("headers", new JsonArray());
-        JsonArray servers = new JsonArray();
-        servers.add(server);
-        params.add("mcpServers", servers);
-    }
 }

@@ -2411,14 +2411,27 @@ public abstract class AcpClient extends AbstractClient {
     }
 
     /**
-     * Sets {@code mcpServers} in {@code session/new} params to the single AgentBridge HTTP server at
-     * {@code url}. On this machine the URL uses 127.0.0.1, not "localhost": on some systems
-     * "localhost" resolves to IPv6 (::1) while the MCP server binds to IPv4.
+     * Sets {@code mcpServers} in {@code session/new} params to the single AgentBridge HTTP server,
+     * shape {@code {"type": "http", "name": "agentbridge", "url": "...", "headers": []}}. Used by the
+     * agents that take MCP servers only from {@code session/new} (Hermes, Vibe, OpenCode v1).
+     *
+     * <p>On this machine the URL uses 127.0.0.1, not "localhost": on some systems "localhost"
+     * resolves to IPv6 (::1) while the MCP server binds to IPv4.</p>
      */
-    static void putAgentBridgeHttpMcpServer(@NotNull JsonObject params, @NotNull String url) {
+    static void addMcpServerConfig(@NotNull String mcpUrl, @NotNull JsonObject params) {
         JsonArray servers = new JsonArray();
-        servers.add(buildMcpHttpServerJson("agentbridge", url));
+        servers.add(buildMcpHttpServerJson("agentbridge", mcpUrl));
         params.add("mcpServers", servers);
+    }
+
+    /** {@link #addMcpServerConfig(String, JsonObject)} for this machine's {@code /mcp} endpoint. */
+    static void addMcpServerConfig(int mcpPort, @NotNull JsonObject params) {
+        addMcpServerConfig(mcpPort, "/mcp", params);
+    }
+
+    /** {@link #addMcpServerConfig(String, JsonObject)} for an endpoint path on this machine. */
+    static void addMcpServerConfig(int mcpPort, @NotNull String endpointPath, @NotNull JsonObject params) {
+        addMcpServerConfig(McpUrls.http(LaunchEnvironment.LOOPBACK_HOST, mcpPort, endpointPath), params);
     }
 
     /**
