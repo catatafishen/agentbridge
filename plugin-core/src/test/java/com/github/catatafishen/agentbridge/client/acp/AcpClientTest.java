@@ -5,6 +5,7 @@ import com.github.catatafishen.agentbridge.bridge.SessionOption;
 import com.github.catatafishen.agentbridge.client.AbstractClient;
 import com.github.catatafishen.agentbridge.client.ClientSessionException;
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy;
+import com.github.catatafishen.agentbridge.launch.McpUrls;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -36,7 +37,7 @@ class AcpClientTest {
 
         @Test
         void producesHttpServerShape() {
-            JsonObject server = AcpClient.buildMcpHttpServerJson("agentbridge", 8643);
+            JsonObject server = AcpClient.buildMcpHttpServerJson("agentbridge", "http://127.0.0.1:8643/mcp");
             assertEquals("http", server.get("type").getAsString());
             assertEquals("agentbridge", server.get("name").getAsString());
             assertEquals("http://127.0.0.1:8643/mcp", server.get("url").getAsString());
@@ -47,26 +48,21 @@ class AcpClientTest {
             // Kiro 2.14.1's session/new parser requires an HTTP MCP entry to carry a `headers`
             // ARRAY (even when empty). Without it — or with `headers` as an object — the Kiro ACP
             // process exits cleanly on session/new and the whole session dies. (Issue #948.)
-            JsonObject server = AcpClient.buildMcpHttpServerJson("agentbridge", 8643);
+            JsonObject server = AcpClient.buildMcpHttpServerJson("agentbridge", "http://127.0.0.1:8643/mcp");
             assertTrue(server.has("headers"), "HTTP MCP entry must include a headers field");
             assertTrue(server.get("headers").isJsonArray(), "headers must be a JSON array");
             assertEquals(0, server.getAsJsonArray("headers").size());
         }
 
         @Test
-        void honorsServerNameAndPort() {
-            JsonObject server = AcpClient.buildMcpHttpServerJson("custom", 12345);
-            assertEquals("custom", server.get("name").getAsString());
-            assertEquals("http://127.0.0.1:12345/mcp", server.get("url").getAsString());
-        }
-
-        @Test
-        void pointsAtTheGivenEndpointPathForANestedSession() {
+        void usesTheUrlOfTheLaunchEnvironmentAndNestedSessionPath() {
             String path = NestedSessionPolicy.endpointPath(NestedSessionPolicy.newSessionKey());
+            String url = McpUrls.http("host.docker.internal", 8643, path);
 
-            JsonObject server = AcpClient.buildMcpHttpServerJson("agentbridge", 8643, path);
+            JsonObject server = AcpClient.buildMcpHttpServerJson("custom", url);
 
-            assertEquals("http://127.0.0.1:8643" + path, server.get("url").getAsString());
+            assertEquals("custom", server.get("name").getAsString());
+            assertEquals("http://host.docker.internal:8643" + path, server.get("url").getAsString());
             assertTrue(server.get("headers").isJsonArray(), "the headers array stays mandatory");
         }
     }

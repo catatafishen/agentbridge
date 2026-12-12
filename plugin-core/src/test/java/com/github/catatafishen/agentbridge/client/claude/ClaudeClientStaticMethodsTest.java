@@ -426,4 +426,21 @@ class ClaudeClientStaticMethodsTest {
                 server.getAsJsonArray("args").get(1).getAsString());
         }
     }
+
+    // ── buildHttpMcpConfigJson ────────────────────────────────────────────────
+
+    @Nested
+    class BuildHttpMcpConfigJson {
+
+        @Test
+        void producesAnHttpServerForAgentsOutsideThisMachine() {
+            String json = ClaudeClient.buildHttpMcpConfigJson("http://10.0.2.2:8642/mcp");
+
+            JsonObject server = com.google.gson.JsonParser.parseString(json).getAsJsonObject()
+                .getAsJsonObject("mcpServers").getAsJsonObject("agentbridge");
+            assertEquals("http", server.get("type").getAsString());
+            assertEquals("http://10.0.2.2:8642/mcp", server.get("url").getAsString());
+            assertFalse(server.has("command"), "no host java/jar path may leak into the environment: " + json);
+        }
+    }
 }

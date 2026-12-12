@@ -1,5 +1,7 @@
 package com.github.catatafishen.agentbridge.client.acp;
 
+import com.github.catatafishen.agentbridge.launch.LaunchEnvironment;
+import com.github.catatafishen.agentbridge.launch.McpUrls;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
 import com.google.gson.JsonArray;
@@ -78,7 +80,7 @@ public final class VibeClient extends AcpClient {
      */
     @Override
     protected void customizeNewSession(String cwd, int mcpPort, JsonObject params) {
-        addMcpServerConfig(mcpPort, mcpEndpointPath(), params);
+        addMcpServerConfig(mcpHost(), mcpPort, mcpEndpointPath(), params);
     }
 
     /**
@@ -92,12 +94,16 @@ public final class VibeClient extends AcpClient {
     }
 
     static void addMcpServerConfig(int mcpPort, String endpointPath, JsonObject params) {
+        addMcpServerConfig(LaunchEnvironment.LOOPBACK_HOST, mcpPort, endpointPath, params);
+    }
+
+    static void addMcpServerConfig(String mcpHost, int mcpPort, String endpointPath, JsonObject params) {
         JsonObject server = new JsonObject();
         server.addProperty("type", "http");
         server.addProperty("name", "agentbridge");
-        // Use 127.0.0.1 explicitly: on some systems "localhost" resolves to IPv6 (::1)
-        // while the MCP server binds to IPv4, causing connection failures.
-        server.addProperty("url", "http://127.0.0.1:" + mcpPort + endpointPath);
+        // On this machine the host is 127.0.0.1, not "localhost": on some systems "localhost"
+        // resolves to IPv6 (::1) while the MCP server binds to IPv4, causing connection failures.
+        server.addProperty("url", McpUrls.http(mcpHost, mcpPort, endpointPath));
         server.add("headers", new JsonArray());
 
         JsonArray servers = new JsonArray();

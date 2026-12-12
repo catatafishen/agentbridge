@@ -3,7 +3,8 @@ package com.github.catatafishen.agentbridge.bridge;
 import com.github.catatafishen.agentbridge.client.ClientException;
 import com.github.catatafishen.agentbridge.client.claude.BundledAgentDeployer;
 import com.github.catatafishen.agentbridge.client.claude.InstructionsManager;
-import com.github.catatafishen.agentbridge.sandbox.SandboxSettings;
+import com.github.catatafishen.agentbridge.launch.BwrapEnvironment;
+import com.github.catatafishen.agentbridge.launch.LaunchEnvironmentSettings;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.GenericSettings;
 import com.github.catatafishen.agentbridge.services.McpInjectionMethod;
@@ -134,7 +135,8 @@ public class ProfileBasedAgentConfig implements AgentConfig {
     public void prepareForLaunch(@Nullable String projectBasePath) {
         String prependTarget = profile.getPrependInstructionsTo();
         if (prependTarget != null && !prependTarget.isEmpty()) {
-            boolean sandboxEnabled = SandboxSettings.shouldSandbox(profile.getId());
+            boolean sandboxEnabled = BwrapEnvironment.ID.equals(
+                LaunchEnvironmentSettings.getInstance().getSelectedId(profile.getId()));
             InstructionsManager.ensureInstructions(projectBasePath, prependTarget,
                 profile.getAdditionalInstructions(), sandboxEnabled);
         }

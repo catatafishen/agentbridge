@@ -2,6 +2,7 @@ package com.github.catatafishen.agentbridge.settings
 
 import com.github.catatafishen.agentbridge.client.acp.AcpClient
 import com.github.catatafishen.agentbridge.services.AgentProfileManager
+import com.github.catatafishen.agentbridge.settings.launch.AgentLaunchSection
 import com.github.catatafishen.agentbridge.ui.ThemeColor
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.SearchableConfigurable
@@ -15,7 +16,7 @@ import com.intellij.util.ui.UIUtil
 import java.awt.Font
 
 @Suppress("unused")
-class ClaudeCliClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project) :
+class ClaudeCliClientConfigurable(project: Project) :
     BoundConfigurable("Claude CLI"),
     SearchableConfigurable {
 
@@ -25,19 +26,14 @@ class ClaudeCliClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project
     }
 
     private var binaryPathField: javax.swing.JTextField? = null
-    private var extraArgsField: javax.swing.JTextField? = null
-    private val sandboxSection = SandboxSettingsSection(
+    private val launchSection = AgentLaunchSection(
+        project = project,
         agentId = AgentProfileManager.CLAUDE_CLI_PROFILE_ID,
         displayName = "Claude CLI",
+        binaryName = "claude",
         binaryPathProvider = {
             binaryPathField?.text?.takeIf { it.isNotBlank() }
                 ?: profile()?.customBinaryPath
-        },
-        binaryNameProvider = { "claude" },
-        extraArgsProvider = {
-            com.intellij.util.execution.ParametersListUtil.parse(
-                extraArgsField?.text?.trim().orEmpty()
-            )
         },
     )
 
@@ -59,31 +55,12 @@ class ClaudeCliClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project
                 .applyToComponent {
                     emptyText.text = "Auto-detect (leave empty)"
                     binaryPathField = this
-                    sandboxSection.wireBinaryPathField(this)
+                    launchSection.wireBinaryPathField(this)
                 }
                 .comment("Leave empty to auto-detect on PATH.")
                 .bindText(
                     { profile()?.customBinaryPath.orEmpty() },
                     { profile()?.customBinaryPath = it.trim() }
-                )
-        }
-        row("Additional arguments:") {
-            textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .applyToComponent {
-                    emptyText.text = "e.g. --debug (leave empty for none)"
-                    extraArgsField = this
-                    sandboxSection.wireExtraArgsField(this)
-                }
-                .comment(
-                    "Extra CLI flags appended after all plugin-managed arguments when launching Claude CLI. " +
-                        "Quoted values are supported (e.g. <code>--flag \"value with spaces\"</code>). " +
-                        "Args are appended last, so they win for flags that take the last-wins value."
-                )
-                .bindText(
-                    { AgentProfileManager.getInstance().loadExtraCliArgs(AgentProfileManager.CLAUDE_CLI_PROFILE_ID) },
-                    { AgentProfileManager.getInstance().saveExtraCliArgs(AgentProfileManager.CLAUDE_CLI_PROFILE_ID, it.trim()) }
                 )
         }
         row("Instructions file:") {
@@ -131,12 +108,12 @@ class ClaudeCliClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project
                     customModelsArea.caretPosition = 0
                 }
         }.resizableRow()
-        sandboxSection.render(this@panel)
+        launchSection.render(this@panel)
     }
 
     override fun reset() {
         super<BoundConfigurable>.reset()
-        sandboxSection.reset()
+        launchSection.reset()
     }
 
     private fun profile() = AgentProfileManager.getInstance()

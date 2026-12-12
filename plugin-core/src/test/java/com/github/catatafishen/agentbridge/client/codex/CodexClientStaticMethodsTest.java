@@ -76,7 +76,14 @@ class CodexClientStaticMethodsTest {
         void includesMcpServerWhenPortPositive() {
             List<String> cmd = CodexClient.buildServerCommandStatic("/usr/bin/codex", 8080);
             assertTrue(cmd.stream().anyMatch(s -> s.contains("mcp_servers.agentbridge.url")));
-            assertTrue(cmd.stream().anyMatch(s -> s.contains("localhost:8080")));
+            // 127.0.0.1, not localhost: the MCP server binds IPv4 loopback only.
+            assertTrue(cmd.contains("mcp_servers.agentbridge.url=http://127.0.0.1:8080/mcp"), cmd.toString());
+        }
+
+        @Test
+        void pointsMcpAtTheHostOfTheLaunchEnvironment() {
+            List<String> cmd = CodexClient.buildServerCommandStatic("codex", 8080, "host.docker.internal");
+            assertTrue(cmd.contains("mcp_servers.agentbridge.url=http://host.docker.internal:8080/mcp"), cmd.toString());
         }
 
         @Test

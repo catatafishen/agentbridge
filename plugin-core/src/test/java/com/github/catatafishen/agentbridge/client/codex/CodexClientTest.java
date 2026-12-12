@@ -316,7 +316,7 @@ class CodexClientTest {
         @Test
         void positiveMcpPort_includesMcpConfig() {
             List<String> cmd = CodexClient.buildServerCommandStatic("/usr/bin/codex", 8080);
-            assertTrue(cmd.contains("mcp_servers.agentbridge.url=http://localhost:8080/mcp"),
+            assertTrue(cmd.contains("mcp_servers.agentbridge.url=http://127.0.0.1:8080/mcp"),
                 "Expected MCP config entry");
         }
 

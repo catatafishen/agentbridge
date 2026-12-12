@@ -2,6 +2,7 @@ package com.github.catatafishen.agentbridge.settings
 
 import com.github.catatafishen.agentbridge.client.acp.AcpClient
 import com.github.catatafishen.agentbridge.services.AgentProfileManager
+import com.github.catatafishen.agentbridge.settings.launch.AgentLaunchSection
 import com.github.catatafishen.agentbridge.ui.ThemeColor
 import com.github.catatafishen.agentbridge.ui.runAuthInEmbeddedTerminal
 import com.intellij.openapi.application.ApplicationManager
@@ -26,19 +27,14 @@ class CodexClientConfigurable(private val project: Project) :
 
     private val statusLabel = JBLabel(CHECKING)
     private var binaryPathField: javax.swing.JTextField? = null
-    private var extraArgsField: javax.swing.JTextField? = null
-    private val sandboxSection = SandboxSettingsSection(
+    private val launchSection = AgentLaunchSection(
+        project = project,
         agentId = PROFILE_ID,
         displayName = "Codex",
+        binaryName = "codex",
         binaryPathProvider = {
             binaryPathField?.text?.takeIf { it.isNotBlank() }
                 ?: AgentProfileManager.getInstance().loadBinaryPath(PROFILE_ID)
-        },
-        binaryNameProvider = { "codex" },
-        extraArgsProvider = {
-            com.intellij.util.execution.ParametersListUtil.parse(
-                extraArgsField?.text?.trim().orEmpty()
-            )
         },
     )
 
@@ -67,31 +63,12 @@ class CodexClientConfigurable(private val project: Project) :
                 .applyToComponent {
                     emptyText.text = "Auto-detect (leave empty)"
                     binaryPathField = this
-                    sandboxSection.wireBinaryPathField(this)
+                    launchSection.wireBinaryPathField(this)
                 }
                 .comment("Leave empty to auto-detect on PATH.")
                 .bindText(
                     { AgentProfileManager.getInstance().loadBinaryPath(PROFILE_ID).orEmpty() },
                     { AgentProfileManager.getInstance().saveBinaryPath(PROFILE_ID, it.trim()) }
-                )
-        }
-        row("Additional arguments:") {
-            textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .applyToComponent {
-                    emptyText.text = "e.g. --debug (leave empty for none)"
-                    extraArgsField = this
-                    sandboxSection.wireExtraArgsField(this)
-                }
-                .comment(
-                    "Extra CLI flags appended after all plugin-managed arguments when launching Codex. " +
-                        "Quoted values are supported (e.g. <code>--flag \"value with spaces\"</code>). " +
-                        "Args are appended last, so they win for flags that take the last-wins value."
-                )
-                .bindText(
-                    { AgentProfileManager.getInstance().loadExtraCliArgs(PROFILE_ID) },
-                    { AgentProfileManager.getInstance().saveExtraCliArgs(PROFILE_ID, it.trim()) }
                 )
         }
         row("Bubble color:") {
@@ -115,13 +92,13 @@ class CodexClientConfigurable(private val project: Project) :
                 MAX_LINE_LENGTH_WORD_WRAP
             ).applyToComponent { foreground = UIUtil.getContextHelpForeground() }
         }
-        sandboxSection.render(this@panel)
+        launchSection.render(this@panel)
     }
 
     override fun reset() {
         super<BoundConfigurable>.reset()
         refreshStatusAsync()
-        sandboxSection.reset()
+        launchSection.reset()
     }
 
     private fun refreshStatusAsync() {

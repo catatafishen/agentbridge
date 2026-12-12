@@ -6,6 +6,8 @@ import com.github.catatafishen.agentbridge.client.AbstractClient;
 import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcErrorCodes;
 import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcException;
 import com.github.catatafishen.agentbridge.client.acp.transport.JsonRpcTransport;
+import com.github.catatafishen.agentbridge.launch.LaunchEnvironment;
+import com.github.catatafishen.agentbridge.launch.McpUrls;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.AgentProfileManager;
@@ -509,13 +511,16 @@ public final class OpenCodeClient extends AcpClient {
 
     @Override
     protected Map<String, String> buildEnvironment(int mcpPort, String cwd) {
-        return buildInitConfig(probedVersion, mcpPort, OpenCodeClient::isMcpCodeModeEnabled, mcpEndpointPath());
+        return buildInitConfig(probedVersion, mcpPort, mcpHttpUrl(mcpPort), OpenCodeClient::isMcpCodeModeEnabled);
     }
 
     @Override
     protected List<String> finalizeCommand(List<String> resolvedCommand) {
         List<String> cmd = new ArrayList<>(resolvedCommand);
-        probedVersion = OpenCodeVersionProbe.probe(resolvedCommand.getFirst());
+        // Inside another launch environment the binary cannot be probed from here. An unknown
+        // version gets the v1-safe config and no --port, whose transcript server would not be
+        // reachable from this machine anyway.
+        probedVersion = agentRunsOnHost() ? OpenCodeVersionProbe.probe(resolvedCommand.getFirst()) : null;
         pinServerPort(cmd, () -> probedVersion);
         return cmd;
     }
@@ -562,12 +567,18 @@ public final class OpenCodeClient extends AcpClient {
 
     static Map<String, String> buildInitConfig(
         @Nullable String installedVersion, int mcpPort, BooleanSupplier mcpCodeMode, String endpointPath) {
+        return buildInitConfig(installedVersion, mcpPort,
+            McpUrls.http(LaunchEnvironment.LOOPBACK_HOST, mcpPort, endpointPath), mcpCodeMode);
+    }
+
+    static Map<String, String> buildInitConfig(
+        @Nullable String installedVersion, int mcpPort, String mcpUrl, BooleanSupplier mcpCodeMode) {
         JsonObject config = new JsonObject();
         config.add("permission", permissionDenyConfig());
         if (isDefinitelyOpenCodeV2(installedVersion)) {
             config.add("permissions", v2PermissionDenyRules());
             if (mcpPort > 0) {
-                config.add("mcp", v2McpServersConfig(mcpPort, mcpCodeMode.getAsBoolean(), endpointPath));
+                config.add("mcp", v2McpServersConfig(mcpUrl, mcpCodeMode.getAsBoolean()));
             }
             JsonObject explore = inlineExploreAgent();
             if (explore != null) {
@@ -583,10 +594,10 @@ public final class OpenCodeClient extends AcpClient {
      * The v2 {@code mcp} config object registering the AgentBridge loopback endpoint as a
      * remote server with OAuth disabled (it has no credentials to exchange).
      */
-    private static JsonObject v2McpServersConfig(int mcpPort, boolean mcpCodeMode, String endpointPath) {
+    private static JsonObject v2McpServersConfig(String mcpUrl, boolean mcpCodeMode) {
         JsonObject agentbridge = new JsonObject();
         agentbridge.addProperty("type", "remote");
-        agentbridge.addProperty("url", "http://127.0.0.1:" + mcpPort + endpointPath);
+        agentbridge.addProperty("url", mcpUrl);
         agentbridge.addProperty("oauth", false);
         if (!mcpCodeMode) {
             agentbridge.addProperty("codemode", false);
@@ -975,7 +986,7 @@ public final class OpenCodeClient extends AcpClient {
 
     @Override
     protected void customizeNewSession(String cwd, int mcpPort, JsonObject params) {
-        applySessionMcpServers(probedVersion, mcpPort, mcpEndpointPath(), params);
+        applySessionMcpServers(probedVersion, mcpHttpUrl(mcpPort), mcpPort, params);
     }
 
     /**
@@ -990,10 +1001,16 @@ public final class OpenCodeClient extends AcpClient {
 
     static void applySessionMcpServers(@Nullable String installedVersion, int mcpPort, String endpointPath,
                                        JsonObject params) {
+        applySessionMcpServers(installedVersion,
+            McpUrls.http(LaunchEnvironment.LOOPBACK_HOST, mcpPort, endpointPath), mcpPort, params);
+    }
+
+    static void applySessionMcpServers(@Nullable String installedVersion, String mcpUrl, int mcpPort,
+                                       JsonObject params) {
         if (isDefinitelyOpenCodeV2(installedVersion) && mcpPort > 0) {
             params.add("mcpServers", new JsonArray());
         } else {
-            addMcpServerConfig(mcpPort, endpointPath, params);
+            addMcpServerConfig(mcpUrl, params);
         }
     }
 
@@ -1071,10 +1088,14 @@ public final class OpenCodeClient extends AcpClient {
     }
 
     static void addMcpServerConfig(int mcpPort, String endpointPath, JsonObject params) {
+        addMcpServerConfig(McpUrls.http(LaunchEnvironment.LOOPBACK_HOST, mcpPort, endpointPath), params);
+    }
+
+    static void addMcpServerConfig(String mcpUrl, JsonObject params) {
         JsonObject server = new JsonObject();
         server.addProperty("name", MCP_SERVER_NAME);
         server.addProperty("type", "http");
-        server.addProperty("url", "http://127.0.0.1:" + mcpPort + endpointPath);
+        server.addProperty("url", mcpUrl);
         server.add("headers", new JsonArray());
         JsonArray servers = new JsonArray();
         servers.add(server);
