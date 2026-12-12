@@ -101,7 +101,7 @@ class CopilotClientConfigurable(project: Project) :
                 excludedTools.component.text = CopilotClient.DEFAULT_EXCLUDED_BUILT_IN_TOOLS
             }
         }
-        AgentAppearanceRows.bubbleColorRow(
+        AgentPageRows.bubbleColorRow(
             this, AGENT_ID, "Choose a theme-aware accent color for message bubbles when using GitHub Copilot."
         )
         launchSection.render(this@panel)

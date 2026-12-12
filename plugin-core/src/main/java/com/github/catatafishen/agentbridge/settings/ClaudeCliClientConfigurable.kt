@@ -50,7 +50,7 @@ class ClaudeCliClientConfigurable(project: Project) :
                     { profile()?.prependInstructionsTo = it.trim() }
                 )
         }
-        AgentAppearanceRows.bubbleColorRow(
+        AgentPageRows.bubbleColorRow(
             this,
             BUBBLE_CLIENT_TYPE,
             "Choose a theme-aware accent color for Claude message bubbles. Shared with Claude Code."

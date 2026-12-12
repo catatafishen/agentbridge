@@ -42,7 +42,7 @@ class CodexClientConfigurable(private val project: Project) :
         }
         separator()
         launchSection.binaryPathRow(this, "Codex binary path:")
-        AgentAppearanceRows.bubbleColorRow(
+        AgentPageRows.bubbleColorRow(
             this,
             PROFILE_ID,
             "Choose a theme-aware accent color for message bubbles when using Codex."
