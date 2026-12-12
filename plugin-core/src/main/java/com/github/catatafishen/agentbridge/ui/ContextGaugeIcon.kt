@@ -95,14 +95,24 @@ class ContextGaugeState {
     fun details(): String = snapshot.let { ContextGauge.details(it.used, it.size) }
 }
 
-/** Circular gauge: a ring with a pie slice that grows clockwise with the context fill. */
-class ContextGaugeIcon(private val fraction: Double?) : Icon {
+/**
+ * Circular gauge: a ring with a pie slice that grows clockwise with the context fill.
+ *
+ * Use [disabled] for `Presentation.disabledIcon` rather than letting the platform derive one: the platform caches
+ * derived disabled icons keyed by the original icon for minutes and does not clear that cache on a plugin unload,
+ * so every gauge instance handed to it keeps the old plugin class loader alive and the update fails.
+ */
+class ContextGaugeIcon(private val fraction: Double?, private val dimmed: Boolean = false) : Icon {
     override fun getIconWidth(): Int = JBUI.scale(SIZE)
     override fun getIconHeight(): Int = JBUI.scale(SIZE)
+
+    /** The same gauge drawn faded, as the platform draws disabled icons. */
+    fun disabled(): ContextGaugeIcon = ContextGaugeIcon(fraction, dimmed = true)
 
     override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
         val g2 = g.create() as Graphics2D
         try {
+            if (dimmed) g2.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, DIMMED_ALPHA)
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             val stroke = JBUI.scale(2).toFloat()
             val d = iconWidth - stroke
@@ -128,5 +138,6 @@ class ContextGaugeIcon(private val fraction: Double?) : Icon {
 
     private companion object {
         const val SIZE = 16
+        const val DIMMED_ALPHA = 0.4f
     }
 }
