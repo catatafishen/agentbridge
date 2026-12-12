@@ -55,7 +55,7 @@ internal class AgentLaunchSection(
     private val displayName: String,
     /** Binary name looked up on PATH when no path is configured, e.g. `copilot`. */
     private val binaryName: String,
-    /** The binary path as currently typed on the page; blank means auto-detect. */
+    /** The binary path as currently typed on the page; blank falls back to the stored path, then [binaryName]. */
     private val binaryPathProvider: () -> String?,
 ) {
 
@@ -205,9 +205,11 @@ internal class AgentLaunchSection(
     }
 
     private fun previewRequest(): LaunchRequest {
-        val binary = binaryPathProvider().orEmpty().trim().ifEmpty { binaryName }
-        val extraArgs = ParametersListUtil.parse(extraArgsField?.text?.trim().orEmpty())
-        val command = listOf(binary, LaunchPreviewFormatter.MANAGED_ARGUMENTS) + extraArgs
+        val binary = binaryPathProvider().orEmpty().trim()
+            .ifEmpty { AgentProfileManager.getInstance().loadBinaryPath(agentId).orEmpty() }
+            .ifEmpty { binaryName }
+        val command = listOf(binary, LaunchPreviewFormatter.MANAGED_ARGUMENTS) +
+            ParametersListUtil.parse(extraArgsField?.text?.trim().orEmpty())
         val configDirs = AgentConfig.sandboxConfigBindsForAgentId(agentId, Path.of(SystemProperties.getUserHome()))
         val port = McpServerControl.getInstance(project)?.port ?: 0
         return LaunchRequest(command, agentId, project.basePath, configDirs, emptyMap(), port)
