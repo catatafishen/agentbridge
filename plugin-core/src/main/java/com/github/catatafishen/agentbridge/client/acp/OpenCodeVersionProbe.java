@@ -9,6 +9,7 @@ import com.intellij.openapi.diagnostic.Logger;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -38,22 +39,33 @@ final class OpenCodeVersionProbe {
      * could not be determined
      */
     static @Nullable String probe(@NotNull String binary) {
+        return probe(List.of(binary, "--version"), TIMEOUT_MS);
+    }
+
+    /**
+     * Runs {@code command}, which prints the OpenCode version: {@code <binary> --version}, possibly
+     * wrapped to run inside a launch environment. Blocking for at most {@code timeoutMs}.
+     *
+     * @return the version, or {@code null} (after logging why) when it could not be determined
+     */
+    static @Nullable String probe(@NotNull List<String> command, int timeoutMs) {
+        String shown = String.join(" ", command);
         try {
-            GeneralCommandLine commandLine = new GeneralCommandLine(binary, "--version")
+            GeneralCommandLine commandLine = new GeneralCommandLine(command)
                 .withEnvironment(ShellEnvironment.getEnvironment());
-            ProcessOutput output = new CapturingProcessHandler(commandLine).runProcess(TIMEOUT_MS);
+            ProcessOutput output = new CapturingProcessHandler(commandLine).runProcess(timeoutMs);
             if (output.isTimeout() || output.getExitCode() != 0) {
-                LOG.warn("`" + binary + " --version` " + (output.isTimeout() ? "timed out" : "exited with " + output.getExitCode())
+                LOG.warn("`" + shown + "` " + (output.isTimeout() ? "timed out" : "exited with " + output.getExitCode())
                     + ": " + output.getStderr().trim());
                 return null;
             }
             String version = parseVersionOutput(output.getStdout());
             if (version == null) {
-                LOG.warn("Could not find a version in the output of `" + binary + " --version`: " + output.getStdout().trim());
+                LOG.warn("Could not find a version in the output of `" + shown + "`: " + output.getStdout().trim());
             }
             return version;
         } catch (ExecutionException | RuntimeException e) {
-            LOG.warn("Could not run `" + binary + " --version`", e);
+            LOG.warn("Could not run `" + shown + "`", e);
             return null;
         }
     }

@@ -346,6 +346,13 @@ GitHub Copilot, Claude Code, OpenAI Codex, JetBrains Junie, Amazon Kiro, OpenCod
       id="com.github.catatafishen.agentbridge.clientAgents.koog"
       displayName="Built-in Agent (Koog)"/>
 
+    <!-- Where CLI agents run (this machine, bubblewrap, user wrappers); each agent page picks one. -->
+    <projectConfigurable
+      parentId="com.github.catatafishen.agentbridge.clientAgents"
+      instance="com.github.catatafishen.agentbridge.settings.launch.LaunchEnvironmentsConfigurable"
+      id="com.github.catatafishen.agentbridge.agents.launchEnvironments"
+      displayName="Launch Environments"/>
+
     <!-- ── Storage (file locations + child stores: tool stats, memory, chat history) ── -->
     <projectConfigurable
       parentId="com.github.catatafishen.agentbridge.settings"
@@ -386,9 +393,6 @@ GitHub Copilot, Claude Code, OpenAI Codex, JetBrains Junie, Amazon Kiro, OpenCod
       instance="com.github.catatafishen.agentbridge.settings.ChatWebServerConfigurable"
       id="com.github.catatafishen.agentbridge.webAccess"
       displayName="Web Access"/>
-
-    <!-- ── Security / Sandbox ── -->
-    <!-- Removed: sandbox is now configured per-agent in each agent's settings page. -->
 
     <!-- Give a new project the user's global defaults, before the services below read their settings -->
     <postStartupActivity
