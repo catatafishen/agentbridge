@@ -40,7 +40,8 @@ class RunCommandToolStaticMethodsTest {
         // ProcessResult is a protected record inside Tool
         Class<?> processResultClass = Class.forName(
             "com.github.catatafishen.agentbridge.psi.tools.Tool$ProcessResult");
-        processResultCtor = processResultClass.getDeclaredConstructor(int.class, String.class, boolean.class);
+        processResultCtor = processResultClass.getDeclaredConstructor(
+            int.class, String.class, boolean.class, String.class);
         processResultCtor.setAccessible(true);
 
         formatExecuteOutput = RunCommandTool.class.getDeclaredMethod(
@@ -56,7 +57,14 @@ class RunCommandToolStaticMethodsTest {
     }
 
     private static Object processResult(int exitCode, String output, boolean timedOut) throws Exception {
-        return processResultCtor.newInstance(exitCode, output, timedOut);
+        return processResultCtor.newInstance(exitCode, output, timedOut, "run-id");
+    }
+
+    @Test
+    @DisplayName("withRunId ends the result with the run_id line, separated by a blank line")
+    void withRunIdAppendsLastLine() {
+        assertEquals("Command succeeded [bash]\n\nok\n\nrun_id: 1a2b3c4d",
+            RunCommandTool.withRunId("Command succeeded [bash]\n\nok", "1a2b3c4d"));
     }
 
     private static String invokeFormatOutput(Object result, JsonObject args,

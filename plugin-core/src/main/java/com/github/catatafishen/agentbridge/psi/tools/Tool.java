@@ -273,7 +273,10 @@ public abstract class Tool implements ToolDefinition {
         return ToolUtils.relativize(basePath, filePath);
     }
 
-    protected record ProcessResult(int exitCode, String output, boolean timedOut) {
+    /**
+     * @param runId identifies the run's Run tab; see {@link RunPanelExecutor#RUN_ID_KEY}
+     */
+    protected record ProcessResult(int exitCode, String output, boolean timedOut, String runId) {
     }
 
     @SuppressWarnings("java:S112") // generic exception caught at JSON-RPC dispatch level
@@ -281,7 +284,7 @@ public abstract class Tool implements ToolDefinition {
         com.intellij.execution.configurations.GeneralCommandLine cmd,
         String title, int timeoutSec) throws Exception {
         RunPanelExecutor.RunResult result = RunPanelExecutor.execute(project, cmd, title, timeoutSec);
-        return new ProcessResult(result.exitCode(), result.output(), result.timedOut());
+        return new ProcessResult(result.exitCode(), result.output(), result.timedOut(), result.runId());
     }
 
 }

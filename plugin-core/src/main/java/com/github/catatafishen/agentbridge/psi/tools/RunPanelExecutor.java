@@ -11,15 +11,19 @@ import com.intellij.execution.process.OSProcessHandler;
 import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessListener;
+import com.intellij.execution.ui.RunContentDescriptor;
+import com.intellij.execution.ui.RunContentManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowId;
 import com.intellij.openapi.wm.ToolWindowManager;
+import com.intellij.ui.content.Content;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -52,13 +56,20 @@ public final class RunPanelExecutor {
     }
 
     /**
+     * Marks the Run tab {@link Content} of one {@link #execute} call with its {@link RunResult#runId()}. Tab
+     * display names repeat (the same command run twice), so this is how the tab is found again later.
+     */
+    public static final Key<String> RUN_ID_KEY = Key.create("agentbridge.runId");
+
+    /**
      * Result of a process run via the IDE Run panel.
      *
      * @param exitCode exit code of the process, or {@code -1} on timeout
      * @param output   combined stdout/stderr text collected by the process listener
      * @param timedOut {@code true} if the process was killed due to the timeout
+     * @param runId    the ID stored under {@link #RUN_ID_KEY} on the run's tab
      */
-    public record RunResult(int exitCode, String output, boolean timedOut) {
+    public record RunResult(int exitCode, String output, boolean timedOut, @NotNull String runId) {
     }
 
     /**
@@ -110,6 +121,7 @@ public final class RunPanelExecutor {
         // which requires EOF on both stdout and stderr. A stuck reader prevents this.
         scheduleProcessExitFallback(process, exitFuture);
 
+        String runId = newRunId();
         EdtUtil.invokeLater(() -> {
             try {
                 // Evaluate the setting and chat-active state here on the EDT, not before invokeLater,
@@ -132,6 +144,7 @@ public final class RunPanelExecutor {
                     .withActivateToolWindow(activate)
                     .withFocusToolWindow(activate)
                     .run();
+                tagRunTab(project, processHandler, runId);
                 if (action == ToolWindowFollowPolicy.Action.SHOW) {
                     ToolWindow runWindow = ToolWindowManager.getInstance(project).getToolWindow(ToolWindowId.RUN);
                     if (runWindow != null) runWindow.show();
@@ -151,10 +164,10 @@ public final class RunPanelExecutor {
 
         try {
             int exitCode = exitFuture.get(timeoutSec, TimeUnit.SECONDS);
-            return new RunResult(exitCode, output.toString(), false);
+            return new RunResult(exitCode, output.toString(), false, runId);
         } catch (TimeoutException e) {
             processHandler.destroyProcess();
-            return new RunResult(-1, output.toString(), true);
+            return new RunResult(-1, output.toString(), true, runId);
         } catch (InterruptedException e) {
             // The worker thread was interrupted — typically because the user pressed Stop
             // (PromptOrchestrator.stop → InFlightMcpToolRegistry.cancelInFlight). Kill the
@@ -188,6 +201,30 @@ public final class RunPanelExecutor {
                                              @NotNull String title,
                                              int timeoutSec) throws Exception {
         return execute(project, cmd.createProcess(), cmd.getCommandLineString(), title, timeoutSec);
+    }
+
+    /**
+     * A short ID, unique for practical purposes among the Run tabs of one IDE session.
+     */
+    static @NotNull String newRunId() {
+        return UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /**
+     * Stores {@code runId} on the Run tab {@link RunContentExecutor} just created for {@code processHandler}.
+     * Must run on the EDT, after {@link RunContentExecutor#run()}.
+     */
+    private static void tagRunTab(@NotNull Project project, @NotNull ProcessHandler processHandler,
+                                  @NotNull String runId) {
+        for (RunContentDescriptor descriptor : RunContentManager.getInstance(project).getAllDescriptors()) {
+            if (descriptor.getProcessHandler() != processHandler) continue;
+            Content content = descriptor.getAttachedContent();
+            if (content != null) {
+                content.putUserData(RUN_ID_KEY, runId);
+                return;
+            }
+        }
+        LOG.warn("No Run tab found for run " + runId + "; it can only be found by its title");
     }
 
     static void scheduleProcessExitFallback(Process process, CompletableFuture<Integer> exitFuture) {
