@@ -1,8 +1,8 @@
 package com.github.catatafishen.agentbridge.psi.tools;
 
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
-import com.github.catatafishen.agentbridge.psi.PsiBridgeService;
 import com.github.catatafishen.agentbridge.psi.ToolLayerSettings;
+import com.github.catatafishen.agentbridge.psi.ToolWindowFollowPolicy;
 import com.github.catatafishen.agentbridge.services.AgentTabTracker;
 import com.intellij.execution.RunContentExecutor;
 import com.intellij.execution.configurations.GeneralCommandLine;
@@ -14,6 +14,9 @@ import com.intellij.execution.process.ProcessListener;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
+import com.intellij.openapi.wm.ToolWindow;
+import com.intellij.openapi.wm.ToolWindowId;
+import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import org.jetbrains.annotations.NotNull;
 
@@ -120,14 +123,19 @@ public final class RunPanelExecutor {
                 // Even with activateToolWindow=false, setAutoFocusContent(true) still steals
                 // keyboard focus into the new console tab when it is added to an already-visible
                 // Run window. Both must be gated together to keep focus on the chat prompt.
-                boolean raise = shouldRaiseRunWindow(
-                    ToolLayerSettings.getInstance(project).getRaiseRunWindow(),
-                    PsiBridgeService.isChatToolWindowActive(project));
+                // While the chat has focus the window is instead only shown, which moves no focus.
+                ToolWindowFollowPolicy.Action action = ToolWindowFollowPolicy.decide(
+                    project, ToolLayerSettings.getInstance(project).getRaiseRunWindow());
+                boolean activate = action == ToolWindowFollowPolicy.Action.ACTIVATE;
                 new RunContentExecutor(project, processHandler)
                     .withTitle(title)
-                    .withActivateToolWindow(raise)
-                    .withFocusToolWindow(raise)
+                    .withActivateToolWindow(activate)
+                    .withFocusToolWindow(activate)
                     .run();
+                if (action == ToolWindowFollowPolicy.Action.SHOW) {
+                    ToolWindow runWindow = ToolWindowManager.getInstance(project).getToolWindow(ToolWindowId.RUN);
+                    if (runWindow != null) runWindow.show();
+                }
             } catch (Exception e) {
                 // RunContentExecutor.run() may have already called startNotify() before
                 // throwing (e.g. if the Run panel fails to register the content descriptor).
@@ -180,15 +188,6 @@ public final class RunPanelExecutor {
                                              @NotNull String title,
                                              int timeoutSec) throws Exception {
         return execute(project, cmd.createProcess(), cmd.getCommandLineString(), title, timeoutSec);
-    }
-
-    /**
-     * Whether a new Run tab should bring the Run tool window forward (activate it and focus the tab).
-     * Never when the user turned that off ({@link ToolLayerSettings#getRaiseRunWindow()}), and never
-     * while the chat has focus, so typing in the prompt is not interrupted.
-     */
-    static boolean shouldRaiseRunWindow(boolean raiseAllowed, boolean chatActive) {
-        return raiseAllowed && !chatActive;
     }
 
     static void scheduleProcessExitFallback(Process process, CompletableFuture<Integer> exitFuture) {

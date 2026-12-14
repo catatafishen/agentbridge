@@ -301,8 +301,25 @@ public class TerminalToolsTest extends BasePlatformTestCase {
         assertTrue(tracker.hasOpenTerminalCapacity("session-a"));
         AgentTabTracker.AgentTerminal latest =
             tracker.findOwnedTerminal("session-a", null, null);
+        assertNotNull(latest);
         assertEquals(latestId, latest.terminalId());
         assertSame(fixture.contents().get(2), latest.content());
+    }
+
+    public void testUserNavigationFindsTerminalsOfEveryOwnerButToolsStayInTheirOwn() {
+        TerminalWindowFixture fixture =
+            installTerminalWindow(true, "Agent: build", "Agent: test");
+        AgentTabTracker tracker = new AgentTabTracker(getProject());
+        String buildId = tracker.trackTerminal("session-a", fixture.contents().get(0));
+        tracker.trackTerminal("session-b", fixture.contents().get(1));
+
+        AgentTabTracker.AgentTerminal byId = tracker.findTerminalOfAnyOwner(buildId, null);
+        assertNotNull(byId);
+        assertSame(fixture.contents().get(0), byId.content());
+        AgentTabTracker.AgentTerminal byName = tracker.findTerminalOfAnyOwner(null, "Agent: test");
+        assertNotNull(byName);
+        assertSame(fixture.contents().get(1), byName.content());
+        assertNull(tracker.findOwnedTerminal("session-b", buildId, null));
     }
 
     public void testTurnCleanupNeverClosesSessionOwnedTerminal() {

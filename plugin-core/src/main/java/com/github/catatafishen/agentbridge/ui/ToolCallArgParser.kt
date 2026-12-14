@@ -12,16 +12,6 @@ object ToolCallArgParser {
 
     private const val SLEEP_TOOL_ID = "sleep"
 
-    private val TERMINAL_TOOLS = setOf(
-        "run_in_terminal", "read_terminal_output", "write_terminal_input", "list_terminals"
-    )
-    private val RUN_TOOLS = setOf(
-        "run_command", "read_run_output", "run_configuration", "run_tests"
-    )
-    private val BUILD_TOOLS = setOf(
-        "read_build_output", "build_project"
-    )
-
     /**
      * Returns `true` when [text] looks like a JSON object or array
      * (starts/ends with `{}`/`[]`).
@@ -134,52 +124,6 @@ object ToolCallArgParser {
             } else null
         } catch (_: Exception) {
             null
-        }
-    }
-
-    /**
-     * Extracts the appropriate tab name from tool arguments based on the tool type.
-     * Returns `null` if no tab name can be determined.
-     */
-    fun extractTabName(baseName: String?, arguments: String?): String? {
-        if (arguments.isNullOrBlank()) return null
-        val name = baseName?.trim('\'', '"') ?: return null
-        return try {
-            val json = JsonParser.parseString(arguments).asJsonObject
-            when (name) {
-                "run_in_terminal", "read_terminal_output", "write_terminal_input" ->
-                    json["tab_name"]?.asString
-
-                "run_command" ->
-                    json["title"]?.asString
-
-                "read_run_output", "read_build_output" ->
-                    json["tab_name"]?.asString
-
-                "run_configuration" ->
-                    json["name"]?.asString
-
-                "run_tests" ->
-                    json["target"]?.asString
-
-                else -> null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    /**
-     * Resolves the IntelliJ tool window ID (`"Terminal"`, `"Run"`, `"Build"`) for a given
-     * tool base name. Returns `null` if the tool doesn't map to a known tool window.
-     */
-    fun resolveToolWindowId(baseName: String?): String? {
-        val name = baseName?.trim('\'', '"') ?: return null
-        return when (name) {
-            in TERMINAL_TOOLS -> "Terminal"
-            in RUN_TOOLS -> "Run"
-            in BUILD_TOOLS -> "Build"
-            else -> null
         }
     }
 

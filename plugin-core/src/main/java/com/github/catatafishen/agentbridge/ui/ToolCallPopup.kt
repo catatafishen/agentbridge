@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.ui
 
+import com.github.catatafishen.agentbridge.psi.ToolWindowFollowPolicy
 import com.github.catatafishen.agentbridge.settings.McpServerSettings
 import com.github.catatafishen.agentbridge.ui.renderers.ToolRenderers
 import com.intellij.openapi.project.Project
@@ -43,11 +44,14 @@ internal object ToolCallPopup {
         val toolDescription: String? = null,
         val autoDenied: Boolean = false,
         val denialReason: String? = null,
+        /** The Terminal or Run tab the call used, if any; see [ToolTabTargetResolver]. */
+        val tabTarget: ToolTabTarget? = null,
     )
 
     private fun popupWidth() = JBUI.scale(650)
     private fun popupHeight() = JBUI.scale(420)
 
+    /** Must be called on the EDT. */
     fun show(request: Request) {
         currentPopup?.cancel()
 
@@ -55,7 +59,14 @@ internal object ToolCallPopup {
         val panelBg = UIUtil.getPanelBackground()
         val tintedBg = ToolRenderers.blendColor(kindColor, panelBg, 0.07)
 
-        val contentPanel = buildContentPanel(tintedBg, request)
+        // Opening the popup brings the call's terminal or Run tab into view next to it. Only shown, not
+        // focused: the popup itself takes focus, and the link below focuses the tab on request.
+        val tab = request.tabTarget?.let { ToolTabNavigator.find(request.project, it) }
+        if (tab != null) {
+            ToolTabNavigator.reveal(request.project, tab, ToolWindowFollowPolicy.Action.SHOW)
+        }
+
+        val contentPanel = buildContentPanel(tintedBg, request, tab)
 
         val width = popupWidth()
         val height = popupHeight()
@@ -98,7 +109,11 @@ internal object ToolCallPopup {
         }
     }
 
-    private fun buildContentPanel(bg: Color, request: Request): JBPanel<JBPanel<*>> {
+    private fun buildContentPanel(
+        bg: Color,
+        request: Request,
+        tab: ToolTabNavigator.FoundTab?,
+    ): JBPanel<JBPanel<*>> {
         val panel = object : JBPanel<JBPanel<*>>(), Scrollable {
             override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
             override fun getScrollableUnitIncrement(visibleRect: java.awt.Rectangle, orientation: Int, direction: Int) =
@@ -155,6 +170,10 @@ internal object ToolCallPopup {
             foreground = UIUtil.getContextHelpForeground()
             border = JBUI.Borders.emptyBottom(6)
         })
+        if (tab != null) {
+            panel.add(focusTabLink(request.project, tab))
+            panel.add(Box.createVerticalStrut(JBUI.scale(6)))
+        }
         panel.add(separator())
 
         // Inputs section header with inline size
@@ -213,14 +232,29 @@ internal object ToolCallPopup {
         maximumSize = Dimension(Int.MAX_VALUE, 1)
     }
 
-    private fun copyLink(text: String, content: String): JComponent {
+    private fun copyLink(text: String, content: String): JComponent =
+        link(text, "Copy to clipboard") {
+            java.awt.Toolkit.getDefaultToolkit().systemClipboard
+                .setContents(java.awt.datatransfer.StringSelection(content), null)
+        }
+
+    /** Closes the popup and focuses the tab, as if the user had clicked it in its tool window. */
+    private fun focusTabLink(project: Project, tab: ToolTabNavigator.FoundTab): JComponent {
+        val windowLabel = if (tab.toolWindowId == ToolTabNavigator.TERMINAL_TOOL_WINDOW_ID) "Terminal" else "Run panel"
+        val tabName = tab.content.displayName ?: windowLabel
+        return link("Focus in $windowLabel", "Focus '$tabName' in the $windowLabel") {
+            currentPopup?.cancel()
+            ToolTabNavigator.reveal(project, tab, ToolWindowFollowPolicy.Action.ACTIVATE)
+        }
+    }
+
+    private fun link(text: String, tooltip: String, onClick: () -> Unit): JComponent {
         return JBLabel("<html><a href=''>$text</a></html>").apply {
-            toolTipText = "Copy to clipboard"
+            toolTipText = tooltip
             alignmentX = JComponent.LEFT_ALIGNMENT
             addMouseListener(object : java.awt.event.MouseAdapter() {
                 override fun mouseClicked(e: java.awt.event.MouseEvent) {
-                    java.awt.Toolkit.getDefaultToolkit().systemClipboard
-                        .setContents(java.awt.datatransfer.StringSelection(content), null)
+                    onClick()
                 }
 
                 override fun mouseEntered(e: java.awt.event.MouseEvent) {

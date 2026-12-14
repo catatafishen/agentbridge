@@ -19,6 +19,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -134,12 +135,31 @@ public final class AgentTabTracker implements Disposable {
         @Nullable String terminalId,
         @Nullable String tabName
     ) {
+        return findTerminal(ownerId::equals, terminalId, tabName);
+    }
+
+    /**
+     * Like {@link #findOwnedTerminal} across all MCP owners. For the user's own navigation (the chat's
+     * tool-call popup), never for tools: tools must stay inside their owner.
+     */
+    public @Nullable AgentTerminal findTerminalOfAnyOwner(
+        @Nullable String terminalId,
+        @Nullable String tabName
+    ) {
+        return findTerminal(owner -> true, terminalId, tabName);
+    }
+
+    private @Nullable AgentTerminal findTerminal(
+        @NotNull Predicate<String> ownerMatches,
+        @Nullable String terminalId,
+        @Nullable String tabName
+    ) {
         OpenTerminalSnapshot snapshot = snapshotOpenTerminals();
         synchronized (this) {
             pruneClosedTerminals(snapshot);
             if (terminalId != null) {
                 for (TerminalRef ref : trackedTerminals) {
-                    if (ref.ownerId().equals(ownerId) && ref.terminalId().equals(terminalId)) {
+                    if (ownerMatches.test(ref.ownerId()) && ref.terminalId().equals(terminalId)) {
                         if (tabName != null
                             && !terminalTabNameMatches(tabName, ref.content().getDisplayName())) {
                             return null;
@@ -152,7 +172,7 @@ public final class AgentTabTracker implements Disposable {
 
             for (int i = trackedTerminals.size() - 1; i >= 0; i--) {
                 TerminalRef ref = trackedTerminals.get(i);
-                if (!ref.ownerId().equals(ownerId)) continue;
+                if (!ownerMatches.test(ref.ownerId())) continue;
                 if (tabName == null
                     || terminalTabNameMatches(tabName, ref.content().getDisplayName())) {
                     return view(ref);
