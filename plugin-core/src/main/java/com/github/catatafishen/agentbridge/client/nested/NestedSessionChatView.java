@@ -2,7 +2,6 @@ package com.github.catatafishen.agentbridge.client.nested;
 
 import com.github.catatafishen.agentbridge.bridge.MessageFormatter;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
-import com.github.catatafishen.agentbridge.session.TurnUsageTracker;
 import com.github.catatafishen.agentbridge.ui.ChatPanelApi;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -32,10 +31,6 @@ public final class NestedSessionChatView implements NestedSessionRunner.Listener
      * the thread the agent streams on.
      */
     private volatile boolean streamedText;
-    /**
-     * The context figures, merged by the rules of the chat input's gauge. Written by the thread the agent streams on.
-     */
-    private final TurnUsageTracker usage = new TurnUsageTracker();
 
     public NestedSessionChatView(@NotNull ChatPanelApi panel) {
         this.panel = panel;
@@ -83,18 +78,13 @@ public final class NestedSessionChatView implements NestedSessionRunner.Listener
             update.autoDenied(), update.denialReason(), update.arguments());
     }
 
+    /**
+     * Shows the session's context fill in the entry's header. {@link NestedSessionRunner} already applies the rules of
+     * the chat input's gauge: a turn's usage arrives only with both figures, and a usage_update always replaces them.
+     */
     @Override
-    public void onUsage(@NotNull SessionUpdate update) {
-        // The same rules as the chat input's gauge (PromptOrchestrator): a turn's usage counts only with both context
-        // figures, a usage_update always replaces them.
-        boolean changed = false;
-        if (update instanceof SessionUpdate.TurnUsage turn) {
-            changed = usage.add(turn);
-        } else if (update instanceof SessionUpdate.SessionUsage session) {
-            usage.add(session);
-            changed = true;
-        }
-        if (changed) panel.updateSubAgentContext(entryId, usage.contextUsed(), usage.contextSize());
+    public void onContextUsage(long used, long size) {
+        panel.updateSubAgentContext(entryId, used, size);
     }
 
     /**

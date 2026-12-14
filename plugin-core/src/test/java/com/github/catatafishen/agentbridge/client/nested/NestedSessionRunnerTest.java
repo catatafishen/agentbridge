@@ -289,15 +289,49 @@ class NestedSessionRunnerTest {
     }
 
     @Test
-    void aRunnerForwardsUsageToTheListener() {
+    void aUsageUpdateReachesTheListenerAsAContextSnapshot() {
+        List<String> seen = contextSnapshots(new SessionUpdate.SessionUsage(7L, 100L, null, null));
+
+        assertEquals(List.of("7/100"), seen);
+    }
+
+    @Test
+    void aTurnsUsageWithBothContextFiguresReachesTheListener() {
+        List<String> seen = contextSnapshots(new SessionUpdate.TurnUsage(1200, 300, null, 40_000L, 1_000_000L));
+
+        assertEquals(List.of("40000/1000000"), seen);
+    }
+
+    @Test
+    void aTurnsUsageWithoutAWindowIsNotPassedOnButStillCounts() {
+        // A fraction needs both figures; the chat input's gauge ignores such a turn too. The reply still reports it.
         FakeClient client = new FakeClient((req, out) -> {
             out.accept(chunk("ok"));
-            out.accept(new SessionUpdate.SessionUsage(7L, 100L, null, null));
+            out.accept(new SessionUpdate.TurnUsage(1200, 300, null, 40_000L, null));
             return new PromptResponse("end_turn", null);
         });
-        List<SessionUpdate> seen = new ArrayList<>();
+        List<String> seen = new ArrayList<>();
 
-        runner.run(client, request("x", 5), new NestedSessionRunner.Listener() {
+        var result = runner.run(client, request("x", 5), contextListener(seen));
+
+        assertEquals(List.of(), seen);
+        assertNotNull(result.usage());
+        assertEquals(40_000L, result.usage().contextUsed());
+    }
+
+    private List<String> contextSnapshots(SessionUpdate usage) {
+        FakeClient client = new FakeClient((req, out) -> {
+            out.accept(chunk("ok"));
+            out.accept(usage);
+            return new PromptResponse("end_turn", null);
+        });
+        List<String> seen = new ArrayList<>();
+        runner.run(client, request("x", 5), contextListener(seen));
+        return seen;
+    }
+
+    private static NestedSessionRunner.Listener contextListener(List<String> seen) {
+        return new NestedSessionRunner.Listener() {
             @Override
             public void onText(@NotNull String text, @Nullable String messageId) {
                 // Not under test.
@@ -314,12 +348,10 @@ class NestedSessionRunnerTest {
             }
 
             @Override
-            public void onUsage(@NotNull SessionUpdate update) {
-                seen.add(update);
+            public void onContextUsage(long used, long size) {
+                seen.add(used + "/" + size);
             }
-        });
-
-        assertEquals(List.of(new SessionUpdate.SessionUsage(7L, 100L, null, null)), seen);
+        };
     }
 
     private interface Turn {

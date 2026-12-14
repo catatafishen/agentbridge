@@ -1131,7 +1131,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
 
             // Top gap between chip row and the thinking bubble; collapses with the panel
             // when hidden because BoxLayout skips invisible components entirely.
-            contentWrapper.border = JBUI.Borders.emptyTop(JBUI.scale(4))
+            contentWrapper.border = JBUI.Borders.emptyTop(4)
             turn.chipStrip.setThinkingBubble(contentWrapper)
             // The chip always mounts (the user keeps seeing that the agent is thinking);
             // the display toggle only controls whether the bubble auto-expands while
@@ -1352,19 +1352,21 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         contentBox.add(subChipStrip)
 
         val statusLabel = if (nested) JBLabel(NestedState.RUNNING.icon).apply {
+            name = NESTED_STATUS_NAME
             toolTipText = NestedState.RUNNING.description
         } else null
         // Same icon and tooltip as the chat input's gauge; grey and "no usage reported yet" until figures arrive.
         val gaugeLabel = if (nested) JBLabel(ContextGaugeIcon(null)).apply {
+            name = NESTED_GAUGE_NAME
             toolTipText = ContextGauge.tooltip(null, null)
-            border = JBUI.Borders.emptyRight(JBUI.scale(6))
+            border = JBUI.Borders.emptyRight(6)
         } else null
         val sectionWrapper = if (statusLabel != null && gaugeLabel != null) {
             createNestedFrame(accent, label, statusLabel, gaugeLabel, contentBox)
         } else {
             JPanel(BorderLayout()).apply {
                 isOpaque = false
-                border = JBUI.Borders.empty(JBUI.scale(4), JBUI.scale(12), JBUI.scale(4), 0)
+                border = JBUI.Borders.empty(4, 12, 4, 0)
                 alignmentX = Component.LEFT_ALIGNMENT
                 add(contentBox, BorderLayout.CENTER)
             }
@@ -1405,21 +1407,21 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         }
         val header = JPanel(BorderLayout()).apply {
             isOpaque = false
-            border = JBUI.Borders.emptyBottom(JBUI.scale(6))
+            border = JBUI.Borders.emptyBottom(6)
             add(title, BorderLayout.WEST)
             add(indicators, BorderLayout.EAST)
         }
         val frame = RoundedPanel(
             NativeChatColors.nestedFrameBg(accent), NativeChatColors.nestedFrameBorder(accent), JBUI.scale(12)
         ).apply {
-            border = JBUI.Borders.empty(JBUI.scale(8), JBUI.scale(10))
+            border = JBUI.Borders.empty(8, 10)
             alignmentX = Component.LEFT_ALIGNMENT
             add(header, BorderLayout.NORTH)
             add(content, BorderLayout.CENTER)
         }
         return JPanel(BorderLayout()).apply {
             isOpaque = false
-            border = JBUI.Borders.empty(JBUI.scale(4), JBUI.scale(12), JBUI.scale(4), 0)
+            border = JBUI.Borders.empty(4, 12, 4, 0)
             alignmentX = Component.LEFT_ALIGNMENT
             add(frame, BorderLayout.CENTER)
         }
@@ -1631,7 +1633,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         val (wrapper, pane, bubbleRow) = createMarkdownBubble(NativeChatColors.THINK_BG)
         trackAgentBubble(bubbleRow.bubble)
         bubbleRow.addHoverButton(AllIcons.Actions.Copy, "Copy") { copyToClipboard(pane.getRawText()) }
-        wrapper.border = JBUI.Borders.emptyTop(JBUI.scale(4))
+        wrapper.border = JBUI.Borders.emptyTop(4)
         strip.setThinkingBubble(wrapper)
         strip.addThinkingChip(ThinkingChipComponent(active = false) {
             strip.toggleThinkingBubble()
@@ -2836,6 +2838,12 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         private val LOG = Logger.getInstance(NativeChatPanel::class.java)
         private const val BUTTON_LABEL_MAX_CHARS = 40
         private const val ROW_SPACING = 8
+
+        /** Component name of the state icon in a nested session's header, so it can be told apart from the gauge. */
+        const val NESTED_STATUS_NAME = "agentbridge.nestedSession.status"
+
+        /** Component name of the context gauge in a nested session's header. */
+        const val NESTED_GAUGE_NAME = "agentbridge.nestedSession.contextGauge"
 
         /**
          * Project-level preference key controlling whether thinking (reasoning) content

@@ -209,7 +209,7 @@ public final class RunNestedSessionTool extends InfrastructureTool {
     /**
      * Wraps {@code view} so that the session's context figures also reach {@link ContextUsageService} under the
      * session's key, which is how {@code get_context_usage} called from inside the session finds them. The figures
-     * are recorded whether or not a chat view exists.
+     * are recorded whether or not a chat view exists; when one does, they also drive the gauge in its header.
      */
     private @NotNull NestedSessionRunner.Listener withContextUsage(@Nullable String sessionKey,
                                                                    @Nullable NestedSessionChatView view) {
@@ -234,6 +234,7 @@ public final class RunNestedSessionTool extends InfrastructureTool {
                 if (sessionKey != null) {
                     ContextUsageService.getInstance(project).updateNested(sessionKey, used, size);
                 }
+                if (view != null) view.onContextUsage(used, size);
             }
         };
     }

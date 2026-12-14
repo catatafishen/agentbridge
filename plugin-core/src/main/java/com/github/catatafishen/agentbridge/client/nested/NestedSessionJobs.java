@@ -267,10 +267,5 @@ public final class NestedSessionJobs {
         public void onContextUsage(long used, long size) {
             if (delegate != null) delegate.onContextUsage(used, size);
         }
-
-        @Override
-        public void onUsage(@NotNull SessionUpdate update) {
-            if (delegate != null) delegate.onUsage(update);
-        }
     }
 }

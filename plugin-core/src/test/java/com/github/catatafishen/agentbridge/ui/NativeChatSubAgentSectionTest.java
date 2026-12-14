@@ -294,9 +294,41 @@ public class NativeChatSubAgentSectionTest extends BasePlatformTestCase {
         assertTrue(rawTexts(panel).stream().anyMatch(t -> t.contains("Completed")));
     }
 
+    public void testTheHeaderHasAContextGaugeApartFromTheStatus() {
+        NativeChatPanel panel = panelWithNestedSession();
+
+        assertNotSame(statusLabel(panel), gaugeLabel(panel));
+        assertEquals(ContextGauge.INSTANCE.tooltip(null, null), gaugeLabel(panel).getToolTipText());
+    }
+
+    public void testTheGaugeShowsTheContextFiguresItIsGiven() {
+        NativeChatPanel panel = panelWithNestedSession();
+        javax.swing.Icon empty = gaugeLabel(panel).getIcon();
+
+        panel.updateSubAgentContext(NESTED_ID, 50_000L, 200_000L);
+
+        assertEquals(ContextGauge.INSTANCE.tooltip(50_000L, 200_000L), gaugeLabel(panel).getToolTipText());
+        assertNotSame(empty, gaugeLabel(panel).getIcon());
+        assertEquals("the state is left alone", "Running", statusTooltip(panel));
+    }
+
+    public void testAnOrdinarySubAgentHasNoGauge() {
+        NativeChatPanel panel = panelWithSubAgent();
+
+        panel.updateSubAgentContext("sa1", 50_000L, 200_000L);
+
+        assertNull(findLabel(panel.getComponent(), NativeChatPanel.NESTED_GAUGE_NAME));
+    }
+
     private static javax.swing.JLabel statusLabel(NativeChatPanel panel) {
-        javax.swing.JLabel found = findStatusLabel(panel.getComponent());
+        javax.swing.JLabel found = findLabel(panel.getComponent(), NativeChatPanel.NESTED_STATUS_NAME);
         assertNotNull("the nested session's header has a status", found);
+        return found;
+    }
+
+    private static javax.swing.JLabel gaugeLabel(NativeChatPanel panel) {
+        javax.swing.JLabel found = findLabel(panel.getComponent(), NativeChatPanel.NESTED_GAUGE_NAME);
+        assertNotNull("the nested session's header has a context gauge", found);
         return found;
     }
 
@@ -308,15 +340,17 @@ public class NativeChatSubAgentSectionTest extends BasePlatformTestCase {
         return text == null || text.isEmpty();
     }
 
-    /** The status is the label of the header that has a tooltip and no text: its icon carries the meaning. */
-    private static javax.swing.JLabel findStatusLabel(Component c) {
-        if (c instanceof javax.swing.JLabel label && label.getIcon() != null && isBlank(label.getText())
-            && label.getToolTipText() != null) {
+    /**
+     * The header's status and gauge are both icons with a tooltip and no text, so they are found by name: the gauge
+     * comes first in the header and would otherwise be taken for the status.
+     */
+    private static javax.swing.JLabel findLabel(Component c, String name) {
+        if (c instanceof javax.swing.JLabel label && name.equals(label.getName())) {
             return label;
         }
         if (c instanceof Container container) {
             for (Component child : container.getComponents()) {
-                javax.swing.JLabel found = findStatusLabel(child);
+                javax.swing.JLabel found = findLabel(child, name);
                 if (found != null) {
                     return found;
                 }
