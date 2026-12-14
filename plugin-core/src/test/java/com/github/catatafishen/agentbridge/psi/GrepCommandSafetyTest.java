@@ -30,8 +30,8 @@ class GrepCommandSafetyTest {
      * unknowable, although an absolute glob can only expand below its literal directory.
      */
     @Nested
-    @DisplayName("absolute globs")
-    class AbsoluteGlobs {
+    @DisplayName("globs and the working directory")
+    class GlobsAndWorkingDirectory {
 
         @Test
         @DisplayName("an absolute glob contributes its literal directory instead of making the paths unknown")
@@ -65,12 +65,87 @@ class GrepCommandSafetyTest {
         }
 
         @Test
-        @DisplayName("a relative glob has no root and still makes the paths unknown")
-        void relativeGlobHasNoRoot() {
-            assertNull(GrepCommandSafety.globRoot("logs/*.log"));
+        @DisplayName("a relative glob roots at its directory under the working directory")
+        void relativeGlobRootsUnderWorkingDirectory() {
+            assertEquals("logs", GrepCommandSafety.globRoot("logs/*.log"));
+            assertEquals("plugin-core/build/test-results/test",
+                GrepCommandSafety.globRoot("plugin-core/build/test-results/test/*.xml"));
+            assertEquals(".", GrepCommandSafety.globRoot("*.java"));
+        }
+
+        @Test
+        @DisplayName("a ~user glob cannot be placed")
+        void otherUsersHomeGlobHasNoRoot() {
+            assertNull(GrepCommandSafety.globRoot("~bob/*.log"));
+            assertNull(GrepCommandSafety.analyze("grep x ~bob/*.log").getFirst().paths());
+        }
+
+        /**
+         * Regression: {@code grep -l "<failure" plugin-core/build/test-results/test/*.xml} was rejected because
+         * every relative glob was treated as unknowable, although run_command always starts in the project base.
+         */
+        @Test
+        @DisplayName("relative globs contribute their directory when the command does not change directory")
+        void relativeGlobsAreKnownInTheStartingDirectory() {
+            GrepCommandSafety.GrepInvocation found = GrepCommandSafety.analyze(
+                "grep -l \"<failure\" plugin-core/build/test-results/test/*.xml | xargs -n1 basename").getFirst();
+
+            assertEquals(List.of(), found.paths());
+            assertEquals(List.of("plugin-core/build/test-results/test"), found.globRoots());
+        }
+
+        @ParameterizedTest
+        @DisplayName("after a possible directory change, relative operands cannot be placed")
+        @ValueSource(strings = {
+            "cd src && grep x *.java",
+            "cd src; grep x Main.java",
+            "pushd src && grep x Main.java",
+            "(cd src && grep x Main.java)",
+        })
+        void directoryChangeMakesRelativeOperandsUnknown(String command) {
+            assertNull(GrepCommandSafety.analyze(command).getFirst().paths());
+        }
+
+        @ParameterizedTest
+        @DisplayName("a grep behind env with a directory flag is not an invocation, so it is never exempted")
+        @ValueSource(strings = {"env -C src grep x Main.java", "env --chdir=src grep x Main.java"})
+        void envChdirIsNotAnInvocation(String command) {
+            assertTrue(GrepCommandSafety.analyze(command).isEmpty());
+        }
+
+        @Test
+        @DisplayName("a substitution inherits the outer directory change")
+        void substitutionInheritsDirectoryChange() {
+            List<GrepCommandSafety.GrepInvocation> found =
+                GrepCommandSafety.analyze("cd src && n=$(grep -c x Main.java)");
+
+            assertNull(found.getLast().paths());
+        }
+
+        @Test
+        @DisplayName("a directory change inside a substitution makes its own operands unknown")
+        void directoryChangeInsideSubstitution() {
+            List<GrepCommandSafety.GrepInvocation> found =
+                GrepCommandSafety.analyze("echo $(cd src && grep -c x Main.java)");
+
+            assertNull(found.getLast().paths());
+        }
+
+        @Test
+        @DisplayName("absolute operands stay known after a directory change")
+        void absoluteOperandsSurviveDirectoryChange() {
             GrepCommandSafety.GrepInvocation found =
-                GrepCommandSafety.analyze("grep x /tmp/*.log logs/*.log").getFirst();
-            assertNull(found.paths());
+                GrepCommandSafety.analyze("cd /tmp && grep x /var/log/a.log /var/log/*.gz").getFirst();
+
+            assertEquals(List.of("/var/log/a.log"), found.paths());
+            assertEquals(List.of("/var/log"), found.globRoots());
+        }
+
+        @ParameterizedTest
+        @DisplayName("words that merely contain cd are not directory changes")
+        @ValueSource(strings = {"grep abcd file.log", "grep x cdrom.log", "abcd && grep x a.log", "grep x src/cd/a.log"})
+        void cdInsideWordsIsNotADirectoryChange(String command) {
+            assertFalse(GrepCommandSafety.changesDirectory(command));
         }
 
         @Test
@@ -319,9 +394,11 @@ class GrepCommandSafetyTest {
         }
 
         @Test
-        @DisplayName("a glob operand yields null — the shell expands it before grep runs")
-        void globOperandYieldsNull() {
-            assertNull(GrepCommandSafety.analyze("grep PATTERN *.java").getFirst().paths());
+        @DisplayName("a glob operand yields its directory instead of a path; the caller checks the directory")
+        void globOperandYieldsItsDirectory() {
+            GrepCommandSafety.GrepInvocation found = GrepCommandSafety.analyze("grep PATTERN *.java").getFirst();
+            assertEquals(List.of(), found.paths());
+            assertEquals(List.of("."), found.globRoots());
         }
 
         @Test

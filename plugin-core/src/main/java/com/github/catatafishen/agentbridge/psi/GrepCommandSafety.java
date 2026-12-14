@@ -82,13 +82,13 @@ public final class GrepCommandSafety {
      * A single {@code grep}/{@code rg} invocation found in a command.
      *
      * @param readsPipedStdin whether the previous command pipes its stdout into this one
-     * @param paths           explicit file/directory operands, or {@code null} when a relative
-     *                        operand contains a glob — the shell expands it against its working
-     *                        directory before grep runs, so the real targets cannot be known here
-     *                        and the invocation must be treated as unsafe rather than guessed at
-     * @param globRoots       for each absolute glob operand, the literal directory it expands
-     *                        under: {@code /var/log/idea.[0-9]*.log} can only match files below
-     *                        {@code /var/log}
+     * @param paths           explicit file/directory operands, relative ones to the caller's working
+     *                        directory; or {@code null} when an operand cannot be placed (a relative
+     *                        operand after the command may have changed directory, or a {@code ~user}
+     *                        glob), so the invocation must be treated as unsafe rather than guessed at
+     * @param globRoots       for each glob operand, the literal directory it expands under:
+     *                        {@code /var/log/idea.[0-9]*.log} can only match files below
+     *                        {@code /var/log}, and {@code build/*.xml} only below {@code build}
      */
     public record GrepInvocation(boolean readsPipedStdin, @Nullable List<String> paths,
                                  @NotNull List<String> globRoots) {
@@ -109,18 +109,43 @@ public final class GrepCommandSafety {
      * {@link #hidesCommands(String)} before treating the list as complete.
      */
     public static @NotNull List<GrepInvocation> analyze(@NotNull String command) {
+        return analyze(command, !changesDirectory(command));
+    }
+
+    /**
+     * @param cwdKnown whether every grep in {@code command} runs in the caller's working directory, so relative
+     *                 operands can be resolved against it; false once anything in the command may change directory
+     */
+    private static @NotNull List<GrepInvocation> analyze(@NotNull String command, boolean cwdKnown) {
         List<GrepInvocation> invocations = new ArrayList<>();
         for (CommandSegment segment : splitIntoSegments(tokenizeQuoteAware(command))) {
             int grepIndex = indexOfGrep(segment.tokens());
             if (grepIndex < 0) continue;
-            PathArgs args = collectPathArgs(segment.tokens(), grepIndex + 1);
+            PathArgs args = collectPathArgs(segment.tokens(), grepIndex + 1, cwdKnown);
             invocations.add(new GrepInvocation(segment.fedByPipe(), args.paths(), args.globRoots()));
         }
-        // A $(...) still runs, but the tokenizer sees it as part of a word.
+        // A $(...) still runs, but the tokenizer sees it as part of a word. It inherits the outer
+        // working directory, and may change its own.
         for (String inner : commandSubstitutions(command)) {
-            invocations.addAll(analyze(inner));
+            invocations.addAll(analyze(inner, cwdKnown && !changesDirectory(inner)));
         }
         return invocations;
+    }
+
+    /**
+     * {@code cd}, {@code pushd} and {@code popd} as command words. ({@code env -C dir grep} needs no entry: a
+     * grep behind an {@code env} with flags is not recognised as an invocation, so it is never exempted.)
+     */
+    private static final Pattern CHANGES_DIRECTORY = Pattern.compile(
+        "(?:^|[\\s;&|(])(?:cd|pushd|popd)(?=[\\s;&|)]|$)");
+
+    /**
+     * Whether {@code command} may change the working directory before a grep in it runs. Matching is textual,
+     * so a {@code cd} inside quoted prose also counts: that only makes relative operands unknown, never
+     * wrongly known.
+     */
+    static boolean changesDirectory(@NotNull String command) {
+        return CHANGES_DIRECTORY.matcher(command).find();
     }
 
     /**
@@ -372,10 +397,11 @@ public final class GrepCommandSafety {
     }
 
     /**
-     * Collects the path operands that follow a grep invocation. Absolute glob operands contribute
-     * their {@link #globRoot literal directory}; a relative glob makes the paths {@code null}.
+     * Collects the path operands that follow a grep invocation. Glob operands contribute their
+     * {@link #globRoot literal directory}. When the working directory is not known, any relative
+     * operand makes the paths {@code null}: it cannot be placed.
      */
-    private static @NotNull PathArgs collectPathArgs(List<Token> tokens, int from) {
+    private static @NotNull PathArgs collectPathArgs(List<Token> tokens, int from, boolean cwdKnown) {
         Operands operands = stripFlags(tokens, from);
         List<String> paths = new ArrayList<>();
         List<String> globRoots = new ArrayList<>();
@@ -383,9 +409,12 @@ public final class GrepCommandSafety {
         for (String operand : operands.values()) {
             if (!patternConsumed) {
                 patternConsumed = true;
-            } else if (containsGlob(operand)) {
-                String root = globRoot(operand);
-                if (root == null) return new PathArgs(null, List.of());
+                continue;
+            }
+            boolean placeable = cwdKnown || isAbsolute(operand);
+            String root = containsGlob(operand) ? globRoot(operand) : null;
+            if (!placeable || (containsGlob(operand) && root == null)) return new PathArgs(null, List.of());
+            if (root != null) {
                 globRoots.add(root);
             } else {
                 paths.add(operand);
@@ -395,16 +424,25 @@ public final class GrepCommandSafety {
     }
 
     /**
-     * Returns the literal directory an absolute glob operand expands under — the text before the
-     * first glob character, cut back to the last {@code /} — or {@code null} for a relative glob,
-     * which expands against the shell's working directory and so cannot be placed. Glob characters
-     * never match {@code /} across that prefix, so every match lies below the returned directory.
+     * Absolute, or under the user's home ({@code ~}, {@code ~/...}), which the caller expands.
+     */
+    private static boolean isAbsolute(@NotNull String operand) {
+        return operand.startsWith("/") || operand.startsWith("~/") || operand.equals("~");
+    }
+
+    /**
+     * Returns the literal directory a glob operand expands under: the text before the first glob
+     * character, cut back to the last {@code /}. Glob characters never match {@code /} across that
+     * prefix, so every match lies below the returned directory. A relative glob returns a directory
+     * relative to the working directory ({@code .} for the directory itself); {@code ~user/...}
+     * returns {@code null}, because whose home it names is not known here.
      */
     static @Nullable String globRoot(@NotNull String operand) {
-        if (!operand.startsWith("/") && !operand.startsWith("~/")) return null;
+        if (operand.startsWith("~") && !operand.startsWith("~/")) return null;
         int firstGlob = firstGlobIndex(operand);
         int lastSlash = operand.lastIndexOf('/', firstGlob);
-        return lastSlash <= 0 ? "/" : operand.substring(0, lastSlash);
+        if (operand.startsWith("/")) return lastSlash <= 0 ? "/" : operand.substring(0, lastSlash);
+        return lastSlash < 0 ? "." : operand.substring(0, lastSlash);
     }
 
     /**
