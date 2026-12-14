@@ -1068,8 +1068,9 @@ public final class ToolUtils {
         if (invocation.isPipeFilter()) return true;
 
         java.util.List<String> paths = invocation.paths();
-        // null = a relative glob operand the shell expands against its working directory, so the
-        // real targets are unknown here. No operand at all and nothing piped in searches the working
+        // null = an operand that cannot be placed: a relative one after the command may have changed
+        // directory, or a ~user glob. Relative operands otherwise resolve against the project base path,
+        // where run_command starts the shell. No operand at all and nothing piped in searches the working
         // directory (rg) or the terminal (grep). Neither can be proven safe.
         if (paths == null || (paths.isEmpty() && invocation.globRoots().isEmpty())) return false;
 
@@ -1083,9 +1084,10 @@ public final class ToolUtils {
     }
 
     /**
-     * An absolute glob can match anything below its literal directory, so that directory must neither contain a
-     * source root nor lie inside one. {@code /var/log/idea.*.log} passes; {@code ~/*} does not when the project
-     * lives under the home directory.
+     * A glob can match anything below its literal directory, so that directory must neither contain a source root
+     * nor lie inside one. {@code /var/log/idea.*.log} and {@code build/test-results/*.xml} pass; {@code ~/*} does
+     * not when the project lives under the home directory, nor does {@code *.java}, whose directory is the
+     * project base.
      */
     private static boolean isGlobRootClearOfSourceRoots(
         @NotNull String globRoot,
