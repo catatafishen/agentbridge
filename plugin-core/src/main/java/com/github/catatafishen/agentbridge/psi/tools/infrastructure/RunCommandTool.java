@@ -35,6 +35,11 @@ public final class RunCommandTool extends InfrastructureTool {
 
     private static final int DEFAULT_TIMEOUT_SECONDS = 60;
 
+    /**
+     * Starts the last line of every result: the ID of the run's Run tab.
+     */
+    public static final String RUN_ID_PREFIX = "run_id: ";
+
     public RunCommandTool(Project project) {
         super(project);
     }
@@ -54,7 +59,8 @@ public final class RunCommandTool extends InfrastructureTool {
         return "Run a shell command with paginated output. Prefer this over the built-in bash tool. " +
             "Search project source and test files with search_text or search_symbols, not grep or rg; " +
             "those commands are only allowed for piped output or explicit targets outside source roots. " +
-            "Returns stdout/stderr with exit code. Use offset parameter to paginate large output. " +
+            "Returns stdout/stderr with exit code, and a closing run_id line that identifies the command's Run tab. " +
+            "Use offset parameter to paginate large output. " +
             "Default timeout: " + DEFAULT_TIMEOUT_SECONDS + "s, capped at "
             + McpRequestDeadline.MAX_TIMEOUT_SECONDS
             + "s — for anything longer-running use run_in_terminal, which returns immediately, and "
@@ -148,7 +154,15 @@ public final class RunCommandTool extends InfrastructureTool {
         ProcessResult result = executeInRunPanel(cmd, tabTitle, timeoutSec);
 
         return McpRequestDeadline.prependNotice(McpRequestDeadline.clampNotice(requestedTimeout),
-            formatExecuteOutput(result, args, maxChars, offset, timeoutSec, shellName));
+            withRunId(formatExecuteOutput(result, args, maxChars, offset, timeoutSec, shellName), result.runId()));
+    }
+
+    /**
+     * Ends the result with the run's ID line, which the chat's tool-call popup reads to find this run's Run tab
+     * even when other tabs share its title.
+     */
+    static @NotNull String withRunId(@NotNull String output, @NotNull String runId) {
+        return output + "\n\n" + RUN_ID_PREFIX + runId;
     }
 
     @Override

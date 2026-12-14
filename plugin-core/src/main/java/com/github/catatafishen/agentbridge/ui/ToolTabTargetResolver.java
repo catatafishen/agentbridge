@@ -24,6 +24,9 @@ public final class ToolTabTargetResolver {
      */
     private static final Pattern TERMINAL_ID_LINE = Pattern.compile("^terminal_id: (\\S+)$", Pattern.MULTILINE);
 
+    private static final Pattern RUN_ID_LINE = Pattern.compile(
+        "^" + Pattern.quote(RunCommandTool.RUN_ID_PREFIX) + "(\\S+)$", Pattern.MULTILINE);
+
     private ToolTabTargetResolver() {
     }
 
@@ -42,10 +45,10 @@ public final class ToolTabTargetResolver {
         JsonObject args = parseObject(arguments);
         return switch (toolId) {
             case "run_in_terminal", "read_terminal_output", "write_terminal_input" -> terminal(args, result);
-            case "run_command" -> runCommand(args);
+            case "run_command" -> runCommand(args, result);
             case "read_run_output" -> {
                 String tabName = string(args, TAB_NAME);
-                yield tabName == null ? null : new ToolTabTarget.RunTab(tabName);
+                yield tabName == null ? null : new ToolTabTarget.RunTab(null, tabName);
             }
             default -> null;
         };
@@ -62,10 +65,23 @@ public final class ToolTabTargetResolver {
         return new ToolTabTarget.Terminal(terminalId, tabName);
     }
 
-    private static @Nullable ToolTabTarget runCommand(@Nullable JsonObject args) {
+    private static @Nullable ToolTabTarget runCommand(@Nullable JsonObject args, @Nullable String result) {
         String command = string(args, "command");
         if (command == null) return null;
-        return new ToolTabTarget.RunTab(RunCommandTool.runTabTitle(string(args, "title"), command));
+        return new ToolTabTarget.RunTab(
+            lastRunId(result), RunCommandTool.runTabTitle(string(args, "title"), command));
+    }
+
+    /**
+     * The tool writes the run ID as the result's last line; taking the last match keeps a command that prints a
+     * look-alike line from redirecting the link.
+     */
+    private static @Nullable String lastRunId(@Nullable String result) {
+        if (result == null) return null;
+        Matcher matcher = RUN_ID_LINE.matcher(result);
+        String runId = null;
+        while (matcher.find()) runId = matcher.group(1);
+        return runId;
     }
 
     private static @Nullable JsonObject parseObject(@Nullable String json) {

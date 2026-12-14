@@ -17,8 +17,9 @@ public sealed interface ToolTabTarget {
     }
 
     /**
-     * A tab in the Run tool window, identified by its display name.
+     * A tab in the Run tool window. {@code runId} is the ID {@code run_command} stored on the tab and wins over
+     * {@code tabName}, which other tabs may share; it is null for calls that do not report one.
      */
-    record RunTab(@NotNull String tabName) implements ToolTabTarget {
+    record RunTab(@Nullable String runId, @NotNull String tabName) implements ToolTabTarget {
     }
 }

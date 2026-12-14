@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.ui;
 
 import com.github.catatafishen.agentbridge.psi.ToolWindowFollowPolicy;
+import com.github.catatafishen.agentbridge.psi.tools.RunPanelExecutor;
 import com.github.catatafishen.agentbridge.services.AgentTabTracker;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
@@ -42,7 +43,7 @@ public final class ToolTabNavigator {
         ApplicationManager.getApplication().assertIsDispatchThread();
         Content content = switch (target) {
             case ToolTabTarget.Terminal terminal -> findTerminal(project, terminal);
-            case ToolTabTarget.RunTab run -> lastRunTabNamed(project, run.tabName());
+            case ToolTabTarget.RunTab run -> findRunTab(project, run);
         };
         return content == null ? null : new FoundTab(toolWindowId(target), content);
     }
@@ -104,14 +105,24 @@ public final class ToolTabNavigator {
     }
 
     /**
-     * The most recent Run tab named {@code tabName}: a command run twice with the same title has two.
+     * The tab carrying the run's ID. Otherwise the most recent tab with the run's title, which is right unless the
+     * title was used again since; when the run has an ID, tabs tagged with another run's ID are skipped, so a
+     * closed run never resolves to a later run of the same command.
      */
-    private static @Nullable Content lastRunTabNamed(@NotNull Project project, @NotNull String tabName) {
+    private static @Nullable Content findRunTab(@NotNull Project project, @NotNull ToolTabTarget.RunTab target) {
         ToolWindow toolWindow = ToolWindowManager.getInstance(project).getToolWindow(ToolWindowId.RUN);
         if (toolWindow == null) return null;
+        return pickRunTab(toolWindow.getContentManager().getContents(), target);
+    }
+
+    static @Nullable Content pickRunTab(@NotNull Content[] contents, @NotNull ToolTabTarget.RunTab target) {
+        String runId = target.runId();
         Content match = null;
-        for (Content content : toolWindow.getContentManager().getContents()) {
-            if (tabName.equals(content.getDisplayName())) {
+        for (Content content : contents) {
+            String tabRunId = content.getUserData(RunPanelExecutor.RUN_ID_KEY);
+            if (runId != null && runId.equals(tabRunId)) return content;
+            boolean otherRun = runId != null && tabRunId != null;
+            if (!otherRun && target.tabName().equals(content.getDisplayName())) {
                 match = content;
             }
         }

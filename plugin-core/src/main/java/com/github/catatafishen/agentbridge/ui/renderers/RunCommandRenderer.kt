@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.ui.renderers
 
+import com.github.catatafishen.agentbridge.psi.tools.infrastructure.RunCommandTool
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.UIUtil
 import java.awt.Font
@@ -15,6 +16,9 @@ object RunCommandRenderer : ToolResultRenderer {
     private val FAIL_HEADER = Regex("""^Command failed\s*\(exit code (\d+)\)""")
     private val TIMEOUT_HEADER = Regex("""^Command timed out after (\d+) seconds""")
     private val PAGINATION_NOTE = Regex("""\(showing last \d+ chars.*\)""")
+
+    /** The run's tab ID: for the agent and the popup's tab link, not for reading. */
+    private val RUN_ID_LINE = Regex("^" + Regex.escape(RunCommandTool.RUN_ID_PREFIX) + """\S+$""")
 
     override fun render(output: String): JComponent? {
         val lines = output.trimEnd().lines()
@@ -60,6 +64,7 @@ object RunCommandRenderer : ToolResultRenderer {
         panel.add(headerRow)
 
         val body = lines.drop(1)
+            .dropLastWhile { it.isBlank() || RUN_ID_LINE.matches(it) }
             .filterNot { PAGINATION_NOTE.containsMatchIn(it) }
             .joinToString("\n")
             .trim()

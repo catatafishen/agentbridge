@@ -59,15 +59,33 @@ class ToolTabTargetResolverTest {
     @DisplayName("run_command targets the Run tab named by its title")
     void runCommandWithTitle() {
         assertEquals(
-            new ToolTabTarget.RunTab("Unit tests"),
+            new ToolTabTarget.RunTab(null, "Unit tests"),
             ToolTabTargetResolver.resolve("run_command", "{\"command\":\"gradle test\",\"title\":\"Unit tests\"}", null));
+    }
+
+    @Test
+    @DisplayName("run_command takes the run_id from the last line of its result")
+    void runCommandRunIdFromResult() {
+        String result = "Command succeeded [bash]\n\nBUILD SUCCESSFUL\n\nrun_id: 1a2b3c4d";
+        assertEquals(
+            new ToolTabTarget.RunTab("1a2b3c4d", "Unit tests"),
+            ToolTabTargetResolver.resolve("run_command", "{\"command\":\"gradle test\",\"title\":\"Unit tests\"}", result));
+    }
+
+    @Test
+    @DisplayName("a run_id line printed by the command itself does not override the tool's own")
+    void commandOutputCannotSpoofRunId() {
+        String result = "Command succeeded [bash]\n\nrun_id: spoofed\n\nrun_id: 1a2b3c4d";
+        assertEquals(
+            new ToolTabTarget.RunTab("1a2b3c4d", "Command: cat ids.txt"),
+            ToolTabTargetResolver.resolve("run_command", "{\"command\":\"cat ids.txt\"}", result));
     }
 
     @Test
     @DisplayName("run_command without a title targets the tab named after the command")
     void runCommandWithoutTitle() {
         assertEquals(
-            new ToolTabTarget.RunTab("Command: gradle test"),
+            new ToolTabTarget.RunTab(null, "Command: gradle test"),
             ToolTabTargetResolver.resolve("run_command", "{\"command\":\"gradle test\"}", null));
     }
 
@@ -76,7 +94,7 @@ class ToolTabTargetResolverTest {
     void runCommandBlankTitleLongCommand() {
         String command = "echo 0123456789012345678901234567890123456789";
         assertEquals(
-            new ToolTabTarget.RunTab("Command: " + command.substring(0, 37) + "..."),
+            new ToolTabTarget.RunTab(null, "Command: " + command.substring(0, 37) + "..."),
             ToolTabTargetResolver.resolve("run_command",
                 "{\"command\":\"" + command + "\",\"title\":\" \"}", null));
     }
@@ -91,7 +109,7 @@ class ToolTabTargetResolverTest {
     @DisplayName("read_run_output targets the Run tab it read")
     void readRunOutput() {
         assertEquals(
-            new ToolTabTarget.RunTab("Unit tests"),
+            new ToolTabTarget.RunTab(null, "Unit tests"),
             ToolTabTargetResolver.resolve("read_run_output", "{\"tab_name\":\"Unit tests\"}", null));
     }
 
