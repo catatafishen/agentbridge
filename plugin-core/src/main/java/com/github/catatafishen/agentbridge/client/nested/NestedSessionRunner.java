@@ -103,14 +103,6 @@ public final class NestedSessionRunner {
         default void onContextUsage(long used, long size) {
             // Not every listener cares about the context window.
         }
-
-        /**
-         * The session reported its usage: {@link SessionUpdate.TurnUsage} or {@link SessionUpdate.SessionUsage}.
-         * Optional, so a listener that does not show usage need not handle it.
-         */
-        default void onUsage(@NotNull SessionUpdate update) {
-            // Not shown by default.
-        }
     }
 
     private final Executor executor;
@@ -206,20 +198,14 @@ public final class NestedSessionRunner {
             case SessionUpdate.ToolCall call when listener != null -> listener.onToolCall(call);
             case SessionUpdate.ToolCallUpdate toolUpdate when listener != null -> listener.onToolCallUpdate(toolUpdate);
             case SessionUpdate.SessionUsage usage -> {
-                text.record(usage);
-                if (listener != null) {
-                    listener.onContextUsage(usage.used(), usage.size());
-                    listener.onUsage(usage);
-                }
+                text.note(usage);
+                if (listener != null) listener.onContextUsage(usage.used(), usage.size());
             }
             case SessionUpdate.TurnUsage usage -> {
-                text.record(usage);
-                if (listener != null) {
-                    // Only a turn that knows both figures says anything about the window.
-                    if (usage.contextUsed() != null && usage.contextSize() != null) {
-                        listener.onContextUsage(usage.contextUsed(), usage.contextSize());
-                    }
-                    listener.onUsage(usage);
+                text.note(usage);
+                // Only a turn that knows both figures says anything about the window.
+                if (listener != null && usage.contextUsed() != null && usage.contextSize() != null) {
+                    listener.onContextUsage(usage.contextUsed(), usage.contextSize());
                 }
             }
             default -> {
@@ -244,7 +230,11 @@ public final class NestedSessionRunner {
             text.append(part);
         }
 
-        synchronized void record(@NotNull SessionUpdate.TurnUsage turn) {
+        /**
+         * A {@link SessionUpdate.TurnUsage} arrives once, when the turn ends, and its token counts already sum every
+         * request of the turn, so they replace what was recorded rather than add to it.
+         */
+        synchronized void note(@NotNull SessionUpdate.TurnUsage turn) {
             inputTokens = turn.inputTokens();
             outputTokens = turn.outputTokens();
             if (turn.costUsd() != null) costUsd = turn.costUsd();
@@ -252,7 +242,7 @@ public final class NestedSessionRunner {
             if (turn.contextSize() != null) contextSize = turn.contextSize();
         }
 
-        synchronized void record(@NotNull SessionUpdate.SessionUsage session) {
+        synchronized void note(@NotNull SessionUpdate.SessionUsage session) {
             contextUsed = session.used();
             if (session.size() > 0) contextSize = session.size();
             if (session.costUsd() != null) costUsd = session.costUsd();
