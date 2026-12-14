@@ -173,6 +173,7 @@ public final class RunInTerminalTool extends TerminalTool {
             var result = getOrCreateTerminalWidget(request.ownerId(), managerClass, manager,
                 request.terminalId(), request.tabName(), request.newTab(), request.shell(), request.command());
             sendTerminalCommand(result.widget(), request.sendText());
+            followTerminal(result.content());
 
             return new Sent(
                 "Command sent to " + (result.reused() ? "reused" : "new")

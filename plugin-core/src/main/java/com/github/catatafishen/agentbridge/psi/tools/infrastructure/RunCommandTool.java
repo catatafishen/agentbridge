@@ -135,7 +135,7 @@ public final class RunCommandTool extends InfrastructureTool {
         String timeoutError = McpRequestDeadline.rejectNonPositive(requestedTimeout);
         if (timeoutError != null) return timeoutError;
         int timeoutSec = McpRequestDeadline.clamp(requestedTimeout);
-        String tabTitle = title != null ? title : "Command: " + truncateForTitle(command);
+        String tabTitle = runTabTitle(title, command);
         String shellOverride = args.has(PARAM_SHELL) ? args.get(PARAM_SHELL).getAsString() : null;
         // Treat a blank shell override (e.g. from JSON templating) the same as "not provided"
         if (shellOverride != null && shellOverride.isBlank()) shellOverride = null;
@@ -160,6 +160,14 @@ public final class RunCommandTool extends InfrastructureTool {
         return args.has(PARAM_SAVE_DOCUMENTS)
             && !args.get(PARAM_SAVE_DOCUMENTS).isJsonNull()
             && args.get(PARAM_SAVE_DOCUMENTS).getAsBoolean();
+    }
+
+    /**
+     * The display name of the Run tab a command runs in: the caller's {@code title}, else (also when blank)
+     * the command itself, shortened. The chat's tool-call popup uses it to find that tab again.
+     */
+    public static @NotNull String runTabTitle(@Nullable String title, @NotNull String command) {
+        return title != null && !title.isBlank() ? title : "Command: " + truncateForTitle(command);
     }
 
     private static String truncateForTitle(String command) {

@@ -2,11 +2,14 @@ package com.github.catatafishen.agentbridge.psi.tools.terminal;
 
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.PsiBridgeService;
+import com.github.catatafishen.agentbridge.psi.ToolLayerSettings;
 import com.github.catatafishen.agentbridge.psi.ToolUtils;
+import com.github.catatafishen.agentbridge.psi.ToolWindowFollowPolicy;
 import com.github.catatafishen.agentbridge.psi.tools.Tool;
 import com.github.catatafishen.agentbridge.services.AgentTabTracker;
 import com.github.catatafishen.agentbridge.services.McpCallContext;
 import com.github.catatafishen.agentbridge.services.ToolRegistry;
+import com.github.catatafishen.agentbridge.ui.ToolTabNavigator;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
@@ -85,6 +88,7 @@ public abstract class TerminalTool extends Tool {
 
     protected record TerminalWidgetResult(
         Object widget,
+        Content content,
         String terminalId,
         String tabName,
         boolean reused
@@ -115,7 +119,7 @@ public abstract class TerminalTool extends Tool {
                 LOG.info("Reusing owned terminal " + reusable.terminalId()
                     + " ('" + reusable.displayName() + "')");
                 return new TerminalWidgetResult(
-                    widget, reusable.terminalId(), reusable.displayName(), true);
+                    widget, reusable.content(), reusable.terminalId(), reusable.displayName(), true);
             }
             if (terminalId != null) {
                 throw new IllegalStateException(
@@ -158,7 +162,25 @@ public abstract class TerminalTool extends Tool {
 
         String createdTerminalId = tracker.trackTerminal(ownerId, content);
         String displayName = content.getDisplayName() != null ? content.getDisplayName() : title;
-        return new TerminalWidgetResult(widget, createdTerminalId, displayName, false);
+        return new TerminalWidgetResult(widget, content, createdTerminalId, displayName, false);
+    }
+
+    /**
+     * Follow Agent for terminals: brings the terminal a command was just sent to into view, whether it was
+     * created or reused. While the chat has focus the Terminal window is only shown, so the caret stays in the
+     * prompt, and while the user is typing there it is left alone. Must run on the EDT.
+     *
+     * <p>The command has already been sent when this runs, so a failure here is logged rather than thrown:
+     * it must not turn a running command into an error result.</p>
+     */
+    protected void followTerminal(@NotNull Content content) {
+        try {
+            ToolWindowFollowPolicy.Action action = ToolWindowFollowPolicy.decide(
+                project, ToolLayerSettings.getInstance(project).followsToolWindows());
+            ToolTabNavigator.reveal(project, TERMINAL_TOOL_WINDOW_ID, content, action);
+        } catch (RuntimeException e) {
+            LOG.warn("Could not bring terminal '" + content.getDisplayName() + "' into view", e);
+        }
     }
 
     /**

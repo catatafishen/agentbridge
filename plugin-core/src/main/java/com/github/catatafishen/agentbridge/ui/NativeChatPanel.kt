@@ -9,11 +9,7 @@ import com.github.catatafishen.agentbridge.client.acp.OpenCodeTaskOutput
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionChatView
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat
 import com.github.catatafishen.agentbridge.psi.review.EditApprovalDiffTabs
-import com.github.catatafishen.agentbridge.services.McpPauseService
-import com.github.catatafishen.agentbridge.services.ToolCallRecord
-import com.github.catatafishen.agentbridge.services.ToolCallTracker
-import com.github.catatafishen.agentbridge.services.ToolDefinition
-import com.github.catatafishen.agentbridge.services.ToolRegistry
+import com.github.catatafishen.agentbridge.services.*
 import com.github.catatafishen.agentbridge.session.BackgroundSubAgentNotes
 import com.github.catatafishen.agentbridge.session.SubAgentTextBreaks
 import com.github.catatafishen.agentbridge.settings.McpServerSettings
@@ -1274,7 +1270,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
 
         val resultPanel = when {
             !data.result.isNullOrBlank() ->
-                com.github.catatafishen.agentbridge.ui.renderers.ToolRenderers.codePanel(data.result!!)
+                ToolRenderers.codePanel(data.result!!)
 
             failed ->
                 JBLabel("No error output was captured.").apply { foreground = JBColor.RED }
@@ -1297,6 +1293,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
                     toolDescription = mcpDescription,
                     autoDenied = data.autoDenied,
                     denialReason = data.denialReason,
+                    tabTarget = ToolTabTargetResolver.resolve(data.rawToolName, data.arguments, data.result),
                 )
             )
         }
@@ -2293,11 +2290,6 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         trackUserBubble(bubble)
         addRow(row)
     }
-
-    private fun escapeHtml(s: String): String = s
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
 
     override fun showAskUserRequest(
         reqId: String, question: String, options: List<String>,
