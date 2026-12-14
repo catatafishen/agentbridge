@@ -157,29 +157,44 @@ public final class AgentTabTracker implements Disposable {
         OpenTerminalSnapshot snapshot = snapshotOpenTerminals();
         synchronized (this) {
             pruneClosedTerminals(snapshot);
-            if (terminalId != null) {
-                for (TerminalRef ref : trackedTerminals) {
-                    if (ownerMatches.test(ref.ownerId()) && ref.terminalId().equals(terminalId)) {
-                        if (tabName != null
-                            && !terminalTabNameMatches(tabName, ref.content().getDisplayName())) {
-                            return null;
-                        }
-                        return view(ref);
-                    }
-                }
-                return null;
-            }
-
-            for (int i = trackedTerminals.size() - 1; i >= 0; i--) {
-                TerminalRef ref = trackedTerminals.get(i);
-                if (!ownerMatches.test(ref.ownerId())) continue;
-                if (tabName == null
-                    || terminalTabNameMatches(tabName, ref.content().getDisplayName())) {
-                    return view(ref);
-                }
-            }
-            return null;
+            TerminalRef ref = terminalId != null
+                ? findById(ownerMatches, terminalId, tabName)
+                : findMostRecent(ownerMatches, tabName);
+            return ref != null ? view(ref) : null;
         }
+    }
+
+    /**
+     * The terminal with {@code terminalId}, provided its display name also matches {@code tabName} when one is
+     * given. The caller holds this tracker's lock.
+     */
+    private @Nullable TerminalRef findById(
+        @NotNull Predicate<String> ownerMatches,
+        @NotNull String terminalId,
+        @Nullable String tabName
+    ) {
+        for (TerminalRef ref : trackedTerminals) {
+            if (ownerMatches.test(ref.ownerId()) && ref.terminalId().equals(terminalId)) {
+                return tabName == null || terminalTabNameMatches(tabName, ref.content().getDisplayName())
+                    ? ref : null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The most recently tracked terminal, limited to {@code tabName} when one is given. The caller holds this
+     * tracker's lock.
+     */
+    private @Nullable TerminalRef findMostRecent(@NotNull Predicate<String> ownerMatches, @Nullable String tabName) {
+        for (int i = trackedTerminals.size() - 1; i >= 0; i--) {
+            TerminalRef ref = trackedTerminals.get(i);
+            if (ownerMatches.test(ref.ownerId())
+                && (tabName == null || terminalTabNameMatches(tabName, ref.content().getDisplayName()))) {
+                return ref;
+            }
+        }
+        return null;
     }
 
     public @NotNull List<AgentTerminal> listOpenTerminals(@NotNull String ownerId) {
