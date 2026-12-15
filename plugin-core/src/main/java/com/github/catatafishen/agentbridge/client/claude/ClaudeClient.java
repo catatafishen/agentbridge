@@ -52,6 +52,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -173,6 +174,11 @@ public final class ClaudeClient extends AbstractClaudeClient {
      * Maps plugin session ID → CLI session ID (for --resume).
      */
     private final Map<String, String> cliSessionIds = new ConcurrentHashMap<>();
+    /**
+     * Bumped whenever the resume IDs are dropped (New Chat, stop). A run started before that must not write its CLI
+     * session ID back: New Chat does not stop a running prompt, and its late init or result would revive the old chat.
+     */
+    private final AtomicInteger resumeGeneration = new AtomicInteger();
     private final ClaudeSessionCost sessionCost = new ClaudeSessionCost();
     private final Map<String, Process> activeProcesses = new ConcurrentHashMap<>();
     /**
@@ -232,6 +238,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
         setCurrentSession(null);
         activeProcesses.values().forEach(Process::destroyForcibly);
         activeProcesses.clear();
+        resumeGeneration.incrementAndGet();
         cliSessionIds.clear();
         sessionModels.clear();
         sessionCancelled.clear();
@@ -241,6 +248,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
     public void clearPersistedSession() {
         // Wipe the resume ID so the next createSession() starts a completely fresh Claude CLI
         // conversation without --resume.  Called when the user explicitly requests a new chat.
+        resumeGeneration.incrementAndGet();
         cliSessionIds.clear();
         sessionCost.clear();
         if (project != null) {
@@ -279,7 +287,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
                 cliSessionIds.put(sessionId, resumeId);
                 // Do NOT clear the prop here — if the plugin disconnects again before the next
                 // successful result event re-persists the ID, we'd lose the only resume handle.
-                // handleResultEvent() will overwrite the prop on each successful result.
+                // rememberCliSessionId() overwrites the prop on each successful result.
                 // Claude CLI handles resume natively via --resume flag — the CLI loads
                 // the full session context itself, so prompt injection is redundant.
                 ActiveAgentManager.setInjectConversationHistory(project, false);
@@ -680,6 +688,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
         String stopReason = STOP_REASON_END_TURN;
         int eventCount = 0;
         ClaudeSubAgentRouter subAgents = new ClaudeSubAgentRouter();
+        // The command is built by now, so this is the ID the run was started with (--resume), or null.
+        String resumedFrom = cliSessionIds.get(sessionId);
+        int generation = resumeGeneration.get();
         try (BufferedReader reader = new BufferedReader(
             new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
@@ -691,7 +702,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
                     eventCount++;
                     logStreamEvent(event, line, eventCount);
                     stopReason = handleStreamEvent(
-                        sessionId, event, stopReason, new StreamContext(stdin, subAgents, onChunk, onUpdate));
+                        sessionId, event, stopReason, new StreamContext(stdin, subAgents, resumedFrom, generation, onChunk, onUpdate));
                 } catch (ClaudeAuthRequiredException e) {
                     // Re-throw so the surrounding runClaude(...) translates it to ClientException
                     // and PromptOrchestrator can fire markAuthError. Don't let the generic
@@ -728,6 +739,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
     /** What handling one prompt's stream-json events needs besides the event itself. */
     private record StreamContext(@NotNull CliStdin stdin,
                                  @NotNull ClaudeSubAgentRouter subAgents,
+                                 @Nullable String resumedFrom,
+                                 int resumeGeneration,
                                  @Nullable Consumer<String> onChunk,
                                  @Nullable Consumer<SessionUpdate> onUpdate) {
     }
@@ -740,7 +753,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
         String type = event.has(FIELD_TYPE) ? event.get(FIELD_TYPE).getAsString() : "";
         return switch (type) {
             case "system" -> {
-                handleSystemEvent(event, ctx);
+                handleSystemEvent(sessionId, event, ctx);
                 yield currentStopReason;
             }
             case "assistant" -> {
@@ -763,24 +776,25 @@ public final class ClaudeClient extends AbstractClaudeClient {
                 respondToControlRequest(event, ctx.stdin());
                 yield currentStopReason;
             }
-            case "result" -> handleResultEvent(sessionId, event, ctx.stdin(), ctx.onChunk(), ctx.onUpdate());
+            case "result" -> handleResultEvent(sessionId, event, ctx);
             default -> currentStopReason;
         };
     }
 
     /**
      * The init event lists the CLI's slash commands; task events report sub-agents starting and ending.
-     * Session ids come from the result event only: after an invalid {@code --resume}, init names a fresh
-     * session.
+     * Init's session id is taken only while none is known ({@link #recordStartedCliSession}): after an invalid
+     * {@code --resume}, init names a fresh session.
      */
-    private void handleSystemEvent(@NotNull JsonObject event, @NotNull StreamContext ctx) {
+    private void handleSystemEvent(@NotNull String sessionId, @NotNull JsonObject event, @NotNull StreamContext ctx) {
         SessionUpdate.ChildSessionStatus status = ctx.subAgents().taskStatus(event);
         if (status != null) {
             if (ctx.onUpdate() != null) ctx.onUpdate().accept(status);
             return;
         }
-        if (SUBTYPE_INIT.equals(event.has(FIELD_SUBTYPE) ? event.get(FIELD_SUBTYPE).getAsString() : null)
-            && event.has(FIELD_SLASH_COMMANDS)
+        if (!SUBTYPE_INIT.equals(event.has(FIELD_SUBTYPE) ? event.get(FIELD_SUBTYPE).getAsString() : null)) return;
+        recordStartedCliSession(sessionId, event, ctx);
+        if (event.has(FIELD_SLASH_COMMANDS)
             && event.get(FIELD_SLASH_COMMANDS).isJsonArray()) {
             List<String> cmds = new ArrayList<>();
             for (JsonElement el : event.getAsJsonArray(FIELD_SLASH_COMMANDS)) {
@@ -811,49 +825,74 @@ public final class ClaudeClient extends AbstractClaudeClient {
         }
     }
 
+    /**
+     * Records the CLI session a run started, from its {@code init} event, when none is known yet. A first turn that
+     * never gets a successful {@code result} (Stop, an error, a crash, an IDE restart) still leaves its prompt in that
+     * CLI session, so the next prompt must resume it rather than start a new one. A known ID is never replaced here:
+     * when a {@code --resume} fails, Claude starts a fresh session, and following it would drop the context.
+     */
+    private void recordStartedCliSession(@NotNull String sessionId, @NotNull JsonObject initEvent,
+                                         @NotNull StreamContext ctx) {
+        if (cliSessionIds.containsKey(sessionId)) return;
+        String cliId = initEvent.has(FIELD_SESSION_ID) ? initEvent.get(FIELD_SESSION_ID).getAsString() : null;
+        if (cliId == null || cliId.isEmpty()) return;
+        if (rememberCliSessionId(sessionId, cliId, ctx)) {
+            LOG.info("Claude CLI started session " + cliId + "; recorded for --resume");
+        }
+    }
+
+    /**
+     * Keeps {@code cliId} as the session's resume ID, also across a reconnect or an IDE restart, unless the resume
+     * IDs were dropped since the run started ({@link #resumeGeneration}). Returns whether it was kept.
+     */
+    private boolean rememberCliSessionId(@NotNull String sessionId, @NotNull String cliId, @NotNull StreamContext ctx) {
+        if (ctx.resumeGeneration() != resumeGeneration.get()) {
+            LOG.info("Claude CLI session " + cliId + " not recorded: the chat was reset while it ran");
+            return false;
+        }
+        cliSessionIds.put(sessionId, cliId);
+        if (project != null) {
+            PropertiesComponent.getInstance(project).setValue(PROP_CLI_RESUME_SESSION_ID, cliId);
+        }
+        return true;
+    }
+
     @NotNull
     private String handleResultEvent(@NotNull String sessionId,
                                      @NotNull JsonObject event,
-                                     @NotNull CliStdin stdin,
-                                     @Nullable Consumer<String> onChunk,
-                                     @Nullable Consumer<SessionUpdate> onUpdate) {
+                                     @NotNull StreamContext ctx) {
         boolean isError = event.has(FIELD_SUBTYPE)
             && SUBTYPE_ERROR.equals(event.get(FIELD_SUBTYPE).getAsString());
-        String resumedFrom = cliSessionIds.get(sessionId);
+        String resumedFrom = ctx.resumedFrom();
         String cliId = event.has(FIELD_SESSION_ID) ? event.get(FIELD_SESSION_ID).getAsString() : null;
-        if (cliId != null) {
-            if (!isError) {
-                // Authoritative update: persist the CLI session ID so a reconnection can resume.
-                // On error, keep the last known-good ID — that way the next prompt still
-                // retries --resume with the same ID rather than following Claude to a
-                // potentially fresh (context-less) session.
-                cliSessionIds.put(sessionId, cliId);
-                if (project != null) {
-                    PropertiesComponent.getInstance(project)
-                        .setValue(PROP_CLI_RESUME_SESSION_ID, cliId);
-                }
-            }
+        if (cliId != null && !isError) {
+            // Authoritative update: persist the CLI session ID so a reconnection can resume.
+            // On error, keep the last known-good ID — that way the next prompt still
+            // retries --resume with the same ID rather than following Claude to a
+            // potentially fresh (context-less) session.
+            rememberCliSessionId(sessionId, cliId, ctx);
         }
         // A failed run's cost is recorded too, so that it is not charged to the next turn.
-        emitUsageStats(event, cliId != null ? cliId : resumedFrom, resumedFrom, isError ? null : onUpdate);
+        emitUsageStats(event, cliId != null ? cliId : resumedFrom, resumedFrom, isError ? null : ctx.onUpdate());
         if (isError && event.has(SUBTYPE_ERROR)) {
-            handleResultError(sessionId, event, onChunk, onUpdate);
+            handleResultError(sessionId, event, ctx);
         }
         // Close stdin so profile-based sessions (which keep stdout open waiting
         // for the next message) receive the EOF signal and exit cleanly.
-        stdin.closeQuietly();
+        ctx.stdin().closeQuietly();
         return isError ? SUBTYPE_ERROR : STOP_REASON_END_TURN;
     }
 
     private void handleResultError(@NotNull String sessionId,
                                    @NotNull JsonObject event,
-                                   @Nullable Consumer<String> onChunk,
-                                   @Nullable Consumer<SessionUpdate> onUpdate) {
+                                   @NotNull StreamContext ctx) {
+        Consumer<String> onChunk = ctx.onChunk();
+        Consumer<SessionUpdate> onUpdate = ctx.onUpdate();
         String errorText = extractErrorText(event.get(SUBTYPE_ERROR));
         LOG.warn("Claude CLI error (session=" + sessionId + "): " + errorText);
-        String cliSessionId = cliSessionIds.get(sessionId);
-        if (cliSessionId != null) {
-            LOG.warn("Session was resumed with --resume " + cliSessionId
+        String resumedFrom = ctx.resumedFrom();
+        if (resumedFrom != null) {
+            LOG.warn("Session was resumed with --resume " + resumedFrom
                 + " — the error may indicate the session file is invalid or corrupted");
         }
         if (onChunk != null) onChunk.accept("\n[Error: " + errorText + "]");

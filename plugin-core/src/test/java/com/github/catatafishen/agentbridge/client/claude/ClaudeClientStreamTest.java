@@ -238,9 +238,8 @@ class ClaudeClientStreamTest {
 
         @Test
         void resultEventExtractsSessionId() throws Exception {
-            // Session ID must come from the *result* event — not the system event.
-            // The system event is ignored so a failed resume (Claude starting fresh with a
-            // new ID) cannot silently overwrite the last known-good session ID.
+            // A successful result decides the session ID. A system event only fills an unknown ID
+            // (ClaudeClientResumeIdTest), so a failed resume cannot overwrite a known-good one.
             String events = """
                 {"type":"system","session_id":"system-cli-id"}
                 {"type":"result","subtype":"success","cost_usd":0.0,"session_id":"result-cli-id"}
@@ -252,7 +251,7 @@ class ClaudeClientStreamTest {
                 sessionId, List.of(new ContentBlock.Text("hi")), null, null);
             client.sendPrompt(req, onUpdate);
 
-            // cliSessionIds should hold the id from the *result* event, not from the system event.
+            // cliSessionIds holds the id from the result event.
             Field cliIdsField = findField(ClaudeClient.class, "cliSessionIds");
             cliIdsField.setAccessible(true);
             @SuppressWarnings("unchecked")
