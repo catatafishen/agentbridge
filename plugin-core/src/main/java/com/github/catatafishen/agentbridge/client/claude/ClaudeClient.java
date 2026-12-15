@@ -180,6 +180,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
      */
     private final AtomicInteger resumeGeneration = new AtomicInteger();
     private final ClaudeSessionCost sessionCost = new ClaudeSessionCost();
+    private final ClaudeContextGauge contextGauge = new ClaudeContextGauge();
     private final Map<String, Process> activeProcesses = new ConcurrentHashMap<>();
     /**
      * Slash commands reported by the CLI in the {@code system/init} event.
@@ -691,6 +692,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
         // The command is built by now, so this is the ID the run was started with (--resume), or null.
         String resumedFrom = cliSessionIds.get(sessionId);
         int generation = resumeGeneration.get();
+        ClaudeContextGauge.Run context = contextGauge.startRun();
         try (BufferedReader reader = new BufferedReader(
             new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
@@ -702,7 +704,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
                     eventCount++;
                     logStreamEvent(event, line, eventCount);
                     stopReason = handleStreamEvent(
-                        sessionId, event, stopReason, new StreamContext(stdin, subAgents, resumedFrom, generation, onChunk, onUpdate));
+                        sessionId, event, stopReason, new StreamContext(stdin, subAgents, context, resumedFrom, generation, onChunk, onUpdate));
                 } catch (ClaudeAuthRequiredException e) {
                     // Re-throw so the surrounding runClaude(...) translates it to ClientException
                     // and PromptOrchestrator can fire markAuthError. Don't let the generic
@@ -739,6 +741,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
     /** What handling one prompt's stream-json events needs besides the event itself. */
     private record StreamContext(@NotNull CliStdin stdin,
                                  @NotNull ClaudeSubAgentRouter subAgents,
+                                 @NotNull ClaudeContextGauge.Run context,
                                  @Nullable String resumedFrom,
                                  int resumeGeneration,
                                  @Nullable Consumer<String> onChunk,
@@ -873,7 +876,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
             rememberCliSessionId(sessionId, cliId, ctx);
         }
         // A failed run's cost is recorded too, so that it is not charged to the next turn.
-        emitUsageStats(event, cliId != null ? cliId : resumedFrom, resumedFrom, isError ? null : ctx.onUpdate());
+        ClaudeContextGauge.Reading context = ctx.context().onResult(event);
+        emitUsageStats(event, cliId != null ? cliId : resumedFrom, resumedFrom, context, isError ? null : ctx.onUpdate());
         if (isError && event.has(SUBTYPE_ERROR)) {
             handleResultError(sessionId, event, ctx);
         }
@@ -908,8 +912,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
     private void streamAssistantMessage(@NotNull JsonObject event, @NotNull StreamContext ctx) {
         if (!event.has(FIELD_MESSAGE) || ctx.onUpdate() == null) return;
         JsonObject message = event.getAsJsonObject(FIELD_MESSAGE);
-        if (!message.has(FIELD_CONTENT)) return;
         String childId = ctx.subAgents().childId(event);
+        if (childId == null) reportLiveContext(message, ctx);
+        if (!message.has(FIELD_CONTENT)) return;
         AssistantMessage source = new AssistantMessage(
             childId,
             message.has("id") ? message.get("id").getAsString() : null,
@@ -918,6 +923,14 @@ public final class ClaudeClient extends AbstractClaudeClient {
             if (block.isJsonObject()) {
                 streamContentBlock(block.getAsJsonObject(), source, ctx.subAgents());
             }
+        }
+    }
+
+    /** Moves the context gauge during the turn, once the model's window is known from an earlier turn. */
+    private static void reportLiveContext(@NotNull JsonObject message, @NotNull StreamContext ctx) {
+        ClaudeContextGauge.Reading reading = ctx.context().onAssistantMessage(message);
+        if (reading != null && ctx.onUpdate() != null) {
+            ctx.onUpdate().accept(new SessionUpdate.SessionUsage(reading.used(), reading.size(), null, null));
         }
     }
 
@@ -1015,13 +1028,14 @@ public final class ClaudeClient extends AbstractClaudeClient {
     }
 
     /**
-     * Emits a {@code result} event's token counts ({@code usage}, this run only) and the turn's cost: the change in
-     * {@code total_cost_usd}, the CLI session's running total. With a null {@code onUpdate} the total is only
-     * recorded.
+     * Emits a {@code result} event's token counts ({@code usage}, this run only), the turn's cost (the change in
+     * {@code total_cost_usd}, the CLI session's running total) and the context after the turn, when known. With a
+     * null {@code onUpdate} the total is only recorded.
      */
     private void emitUsageStats(@NotNull JsonObject resultEvent, @Nullable String cliSessionId,
-                                @Nullable String resumedFrom, @Nullable Consumer<SessionUpdate> onUpdate) {
-        if (!resultEvent.has(FIELD_USAGE) && !resultEvent.has(FIELD_TOTAL_COST_USD)) return;
+                                @Nullable String resumedFrom, @Nullable ClaudeContextGauge.Reading context,
+                                @Nullable Consumer<SessionUpdate> onUpdate) {
+        if (!resultEvent.has(FIELD_USAGE) && !resultEvent.has(FIELD_TOTAL_COST_USD) && context == null) return;
         JsonObject usage = resultEvent.has(FIELD_USAGE) && resultEvent.get(FIELD_USAGE).isJsonObject()
             ? resultEvent.getAsJsonObject(FIELD_USAGE) : null;
         int inputTokens = usage != null ? safeGetInt(usage, FIELD_INPUT_TOKENS) : 0;
@@ -1029,8 +1043,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
         double costUsd = resultEvent.has(FIELD_TOTAL_COST_USD)
             ? turnCostUsd(safeGetDouble(resultEvent, FIELD_TOTAL_COST_USD), cliSessionId, resumedFrom)
             : 0.0;
-        if (onUpdate == null || (inputTokens == 0 && outputTokens == 0 && costUsd == 0.0)) return;
-        onUpdate.accept(new SessionUpdate.TurnUsage(inputTokens, outputTokens, costUsd));
+        if (onUpdate == null || (inputTokens == 0 && outputTokens == 0 && costUsd == 0.0 && context == null)) return;
+        onUpdate.accept(new SessionUpdate.TurnUsage(inputTokens, outputTokens, costUsd,
+            context != null ? context.used() : null, context != null ? context.size() : null));
     }
 
     private double turnCostUsd(double sessionTotal, @Nullable String cliSessionId, @Nullable String resumedFrom) {
