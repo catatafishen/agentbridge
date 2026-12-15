@@ -30,6 +30,17 @@ class TurnStatsRowTest {
     }
 
     @Test
+    fun `the model is named as the agent lists it`() {
+        assertEquals("Haiku 4.5", turnStatsModelText("claude-haiku-4-5-20251001", "Haiku 4.5"))
+    }
+
+    @Test
+    fun `a model the agent does not list shows the last part of its id`() {
+        assertEquals("hy4-flash-free", turnStatsModelText("opencode/hy4-flash-free", null))
+        assertEquals("gpt-5", turnStatsModelText("openai:gpt-5", " "))
+    }
+
+    @Test
     fun `nothing is shown when either figure is unknown or unusable`() {
         assertNull(formatContextUsage(null, 128_000))
         assertNull(formatContextUsage(42_000, null))

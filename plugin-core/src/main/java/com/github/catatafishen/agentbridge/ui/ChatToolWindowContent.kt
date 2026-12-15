@@ -2773,6 +2773,7 @@ class ChatToolWindowContent(
 
     private fun createResponsePanel(): JComponent {
         val nativeChatPanel = NativeChatPanel(project)
+        nativeChatPanel.modelName = { id -> loadedModels.firstOrNull { it.id() == id }?.name() }
         val bp = BroadcastChatPanel(project, nativeChatPanel)
         broadcastPanel = bp
         consolePanel = bp

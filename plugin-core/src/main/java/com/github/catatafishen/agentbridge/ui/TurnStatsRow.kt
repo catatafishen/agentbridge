@@ -27,7 +27,11 @@ private fun compactTokens(n: Long): String = when {
     else -> n.toString()
 }
 
-fun createTurnStatsRow(stats: TurnStatsData): JComponent {
+/** The model as the stats line names it: [modelName] when known, else the last part of the model's id. */
+fun turnStatsModelText(modelId: String, modelName: String?): String =
+    modelName?.takeIf { it.isNotBlank() } ?: modelId.substringAfterLast('/').substringAfterLast(':')
+
+fun createTurnStatsRow(stats: TurnStatsData, modelName: String? = null): JComponent {
     val text = buildList {
         add(TimerDisplayFormatter.formatElapsedTime(stats.durationMs / 1000))
         // Omit the token element when the agent reports none (ACP usage_update agents
@@ -37,7 +41,7 @@ fun createTurnStatsRow(stats: TurnStatsData): JComponent {
         }
         formatContextUsage(stats.contextUsed, stats.contextSize)?.let { add("ctx $it") }
         if (stats.costUsd > 0) add(TimerDisplayFormatter.formatCost(stats.costUsd))
-        if (stats.model.isNotEmpty()) add(stats.model.substringAfterLast('/').substringAfterLast(':'))
+        if (stats.model.isNotEmpty()) add(turnStatsModelText(stats.model, modelName))
     }.joinToString(" · ")
 
     val label = JBLabel(text).apply {

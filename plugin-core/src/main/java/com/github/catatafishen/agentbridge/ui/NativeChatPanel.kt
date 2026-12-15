@@ -60,6 +60,9 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
     var onAutoScrollDisabled: (() -> Unit)? = null
     var onAutoScrollEnabled: (() -> Unit)? = null
 
+    /** The name the agent gives a model id, or null when it does not list that model. */
+    var modelName: (String) -> String? = { null }
+
     /** Invoked when the user clicks the ↓ button on a pending nudge bubble. */
     var onCancelNudge: ((id: String) -> Unit)? = null
 
@@ -1840,7 +1843,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
     }
 
     override fun emitTurnStats(stats: TurnStatsData) {
-        addRow(createTurnStatsRow(stats))
+        addRow(createTurnStatsRow(stats, modelName(stats.model)))
     }
 
     override fun showButtonStrip(strip: ButtonStrip) {
