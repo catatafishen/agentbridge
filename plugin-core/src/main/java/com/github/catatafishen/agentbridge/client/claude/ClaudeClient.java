@@ -16,6 +16,7 @@ import com.github.catatafishen.agentbridge.sandbox.BwrapSandbox;
 import com.github.catatafishen.agentbridge.sandbox.SandboxSettings;
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
+import com.github.catatafishen.agentbridge.services.GenericSettings;
 import com.github.catatafishen.agentbridge.services.McpInjectionMethod;
 import com.github.catatafishen.agentbridge.services.PermissionInjectionMethod;
 import com.github.catatafishen.agentbridge.services.ToolRegistry;
@@ -55,6 +56,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Claude CLI implementation that drives the {@code claude} CLI binary in
@@ -169,6 +171,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
     private final int mcpPort;
     private final AgentConfig config;
     private final ProcessFactory processFactory;
+    /** The model saved for this profile: the one the next session starts on. */
+    private final Supplier<String> savedModel;
 
     /**
      * Maps plugin session ID → CLI session ID (for --resume).
@@ -186,6 +190,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
      * Slash commands reported by the CLI in the {@code system/init} event.
      */
     private final List<String> availableSlashCommands = new CopyOnWriteArrayList<>();
+    private final ClaudeModelCatalog modelCatalog = new ClaudeModelCatalog();
 
     private String resolvedBinaryPath;
 
@@ -194,24 +199,27 @@ public final class ClaudeClient extends AbstractClaudeClient {
                         @Nullable ToolRegistry registry,
                         @Nullable Project project,
                         int mcpPort) {
-        this(profile, config, registry, project, mcpPort, DEFAULT_PROCESS_FACTORY);
+        this(profile, config, registry, project, mcpPort, DEFAULT_PROCESS_FACTORY,
+            () -> project != null ? new GenericSettings(profile.getId(), project).getSelectedModel() : null);
     }
 
     /**
-     * Test constructor allowing injection of a custom process factory.
+     * Test constructor allowing injection of a custom process factory and saved model.
      */
     ClaudeClient(@NotNull AgentProfile profile,
                  @NotNull AgentConfig config,
                  @Nullable ToolRegistry registry,
                  @Nullable Project project,
                  int mcpPort,
-                 @NotNull ProcessFactory processFactory) {
+                 @NotNull ProcessFactory processFactory,
+                 @NotNull Supplier<String> savedModel) {
         super(registry);
         this.profile = profile;
         this.config = config;
         this.project = project;
         this.mcpPort = mcpPort;
         this.processFactory = processFactory;
+        this.savedModel = savedModel;
     }
 
     // ── AgentClient lifecycle ────────────────────────────────────────────────
@@ -243,6 +251,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
         cliSessionIds.clear();
         sessionModels.clear();
         sessionCancelled.clear();
+        modelCatalog.clear();
     }
 
     @Override
@@ -320,74 +329,79 @@ public final class ClaudeClient extends AbstractClaudeClient {
 
     // ── Session options ──────────────────────────────────────────────────────
 
+    private static final String EFFORT_KEY = "effort";
+    private static final String EFFORT_LABEL = "Effort";
+
     /**
-     * Effort levels supported by the {@code --effort} flag. Saved per model: the same level costs differently on
-     * each model, so a user may want a different one on each.
+     * {@code --effort} levels for a model the CLI did not describe. Saved per model: the same level costs
+     * differently on each model, so a user may want a different one on each.
      */
     private static final SessionOption EFFORT_OPTION = SessionOption.perModel(
-        "effort", "Effort",
+        EFFORT_KEY, EFFORT_LABEL,
         List.of("", "low", "medium", "high", "max"), null
     );
 
+    /**
+     * The effort levels of the session's model, or before a session of the saved model, as the CLI lists them; no
+     * effort option for a model that takes none.
+     */
     @Override
     public @NotNull List<SessionOption> listSessionOptions() {
-        return List.of(EFFORT_OPTION);
+        String sessionId = currentSessionId;
+        String modelId = sessionId != null ? sessionModels.get(sessionId) : null;
+        Model model = modelCatalog.find(modelId != null ? modelId : savedModel.get());
+        List<String> levels = model != null ? ClaudeModelCatalog.effortLevels(model) : null;
+        if (levels == null) return List.of(EFFORT_OPTION);
+        if (levels.isEmpty()) return List.of();
+        List<String> values = new ArrayList<>(levels.size() + 1);
+        values.add("");
+        values.addAll(levels);
+        return List.of(SessionOption.perModel(EFFORT_KEY, EFFORT_LABEL, values, null));
     }
 
     // ── Model listing ────────────────────────────────────────────────────────
 
-    /**
-     * Claude CLI model aliases.
-     *
-     * <p>The Claude CLI provides stable model aliases that automatically resolve to the
-     * latest version of each model family. These aliases are preferred over specific
-     * version IDs because they don't require updates when new model versions are released.</p>
-     *
-     * <p>See: https://docs.claude.ai/claude-for-desktop/reference#model-aliases</p>
-     */
-    private static final List<Model> KNOWN_MODELS =
-        buildKnownModels();
+    /** Listed when the CLI cannot list its models, e.g. before {@code claude /login}. */
+    private static final List<Model> FALLBACK_MODELS = List.of(
+        new Model("default", "Default (recommended)", null, null),
+        new Model("opus", "Opus", null, null),
+        new Model("sonnet", "Sonnet", null, null),
+        new Model("fable", "Fable", null, null),
+        new Model("haiku", "Haiku", null, null)
+    );
 
-    static List<Model> buildKnownModels() {
-        Object[][] rows = {
-            // columns: alias, displayName
-            {"default", "Default (recommended)"},
-            {"sonnet", "Sonnet (latest, daily coding)"},
-            {"opus", "Opus (latest, complex reasoning)"},
-            {"haiku", "Haiku (fast and efficient)"},
-            {"sonnet[1m]", "Sonnet 1M context"},
-            {"opus[1m]", "Opus 1M context"},
-            {"opusplan", "Opus Plan (opus→sonnet)"},
-        };
-        List<Model> list = new ArrayList<>(rows.length);
-        for (Object[] row : rows) {
-            list.add(new Model(
-                (String) row[0], (String) row[1], null, null));
+    /**
+     * The CLI's own models, then the profile's custom models and the saved model when it does not list them. Runs
+     * the CLI once per client start; call it off the UI thread.
+     */
+    @Override
+    public @NotNull List<Model> getAvailableModels() {
+        List<Model> reported = resolvedBinaryPath != null
+            ? modelCatalog.load(() -> launch(streamJsonCommand()))
+            : null;
+        List<Model> models = reported != null ? reported : FALLBACK_MODELS;
+        Set<String> knownIds = new HashSet<>();
+        for (Model model : models) {
+            knownIds.add(model.id());
         }
-        return Collections.unmodifiableList(list);
+        List<Model> merged = new ArrayList<>(models);
+        for (String id : profile.getCustomCliModels()) {
+            String trimmed = id.trim();
+            if (!trimmed.isEmpty() && knownIds.add(trimmed)) {
+                merged.add(new Model(trimmed, trimmed, null, null));
+            }
+        }
+        String saved = savedModel.get();
+        if (saved != null && !saved.isBlank() && knownIds.add(saved)) {
+            LOG.info("Keeping the saved model " + saved + ", which the Claude CLI does not list");
+            merged.add(new Model(saved, saved, null, null));
+        }
+        return Collections.unmodifiableList(merged);
     }
 
     @Override
-    public @NotNull List<Model> getAvailableModels() {
-        List<String> custom = profile.getCustomCliModels();
-        if (custom.isEmpty()) {
-            return KNOWN_MODELS;
-        }
-
-        // Known model IDs for dedup
-        Set<String> knownIds = new HashSet<>();
-        for (var m : KNOWN_MODELS) {
-            knownIds.add(m.id());
-        }
-
-        List<Model> merged = new ArrayList<>(KNOWN_MODELS);
-        for (String id : custom) {
-            if (!id.isBlank() && !knownIds.contains(id.trim())) {
-                merged.add(new Model(
-                    id.trim(), id.trim(), null, null));
-            }
-        }
-        return Collections.unmodifiableList(merged);
+    public boolean supportsModelGrouping() {
+        return true;
     }
 
     // ── Prompt execution ─────────────────────────────────────────────────────
@@ -462,8 +476,11 @@ public final class ClaudeClient extends AbstractClaudeClient {
         return sb.toString();
     }
 
+    /**
+     * The CLI in bidirectional stream-json mode, with the profile's {@code --profile}.
+     */
     @NotNull
-    private List<String> buildCommand(@NotNull String sessionId, @NotNull String model) {
+    private List<String> streamJsonCommand() {
         List<String> cmd = new ArrayList<>();
         cmd.add(resolvedBinaryPath);
         cmd.add("--verbose");  // required for full assistant events (thinking blocks, tool events)
@@ -472,16 +489,22 @@ public final class ClaudeClient extends AbstractClaudeClient {
         cmd.add("--input-format");
         cmd.add("stream-json");  // bidirectional: enables control_request / control_response
 
-        // Suppress interactive terminal permission prompts. The control_request / control_response
-        // protocol handles tool approval instead, so Claude must not open a TTY dialog.
-        if (profile.isUsePluginPermissions()) {
-            cmd.add("--dangerously-skip-permissions");
-        }
-
         String profileName = extractProfileName(profile.getAcpArgs());
         if (profileName != null) {
             cmd.add(PROFILE_FLAG);
             cmd.add(profileName);
+        }
+        return cmd;
+    }
+
+    @NotNull
+    private List<String> buildCommand(@NotNull String sessionId, @NotNull String model) {
+        List<String> cmd = streamJsonCommand();
+
+        // Suppress interactive terminal permission prompts. The control_request / control_response
+        // protocol handles tool approval instead, so Claude must not open a TTY dialog.
+        if (profile.isUsePluginPermissions()) {
+            cmd.add("--dangerously-skip-permissions");
         }
 
         cmd.add("--model");
@@ -489,8 +512,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
 
         cmd.addAll(buildToolRestrictionArgs(profile.isExcludeAgentBuiltInTools()));
 
-        String effort = getSessionOption(sessionId, "effort");
-        if (effort != null && !effort.isEmpty()) {
+        String effort = getSessionOption(sessionId, EFFORT_KEY);
+        if (effort != null && !effort.isEmpty() && acceptsEffort(model, effort)) {
             cmd.add("--effort");
             cmd.add(effort);
         }
@@ -501,6 +524,17 @@ public final class ClaudeClient extends AbstractClaudeClient {
             cmd.add(cliSessionId);
         }
         return cmd;
+    }
+
+    /**
+     * Whether {@code model} takes {@code --effort level}: a level saved for another model may not apply to it.
+     */
+    private boolean acceptsEffort(@NotNull String model, @NotNull String level) {
+        Model listed = modelCatalog.find(model);
+        List<String> levels = listed != null ? ClaudeModelCatalog.effortLevels(listed) : null;
+        if (levels == null || levels.contains(level)) return true;
+        LOG.info("Not passing --effort " + level + ": " + model + " takes " + levels);
+        return false;
     }
 
     /**
@@ -548,15 +582,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
         try {
             LOG.info("Executing Claude CLI command: " + String.join(" ", cmd));
 
-            Map<String, String> env = ShellEnvironment.getEnvironment();
-            File workDir = (project != null && project.getBasePath() != null)
-                ? new File(project.getBasePath()) : null;
-
-            List<String> effectiveCmd = SandboxSettings.shouldSandbox(PROFILE_ID) && resolvedBinaryPath != null
-                ? BwrapSandbox.wrapCommand(cmd, resolvedBinaryPath, config.getSandboxConfigBinds())
-                : cmd;
-
-            proc = processFactory.start(effectiveCmd, env, workDir);
+            proc = launch(cmd);
             activeProcesses.put(sessionId, proc);
 
             // Drain stderr on a background thread to prevent buffer deadlock
@@ -1172,8 +1198,22 @@ public final class ClaudeClient extends AbstractClaudeClient {
         }
     }
 
+    /**
+     * Starts the CLI in the project directory with the user's shell environment, inside the sandbox when it is on.
+     */
     @NotNull
-    private static Thread startStderrDrainer(@NotNull Process proc, @NotNull StringBuilder stderrBuf) {
+    private Process launch(@NotNull List<String> cmd) throws IOException {
+        Map<String, String> env = ShellEnvironment.getEnvironment();
+        File workDir = (project != null && project.getBasePath() != null)
+            ? new File(project.getBasePath()) : null;
+        List<String> effectiveCmd = SandboxSettings.shouldSandbox(PROFILE_ID) && resolvedBinaryPath != null
+            ? BwrapSandbox.wrapCommand(cmd, resolvedBinaryPath, config.getSandboxConfigBinds())
+            : cmd;
+        return processFactory.start(effectiveCmd, env, workDir);
+    }
+
+    @NotNull
+    static Thread startStderrDrainer(@NotNull Process proc, @NotNull StringBuilder stderrBuf) {
         Thread stderrThread = new Thread(() -> {
             try (BufferedReader err = new BufferedReader(
                 new InputStreamReader(proc.getErrorStream(), StandardCharsets.UTF_8))) {

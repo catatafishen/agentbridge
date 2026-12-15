@@ -7,6 +7,7 @@ import com.github.catatafishen.agentbridge.model.ContentBlock;
 import com.github.catatafishen.agentbridge.model.Model;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
+import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -57,6 +58,13 @@ class ClaudeClientStreamTest {
 
     private ClaudeClient createClient(ClaudeClient.ProcessFactory factory) throws Exception {
         return ClaudeCliTestFixtures.startedClient(factory);
+    }
+
+    /** Every CLI process prints the models answer. */
+    private static ClaudeClient.ProcessFactory modelsOnly() {
+        byte[] out = ClaudeCliTestFixtures.MODELS_RESPONSE.getBytes(StandardCharsets.UTF_8);
+        return (cmd, env, workDir) -> new ClaudeCliTestFixtures.FakeProcess(
+            new ByteArrayInputStream(out), new ByteArrayOutputStream(), new ByteArrayInputStream(new byte[0]));
     }
 
     private static Field findField(Class<?> clazz, String name) {
@@ -670,22 +678,149 @@ class ClaudeClientStreamTest {
     class SessionOptions {
 
         @Test
-        void listSessionOptions_includesEffort() throws Exception {
+        void withoutASessionModelTheDefaultEffortLevelsAreOffered() throws Exception {
             client = createClient("");
             List<SessionOption> options = client.listSessionOptions();
-            assertFalse(options.isEmpty());
-            assertTrue(options.stream().anyMatch(o -> "effort".equals(o.key())));
+            assertEquals(1, options.size());
+            assertEquals(List.of("", "low", "medium", "high", "max"), options.getFirst().values());
+        }
+
+        @Test
+        void beforeASessionTheEffortLevelsAreThoseOfTheSavedModel() throws Exception {
+            assertEquals(List.of("", "low", "medium", "high", "xhigh", "max"), effortValuesBeforeASession("haiku"));
+            assertEquals(List.of(), effortValuesBeforeASession("claude-haiku-4-5-20251001"));
+        }
+
+        @Test
+        void theSessionsModelWinsOverTheSavedModel() throws Exception {
+            client = ClaudeCliTestFixtures.startedClient(modelsOnly(), () -> "claude-haiku-4-5-20251001");
+            client.getAvailableModels();
+            client.setModel(client.createSession(null), "claude-opus-4-6");
+            assertEquals(List.of("", "low", "medium", "high", "max"), client.listSessionOptions().getFirst().values());
+        }
+
+        private List<String> effortValuesBeforeASession(String savedModel) throws Exception {
+            client = ClaudeCliTestFixtures.startedClient(modelsOnly(), () -> savedModel);
+            client.getAvailableModels();
+            return client.listSessionOptions().stream().findFirst().map(SessionOption::values).orElse(List.of());
+        }
+
+        @Test
+        void theEffortLevelsAreThoseOfTheSessionsModel() throws Exception {
+            assertEquals(List.of("", "low", "medium", "high", "max"), effortValuesFor("claude-opus-4-6"));
+            assertEquals(List.of("", "low", "medium", "high", "xhigh", "max"), effortValuesFor("haiku"));
+        }
+
+        @Test
+        void aModelThatTakesNoEffortHasNoEffortOption() throws Exception {
+            assertEquals(List.of(), effortValuesFor("claude-haiku-4-5-20251001"));
+        }
+
+        @Test
+        void aModelTheCliDoesNotListGetsTheDefaultEffortLevels() throws Exception {
+            assertEquals(List.of("", "low", "medium", "high", "max"), effortValuesFor("my-own-model"));
+        }
+
+        @Test
+        void aLevelTheModelDoesNotTakeIsNotPassed() throws Exception {
+            assertFalse(effortArgsFor("claude-opus-4-6", "xhigh").contains("--effort"));
+            assertFalse(effortArgsFor("claude-haiku-4-5-20251001", "high").contains("--effort"));
+        }
+
+        @Test
+        void aLevelTheModelTakesIsPassed() throws Exception {
+            List<String> args = effortArgsFor("claude-opus-4-6", "max");
+            assertEquals("max", args.get(args.indexOf("--effort") + 1));
+            assertTrue(effortArgsFor("my-own-model", "xhigh").contains("--effort"));
+        }
+
+        private List<String> effortArgsFor(String modelId, String level) throws Exception {
+            String result = """
+                {"type":"result","subtype":"success","session_id":"cli-1"}
+                """;
+            AtomicReference<List<String>> promptCmd = new AtomicReference<>();
+            client = createClient((cmd, env, workDir) -> {
+                boolean prompt = cmd.contains("--model");
+                if (prompt) promptCmd.set(List.copyOf(cmd));
+                String out = prompt ? result : ClaudeCliTestFixtures.MODELS_RESPONSE;
+                return new ClaudeCliTestFixtures.FakeProcess(
+                    new ByteArrayInputStream(out.getBytes(StandardCharsets.UTF_8)),
+                    new ByteArrayOutputStream(), new ByteArrayInputStream(new byte[0]));
+            });
+            client.getAvailableModels();
+            String sessionId = client.createSession(null);
+            client.setModel(sessionId, modelId);
+            client.setSessionOption(sessionId, "effort", level);
+            client.sendPrompt(new PromptRequest(sessionId, List.of(new ContentBlock.Text("hi")), null, null), onUpdate);
+            return promptCmd.get();
+        }
+
+        @Test
+        void theEffortOptionIsSavedPerModel() throws Exception {
+            client = createClient(ClaudeCliTestFixtures.MODELS_RESPONSE);
+            client.getAvailableModels();
+            String sessionId = client.createSession(null);
+            client.setModel(sessionId, "haiku");
+            assertTrue(client.listSessionOptions().getFirst().dependsOnModel());
+        }
+
+        private List<String> effortValuesFor(String modelId) throws Exception {
+            client = createClient(ClaudeCliTestFixtures.MODELS_RESPONSE);
+            client.getAvailableModels();
+            String sessionId = client.createSession(null);
+            client.setModel(sessionId, modelId);
+            return client.listSessionOptions().stream()
+                .filter(o -> "effort".equals(o.key()))
+                .findFirst()
+                .map(SessionOption::values)
+                .orElse(List.of());
         }
     }
 
     @Nested
-    class KnownModels {
+    class AvailableModels {
 
         @Test
-        void availableModelsNotEmpty() throws Exception {
+        void areTheModelsTheCliLists() throws Exception {
+            client = createClient(ClaudeCliTestFixtures.MODELS_RESPONSE);
+            assertEquals(List.of("default", "haiku", "claude-haiku-4-5-20251001", "claude-opus-4-6"),
+                client.getAvailableModels().stream().map(Model::id).toList());
+        }
+
+        @Test
+        void areTheCliAliasesWhenTheCliGivesNoList() throws Exception {
             client = createClient("");
-            List<Model> models = client.getAvailableModels();
-            assertFalse(models.isEmpty());
+            assertEquals(List.of("default", "opus", "sonnet", "fable", "haiku"),
+                client.getAvailableModels().stream().map(Model::id).toList());
+        }
+
+        @Test
+        void customModelsTheCliDoesNotListComeLastOnce() throws Exception {
+            client = createClient(ClaudeCliTestFixtures.MODELS_RESPONSE);
+            Field profileField = findField(ClaudeClient.class, "profile");
+            profileField.setAccessible(true);
+            ((AgentProfile) profileField.get(client)).setCustomCliModels(List.of(" my-model ", "haiku", "my-model", " "));
+            List<String> ids = client.getAvailableModels().stream().map(Model::id).toList();
+            assertEquals(List.of("default", "haiku", "claude-haiku-4-5-20251001", "claude-opus-4-6", "my-model"), ids);
+        }
+
+        @Test
+        void aSavedModelTheCliDoesNotListIsKept() throws Exception {
+            assertEquals(List.of("default", "haiku", "claude-haiku-4-5-20251001", "claude-opus-4-6", "opusplan"),
+                idsWithSavedModel("opusplan"));
+            assertEquals(List.of("default", "haiku", "claude-haiku-4-5-20251001", "claude-opus-4-6"),
+                idsWithSavedModel("haiku"));
+        }
+
+        private List<String> idsWithSavedModel(String saved) throws Exception {
+            client = ClaudeCliTestFixtures.startedClient(modelsOnly(), () -> saved);
+            return client.getAvailableModels().stream().map(Model::id).toList();
+        }
+
+        @Test
+        void areGroupedInThePicker() throws Exception {
+            client = createClient("");
+            assertTrue(client.supportsModelGrouping());
         }
     }
 }

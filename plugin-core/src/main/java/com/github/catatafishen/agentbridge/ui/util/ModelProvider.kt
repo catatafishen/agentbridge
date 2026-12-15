@@ -13,6 +13,14 @@ import com.github.catatafishen.agentbridge.model.Model
  */
 object ModelProvider {
 
+    /** `_meta` flag of a model the agent lists apart from its main models (the Claude CLI's `overflow`). */
+    const val META_OVERFLOW = "overflow"
+
+    fun isOverflow(model: Model): Boolean {
+        val flag = model._meta()?.get(META_OVERFLOW) ?: return false
+        return flag.isJsonPrimitive && flag.asJsonPrimitive.isBoolean && flag.asBoolean
+    }
+
     /**
      * Returns the provider display name, or `null` if the model name does not
      * contain a slash-separated provider prefix.

@@ -12,12 +12,32 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Supplier;
 
 /** Fakes for driving a {@link ClaudeClient} without the {@code claude} binary or IntelliJ services. */
 final class ClaudeCliTestFixtures {
 
     private ClaudeCliTestFixtures() {
     }
+
+    /**
+     * The CLI's answer to the models request, shortened from Claude Code 2.1.347: two main models, then two
+     * {@code overflow} ones, one of them without effort levels.
+     */
+    static final String MODELS_RESPONSE = """
+        {"type":"system","subtype":"hook_started"}
+        {"type":"control_response","response":{"subtype":"success","request_id":"agentbridge-models","response":{"models":[\
+        {"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)",\
+        "description":"Opus 5.5 · For complex work and everyday tasks","supportsEffort":true,\
+        "supportedEffortLevels":["low","medium","high","xhigh","max"]},\
+        {"value":"haiku","resolvedModel":"claude-haiku-5-5","displayName":"Haiku 5.5","description":"Fastest for quick answers",\
+        "supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},\
+        {"value":"claude-haiku-4-5-20251001","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5",\
+        "description":"Fastest for quick answers","overflow":true,"supportsThinkingOff":true},\
+        {"value":"claude-opus-4-6","resolvedModel":"claude-opus-4-6","displayName":"Opus 4.6",\
+        "description":"For complex work and everyday tasks","overflow":true,"supportsEffort":true,\
+        "supportedEffortLevels":["low","medium","high","max"]}]}}}
+        """;
 
     /** A started client whose every CLI process prints {@code stdout} and exits. */
     static ClaudeClient clientPrinting(@NotNull String stdout) throws ReflectiveOperationException {
@@ -28,7 +48,13 @@ final class ClaudeCliTestFixtures {
 
     /** A client that runs {@code factory}'s processes, marked started so no binary is resolved. */
     static ClaudeClient startedClient(@NotNull ClaudeClient.ProcessFactory factory) throws ReflectiveOperationException {
-        ClaudeClient client = newClient(factory);
+        return startedClient(factory, () -> null);
+    }
+
+    /** As {@link #startedClient(ClaudeClient.ProcessFactory)}, with {@code savedModel} as the profile's saved model. */
+    static ClaudeClient startedClient(@NotNull ClaudeClient.ProcessFactory factory,
+                                      @NotNull Supplier<String> savedModel) throws ReflectiveOperationException {
+        ClaudeClient client = newClient(factory, savedModel);
         Field started = AbstractClaudeClient.class.getDeclaredField("started");
         started.setAccessible(true);
         started.set(client, true);
@@ -39,9 +65,14 @@ final class ClaudeCliTestFixtures {
     }
 
     static ClaudeClient newClient(@NotNull ClaudeClient.ProcessFactory factory) {
+        return newClient(factory, () -> null);
+    }
+
+    private static ClaudeClient newClient(@NotNull ClaudeClient.ProcessFactory factory,
+                                          @NotNull Supplier<String> savedModel) {
         AgentProfile profile = new AgentProfile();
         profile.setDisplayName("test-claude");
-        return new ClaudeClient(profile, new StubAgentConfig(), null, null, 0, factory);
+        return new ClaudeClient(profile, new StubAgentConfig(), null, null, 0, factory, savedModel);
     }
 
     /** A process that has already exited, with fixed output streams. */

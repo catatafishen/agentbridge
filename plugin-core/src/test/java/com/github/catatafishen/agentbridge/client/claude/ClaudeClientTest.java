@@ -1,7 +1,6 @@
 package com.github.catatafishen.agentbridge.client.claude;
 
 import com.github.catatafishen.agentbridge.model.ContentBlock;
-import com.github.catatafishen.agentbridge.model.Model;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -13,8 +12,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClaudeClientTest {
@@ -111,61 +108,6 @@ class ClaudeClientTest {
         JsonObject obj = new JsonObject();
         obj.addProperty("cost", 5);
         assertEquals(5.0, invokeSafeGetDouble(obj, "cost"), 1e-9);
-    }
-
-    // ── buildKnownModels ────────────────────────────────────────────────
-
-    @Nested
-    class BuildKnownModels {
-        private final List<Model> models = ClaudeClient.buildKnownModels();
-
-        @Test
-        void returnsSomeModels() {
-            assertFalse(models.isEmpty());
-        }
-
-        @Test
-        void firstModelIsDefault() {
-            assertEquals("default", models.getFirst().id());
-            assertTrue(models.getFirst().name().toLowerCase().contains("default"));
-        }
-
-        @Test
-        void containsSonnet() {
-            assertTrue(models.stream().anyMatch(m -> "sonnet".equals(m.id())));
-        }
-
-        @Test
-        void containsOpus() {
-            assertTrue(models.stream().anyMatch(m -> "opus".equals(m.id())));
-        }
-
-        @Test
-        void containsHaiku() {
-            assertTrue(models.stream().anyMatch(m -> "haiku".equals(m.id())));
-        }
-
-        @Test
-        void allHaveNonBlankId() {
-            for (Model m : models) {
-                assertNotNull(m.id());
-                assertFalse(m.id().isBlank(), "Model id must not be blank");
-            }
-        }
-
-        @Test
-        void allHaveNonBlankDisplayName() {
-            for (Model m : models) {
-                assertNotNull(m.name());
-                assertFalse(m.name().isBlank(), "Display name for " + m.id() + " must not be blank");
-            }
-        }
-
-        @Test
-        void listIsUnmodifiable() {
-            Model extra = new Model("test", "test", null, null);
-            assertThrows(UnsupportedOperationException.class, () -> models.add(extra));
-        }
     }
 
     // ── extractPromptText ───────────────────────────────────────────────
