@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.ui.util
 
 import com.github.catatafishen.agentbridge.model.Model
+import com.google.gson.JsonObject
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -172,52 +173,86 @@ class ModelGrouperTest {
     // ── Edge cases ──────────────────────────────────────────────────────
 
     @Test
-    fun `model without slash uses Other provider`() {
-        val grouper = grouper()
-        val result = grouper.groupModels(
-            "m1" to "GPT-4o"
+    fun `a list where no model names a provider is one section without a header`() {
+        val result = grouper().groupModels(
+            "m0" to "First",
+            "m1" to "/LeadingSlash",
+            "m2" to "Third"
         )
 
-        val otherGroup = result.find { it.provider == "Other" }
-        assertNotNull(otherGroup)
-        assertEquals(1, otherGroup!!.models.size)
-    }
-
-    @Test
-    fun `model with leading slash uses Other provider`() {
-        val grouper = grouper()
-        val result = grouper.groupModels(
-            "m1" to "/LeadingSlash"
-        )
-
-        val otherGroup = result.find { it.provider == "Other" }
-        assertNotNull(otherGroup)
+        assertEquals(1, result.size)
+        assertEquals(ModelGrouper.UNGROUPED, result[0].provider)
+        assertFalse(result[0].hasHeader)
+        assertEquals(listOf(0, 1, 2), result[0].models.map { it.index })
     }
 
     @Test
     fun `null model name uses id as fallback`() {
-        val grouper = grouper()
-        val modelWithNullName = Model("model-id", null, null, null)
-        val result = grouper.group(listOf(modelWithNullName))
+        val result = grouper().group(listOf(Model("model-id", null, null, null)))
 
-        val otherGroup = result.find { it.provider == "Other" }
-        assertNotNull(otherGroup)
-        assertEquals(1, otherGroup!!.models.size)
-        assertEquals("model-id", otherGroup.models[0].name)
+        assertEquals("model-id", result.single().models.single().name)
+    }
+
+    // ── Overflow models (Claude CLI) ────────────────────────────────────
+
+    private fun overflow(id: String, name: String): Model =
+        Model(id, name, "An older model", JsonObject().apply { addProperty("overflow", true) })
+
+    @Test
+    fun `overflow models go to More models, after the main models and collapsed by default`() {
+        val result = grouper().group(
+            listOf(
+                model("default", "Default (recommended)"),
+                overflow("claude-opus-4-6", "Opus 4.6"),
+                model("haiku", "Haiku 5.5")
+            )
+        )
+
+        assertEquals(listOf(ModelGrouper.UNGROUPED, ModelGrouper.MORE_MODELS), result.map { it.provider })
+        assertEquals(listOf("default", "haiku"), result[0].models.map { it.modelId })
+        assertFalse(result[0].collapsedByDefault)
+        assertEquals(listOf("claude-opus-4-6"), result[1].models.map { it.modelId })
+        assertTrue(result[1].collapsedByDefault)
+        assertTrue(result[1].hasHeader)
     }
 
     @Test
-    fun `indexes are preserved from original list`() {
-        val grouper = grouper()
-        val result = grouper.groupModels(
-            "m0" to "First",
-            "m1" to "Second",
-            "m2" to "Third"
+    fun `More models comes after the provider sections and Other`() {
+        val result = grouper().group(
+            listOf(overflow("old", "Old"), model("m1", "Nvidia/Llama"), model("m2", "NoProvider"))
         )
 
-        val otherGroup = result.find { it.provider == "Other" }
-        assertNotNull(otherGroup)
-        val indexes = otherGroup!!.models.map { it.index }
-        assertEquals(listOf(0, 1, 2), indexes)
+        assertEquals(listOf("Nvidia", "Other", ModelGrouper.MORE_MODELS), result.map { it.provider })
+    }
+
+    @Test
+    fun `a favorite overflow model is in Favorites and not in More models`() {
+        val result = grouper("old").group(listOf(model("default", "Default"), overflow("old", "Old")))
+
+        assertEquals(listOf("Favorites", ModelGrouper.UNGROUPED), result.map { it.provider })
+        assertEquals("old", result[0].models.single().modelId)
+    }
+
+    @Test
+    fun `an overflow flag that is not true leaves the model in its section`() {
+        val notOverflow = Model("m", "M", null, JsonObject().apply { addProperty("overflow", "yes") })
+
+        assertEquals(ModelGrouper.UNGROUPED, grouper().group(listOf(notOverflow)).single().provider)
+    }
+
+    @Test
+    fun `the description is kept for the tooltip`() {
+        val result = grouper().group(listOf(overflow("old", "Old")))
+
+        assertEquals("An older model", result.single().models.single().description)
+    }
+
+    @Test
+    fun `arrange regroups after a favorite is toggled`() {
+        val grouped = grouper().group(listOf(model("a", "A"), overflow("b", "B"))).flatMap { it.models }
+
+        val result = ModelGrouper.arrange(grouped.map { it.copy(isFavorite = it.modelId == "b") })
+
+        assertEquals(listOf("Favorites", ModelGrouper.UNGROUPED), result.map { it.provider })
     }
 }

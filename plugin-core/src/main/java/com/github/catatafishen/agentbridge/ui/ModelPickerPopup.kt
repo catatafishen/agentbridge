@@ -5,6 +5,7 @@ import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.JBColor
+import com.intellij.ui.ScreenUtil
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
 import com.intellij.ui.components.JBScrollPane
@@ -18,7 +19,7 @@ import java.awt.event.MouseEvent
 import javax.swing.*
 
 /**
- * Custom model picker popup with collapsible provider sections and favorite toggles.
+ * Custom model picker popup with collapsible sections and favorite toggles.
  * Group expand/collapse state is persisted via PropertiesComponent.
  */
 class ModelPickerPopup(
@@ -28,12 +29,14 @@ class ModelPickerPopup(
     companion object {
         private const val MENU_ITEM_BG = "MenuItem.background"
         private const val MENU_ITEM_SELECTION_BG = "MenuItem.selectionBackground"
+        private const val MAX_SCREEN_HEIGHT_SHARE = 0.6
     }
 
     var onModelSelected: ((Int) -> Unit)? = null
     var onFavoriteToggled: ((String) -> Unit)? = null
 
     private var popup: JBPopup? = null
+    private var scrollPane: JComponent? = null
     private var focusedRowIndex: Int = 0
 
     private val favoritedIds: MutableSet<String> = groups
@@ -50,12 +53,12 @@ class ModelPickerPopup(
     private val expandState: MutableMap<String, Boolean> = mutableMapOf()
     private val props = PropertiesComponent.getInstance()
 
-    private fun isExpanded(provider: String): Boolean {
+    private fun isExpanded(group: ModelGrouper.Group): Boolean {
+        if (!group.hasHeader) return true
+        val provider = group.provider
         if (provider !in expandState) {
-            val key = "agentbridge.picker.expanded.$provider"
-            val stored = props.getValue(key)
-            // Default to expanded so all providers are visible on first open
-            expandState[provider] = stored?.toBoolean() ?: true
+            val stored = props.getValue("agentbridge.picker.expanded.$provider")
+            expandState[provider] = stored?.toBoolean() ?: !group.collapsedByDefault
         }
         return expandState[provider] ?: true
     }
@@ -77,10 +80,11 @@ class ModelPickerPopup(
 
     fun createPopup(): JBPopup {
         val content = buildContent()
-        val scrollPane = JBScrollPane(content).apply {
+        val scrollPane = PickerScrollPane(content).apply {
             border = null
             horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER
         }
+        this.scrollPane = scrollPane
 
         // Bind keyboard navigation to the focused component (scrollPane) via InputMap/ActionMap
         // so key events are reliably received regardless of which child has Swing focus.
@@ -190,37 +194,8 @@ class ModelPickerPopup(
     }
 
     private fun buildSection(groupIndex: Int, group: ModelGrouper.Group): JComponent {
-        val provider = group.provider
-
         val sectionPanel = JBPanel<JBPanel<*>>().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            isOpaque = false
-        }
-
-        val headerIcon = { if (isExpanded(provider)) "\u25BC" else "\u25B6" }
-        val headerLabel = JBLabel("${headerIcon()}  $provider", SwingConstants.LEFT).apply {
-            font = font.deriveFont(Font.BOLD)
-            foreground = JBColor.namedColor(
-                "Label.infoForeground",
-                JBUI.CurrentTheme.Label.disabledForeground()
-            )
-            border = JBUI.Borders.empty(2, 8)
-            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            addMouseListener(object : MouseAdapter() {
-                override fun mouseClicked(e: MouseEvent) {
-                    val now = !isExpanded(provider)
-                    setExpanded(provider, now)
-                    text = "${headerIcon()}  $provider"
-                    updateChildrenVisibility()
-                    outerPanel?.revalidate()
-                    outerPanel?.repaint()
-                }
-            })
-        }
-        val headerWrapper = Box.createHorizontalBox().apply {
-            add(headerLabel)
-            add(Box.createHorizontalGlue())
-            alignmentX = Component.LEFT_ALIGNMENT
             isOpaque = false
         }
 
@@ -229,26 +204,9 @@ class ModelPickerPopup(
             isOpaque = false
         }
 
-        // Add header focus row FIRST so keyboard navigation order matches visual layout
-        // (header appears above its model rows, so it should be traversed first).
-        focusableRows.add(
-            FocusableRow(
-                component = headerWrapper,
-                groupIndex = groupIndex,
-                modelRowIndex = -1,
-                isExpanded = { isExpanded(provider) },
-                toggleExpand = {
-                    val now = !isExpanded(provider)
-                    setExpanded(provider, now)
-                    headerLabel.text = "${headerIcon()}  $provider"
-                    updateChildrenVisibility()
-                    outerPanel?.revalidate()
-                    outerPanel?.repaint()
-                }
-            )
-        )
+        // The header row goes first so keyboard navigation follows the visual order.
+        if (group.hasHeader) sectionPanel.add(buildHeader(groupIndex, group))
 
-        // Use forEachIndexed for O(1) index and correct behaviour with duplicate GroupedModel values
         group.models.forEachIndexed { modelIdx, model ->
             val row = buildModelRow(model)
             modelsPanel.add(row)
@@ -257,16 +215,56 @@ class ModelPickerPopup(
                     component = row,
                     groupIndex = groupIndex,
                     modelRowIndex = modelIdx,
-                    isExpanded = { isExpanded(provider) },
+                    isExpanded = { isExpanded(group) },
                     toggleExpand = {}
                 )
             )
         }
 
-        sectionPanel.add(headerWrapper)
         sectionPanel.add(modelsPanel)
 
         return sectionPanel
+    }
+
+    private fun buildHeader(groupIndex: Int, group: ModelGrouper.Group): JComponent {
+        val provider = group.provider
+        val headerIcon = { if (isExpanded(group)) "\u25BC" else "\u25B6" }
+        lateinit var headerLabel: JBLabel
+        val toggle = {
+            setExpanded(provider, !isExpanded(group))
+            headerLabel.text = "${headerIcon()}  $provider"
+            updateChildrenVisibility()
+            fitPopupToContent()
+            SwingUtilities.invokeLater { scrollToTop(headerLabel.parent as JComponent) }
+        }
+        headerLabel = JBLabel("${headerIcon()}  $provider", SwingConstants.LEFT).apply {
+            font = font.deriveFont(Font.BOLD)
+            foreground = JBColor.namedColor(
+                "Label.infoForeground",
+                JBUI.CurrentTheme.Label.disabledForeground()
+            )
+            border = JBUI.Borders.empty(2, 8)
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            addMouseListener(object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) = toggle()
+            })
+        }
+        val headerWrapper = Box.createHorizontalBox().apply {
+            add(headerLabel)
+            add(Box.createHorizontalGlue())
+            alignmentX = Component.LEFT_ALIGNMENT
+            isOpaque = false
+        }
+        focusableRows.add(
+            FocusableRow(
+                component = headerWrapper,
+                groupIndex = groupIndex,
+                modelRowIndex = -1,
+                isExpanded = { isExpanded(group) },
+                toggleExpand = toggle
+            )
+        )
+        return headerWrapper
     }
 
     private fun buildModelRow(model: ModelGrouper.GroupedModel): JComponent {
@@ -290,6 +288,8 @@ class ModelPickerPopup(
                 }
             })
         }
+
+        row.toolTipText = model.description
 
         val nameLabel = JBLabel(model.displayName).apply {
             font = UIUtil.getLabelFont()
@@ -327,25 +327,8 @@ class ModelPickerPopup(
         rebuildContent()
     }
 
-    private fun recomputeGroups(): List<ModelGrouper.Group> {
-        val (favs, rest) = allGroupedModels.partition { favoritedIds.contains(it.modelId) }
-        val providerGroups = rest.groupBy { it.providerName ?: "Other" }
-        val sortedProviders = providerGroups.keys.sortedWith(
-            compareBy<String> { it == "Other" }.thenBy { it.lowercase() }
-        )
-        return buildList {
-            if (favs.isNotEmpty()) {
-                add(ModelGrouper.Group("Favorites", favs.map { it.copy(isFavorite = true) }))
-            }
-            for (provider in sortedProviders) {
-                add(
-                    ModelGrouper.Group(
-                        provider, (providerGroups[provider] ?: emptyList())
-                            .map { it.copy(isFavorite = false) })
-                )
-            }
-        }
-    }
+    private fun recomputeGroups(): List<ModelGrouper.Group> =
+        ModelGrouper.arrange(allGroupedModels.map { it.copy(isFavorite = it.modelId in favoritedIds) })
 
     private fun rebuildContent() {
         currentGroups = recomputeGroups()
@@ -372,6 +355,44 @@ class ModelPickerPopup(
         }
         outerPanel?.revalidate()
         outerPanel?.repaint()
+    }
+
+    /**
+     * Sized for the widest model, shown or not, so opening a section changes only the height, which stops at a
+     * share of the screen.
+     */
+    private inner class PickerScrollPane(view: JComponent) : JBScrollPane(view) {
+        override fun getPreferredSize(): Dimension {
+            val content = viewport.view?.preferredSize ?: return super.getPreferredSize()
+            val maxHeight = (ScreenUtil.getScreenRectangle(this).height * MAX_SCREEN_HEIGHT_SHARE).toInt()
+            val scrollBar = if (content.height > maxHeight) verticalScrollBar.preferredSize.width else 0
+            val widestRow = focusableRows.maxOfOrNull { it.component.preferredSize.width } ?: 0
+            return Dimension(maxOf(content.width, widestRow) + scrollBar, minOf(content.height, maxHeight))
+        }
+    }
+
+    /**
+     * Resizes the open popup to its list, keeping the edge next to its button: the bottom one when it opened
+     * upwards. `JBPopup.pack` would cap the height at the space below the popup's top.
+     */
+    private fun fitPopupToContent() {
+        val p = popup ?: return
+        val pane = scrollPane ?: return
+        if (!p.isVisible) return
+        val location = p.locationOnScreen
+        val size = p.size
+        val wanted = pane.preferredSize
+        val newSize = Dimension(size.width + wanted.width - pane.width, size.height + wanted.height - pane.height)
+        val opensUpwards = location.y + size.height / 2 > ScreenUtil.getScreenRectangle(location).centerY
+        val top = if (opensUpwards) location.y + size.height - newSize.height else location.y
+        p.setLocation(Point(location.x, top))
+        p.size = newSize
+        p.moveToFitScreen()
+    }
+
+    private fun scrollToTop(component: JComponent) {
+        val viewport = SwingUtilities.getAncestorOfClass(JViewport::class.java, component) as? JViewport ?: return
+        component.scrollRectToVisible(Rectangle(0, 0, component.width, viewport.height))
     }
 
     private fun getVisibleRows(): List<FocusableRow> {
