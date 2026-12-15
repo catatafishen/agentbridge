@@ -49,6 +49,12 @@ dependencies {
             intellijIdeaUltimate(providers.gradleProperty("intellijPlatformVersion").get())
         }
         testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
+        // Pin the Plugin Verifier CLI. Left undeclared, the Gradle plugin resolves the latest
+        // version, which makes every verify job list versions on Maven Central. Five parallel
+        // jobs from GitHub runners can get HTTP 429 there; Gradle then disables the repository
+        // and the job fails before verifying anything. That blocked the v2.19.0 Marketplace
+        // publish. A fixed version also makes verifier results reproducible.
+        pluginVerifier(providers.gradleProperty("pluginVerifierVersion").get())
         bundledPlugin("com.intellij.java")
         bundledPlugin("Git4Idea")
         bundledPlugin("org.jetbrains.plugins.terminal")
