@@ -1,5 +1,7 @@
 package com.github.catatafishen.agentbridge.ui
 
+import com.github.catatafishen.agentbridge.ui.MarkdownRenderer.escapeHtml
+
 /**
  * Converts a subset of Markdown to HTML for display in the chat panel.
  * All methods are pure functions with no external state dependencies;
@@ -406,7 +408,9 @@ object MarkdownRenderer {
         val italicPattern = """\*([^*\n]+)\*"""
         val inlineCodePattern = "`([^`]+)`"
         val mdLinkPattern = """\[([^\]]+)]\(([^)]+)\)"""
-        val urlLinkPattern = """(https?://[^\s<>\[\]()]+)"""
+        // The last character may not be sentence punctuation, so "see https://x.com." links only
+        // "https://x.com". Punctuation inside the URL (paths, query strings) is still matched.
+        val urlLinkPattern = """(https?://[^\s<>\[\]()]*[^\s<>\[\]().,;:!?'"])"""
         return Regex("$boldPattern|$italicPattern|$inlineCodePattern|$mdLinkPattern|$urlLinkPattern")
     }
 

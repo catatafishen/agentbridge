@@ -17,6 +17,13 @@ function escHtmlMd(s: string): string {
         .replaceAll('"', '&quot;');
 }
 
+// Bold, inline code and [text](url). Kept apart from BARE_URL_PATTERN so each regex stays simple;
+// formatInline joins them as alternatives.
+const INLINE_MARKUP_PATTERN = /\*\*([^*\n]+)\*\*|`([^`]+)`|\[([^[\]]+)]\(([^()]+)\)/;
+// A bare URL may not end in sentence punctuation, so "see https://x.com." links only "https://x.com".
+// Punctuation inside the URL (paths, query strings) is still matched.
+const BARE_URL_PATTERN = /(https?:\/\/[^\s<>[\]()]*[^\s<>[\]().,;:!?'"])/;
+
 /**
  * Format inline Markdown elements: bold, inline-code, links, bare URLs.
  * Matches the Kotlin MarkdownRenderer.formatInline logic.
@@ -31,7 +38,7 @@ function formatInline(text: string): string {
     // The link text excludes '[' and the url excludes '(' so an unterminated "[" or "](" cannot scan
     // to the end of the input from every start position (quadratic backtracking); nested brackets in
     // the text and parentheses in the url are therefore left as plain text.
-    const PATTERN = /\*\*([^*\n]+)\*\*|`([^`]+)`|\[([^[\]]+)]\(([^()]+)\)|(https?:\/\/[^\s<>[\]()]+)/g;
+    const PATTERN = new RegExp(`${INLINE_MARKUP_PATTERN.source}|${BARE_URL_PATTERN.source}`, 'g');
     let last = 0;
     let m: RegExpExecArray | null;
     while ((m = PATTERN.exec(text)) !== null) {
