@@ -35,6 +35,7 @@ import com.intellij.openapi.progress.util.ProgressIndicatorBase;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.wm.ToolWindowManager;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
 import com.intellij.util.Alarm;
@@ -784,6 +785,7 @@ public abstract class FileTool extends Tool {
                 int midLine = (startLine > 0 && endLine > 0)
                     ? (startLine + endLine) / 2
                     : Math.max(startLine, 1);
+                commitBeforeOpening(project, vf);
                 if (midLine > 0) {
                     new OpenFileDescriptor(project, vf, midLine - 1, 0).navigate(focus);
                     scrollAndHighlight(fem, vf, startLine, endLine, midLine, highlightColor, actionLabel);
@@ -801,6 +803,25 @@ public abstract class FileTool extends Tool {
     /** The Follow Agent operation a follow highlight stands for: {@link #HIGHLIGHT_READ} is a read, anything else an edit. */
     static FollowAgentScope.Operation operationOf(Color highlightColor) {
         return HIGHLIGHT_READ.equals(highlightColor) ? FollowAgentScope.Operation.READ : FollowAgentScope.Operation.EDIT;
+    }
+
+    /**
+     * Commits the file's document from this write-safe EDT runnable before the file is opened.
+     * <p>
+     * {@code navigate()} opens the editor synchronously, so the platform pumps the EDT while it waits and
+     * restores the editor state (e.g. folding of a Markdown editor with preview) from a pumped coroutine
+     * event that {@code TransactionGuard} does not treat as write-safe. If the document is still uncommitted,
+     * which it is right after an agent edit, that restore commits it there and the platform logs
+     * "Write-unsafe context! Model changes are allowed from write-safe contexts only". Committing here
+     * first leaves nothing for the restore to commit.
+     */
+    private static void commitBeforeOpening(Project project, VirtualFile vf) {
+        Document doc = FileDocumentManager.getInstance().getCachedDocument(vf);
+        if (doc == null) return;
+        PsiDocumentManager psiDocumentManager = PsiDocumentManager.getInstance(project);
+        if (!psiDocumentManager.isCommitted(doc)) {
+            psiDocumentManager.commitDocument(doc);
+        }
     }
 
     /**
