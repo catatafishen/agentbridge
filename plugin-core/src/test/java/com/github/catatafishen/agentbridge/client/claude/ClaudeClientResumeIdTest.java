@@ -2,6 +2,7 @@ package com.github.catatafishen.agentbridge.client.claude;
 
 import com.github.catatafishen.agentbridge.acp.protocol.PromptRequest;
 import com.github.catatafishen.agentbridge.client.ClientException;
+import com.github.catatafishen.agentbridge.client.ClientPromptException;
 import com.github.catatafishen.agentbridge.model.ContentBlock;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -18,6 +19,7 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Which CLI session the next prompt resumes ({@code --resume}). The ID must survive a first turn that never reaches a
@@ -74,7 +76,7 @@ class ClaudeClientResumeIdTest {
         ClaudeClient client = clientRunning(failed, ANSWER);
 
         String sessionId = start(client);
-        prompt(client, sessionId, "first");
+        assertThrows(ClientPromptException.class, () -> prompt(client, sessionId, "first"));
         prompt(client, sessionId, "second");
 
         assertEquals("first-cli-id", resumeId(commands.get(1)));
@@ -91,7 +93,7 @@ class ClaudeClientResumeIdTest {
 
         String sessionId = start(client);
         prompt(client, sessionId, "first");
-        prompt(client, sessionId, "second");
+        assertThrows(ClientPromptException.class, () -> prompt(client, sessionId, "second"));
         prompt(client, sessionId, "third");
 
         assertEquals("first-cli-id", resumeId(commands.get(1)));
@@ -163,7 +165,7 @@ class ClaudeClientResumeIdTest {
     }
 
     private static void prompt(@NotNull ClaudeClient client, @NotNull String sessionId, @NotNull String text)
-        throws ClientException {
+        throws ClientException, ClientPromptException {
         client.sendPrompt(new PromptRequest(sessionId, List.of(new ContentBlock.Text(text)), null, null), u -> {
         });
     }

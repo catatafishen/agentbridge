@@ -3,6 +3,7 @@ package com.github.catatafishen.agentbridge.client.claude;
 import com.github.catatafishen.agentbridge.acp.protocol.PromptRequest;
 import com.github.catatafishen.agentbridge.bridge.SessionOption;
 import com.github.catatafishen.agentbridge.client.ClientException;
+import com.github.catatafishen.agentbridge.client.ClientPromptException;
 import com.github.catatafishen.agentbridge.model.ContentBlock;
 import com.github.catatafishen.agentbridge.model.Model;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
@@ -47,7 +48,7 @@ class ClaudeClientStreamTest {
     private Consumer<SessionUpdate> onUpdate;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() {
         updates = new ArrayList<>();
         onUpdate = updates::add;
     }
@@ -200,8 +201,13 @@ class ClaudeClientStreamTest {
                 new ByteArrayOutputStream(), new ByteArrayInputStream(new byte[0])));
             String sessionId = client.createSession(null);
             for (int i = 0; i < runs.length; i++) {
-                client.sendPrompt(new PromptRequest(
-                    sessionId, List.of(new ContentBlock.Text("turn " + i)), null, null), onUpdate);
+                PromptRequest turn = new PromptRequest(
+                    sessionId, List.of(new ContentBlock.Text("turn " + i)), null, null);
+                if (i == 1) {
+                    assertThrows(ClientPromptException.class, () -> client.sendPrompt(turn, onUpdate));
+                } else {
+                    client.sendPrompt(turn, onUpdate);
+                }
             }
 
             List<Double> costs = updates.stream()
@@ -214,7 +220,7 @@ class ClaudeClientStreamTest {
         }
 
         @Test
-        void resultErrorEmitsChunk() throws Exception {
+        void aFailedResultFailsThePromptWithTheCliMessage() throws Exception {
             String events = """
                 {"type":"system","session_id":"cli-sess-5"}
                 {"type":"result","subtype":"error","error":"Something went wrong"}
@@ -225,12 +231,82 @@ class ClaudeClientStreamTest {
             PromptRequest req = new PromptRequest(
                 sessionId, List.of(new ContentBlock.Text("fail")), null, null);
 
-            // Wrap onChunk to capture the error message via sendPrompt's internal onChunk wrapper
-            client.sendPrompt(req, onUpdate);
+            ClientPromptException e = assertThrows(ClientPromptException.class, () -> client.sendPrompt(req, onUpdate));
+            assertEquals("Prompt failed for " + client.displayName() + ": Something went wrong", e.getMessage());
+            assertTrue(e.isRecoverable(), "the CLI session survives a failed turn");
+        }
 
-            // The error is in the response itself — sendPrompt wraps chunks internally
-            // Check that at least one update was emitted (could be usage stats even on error)
-            assertNotNull(client);
+        @Test
+        void aRefusedRequestFailsThePromptAndItsNoticeIsNoAnswer() throws Exception {
+            String notice = "Fable 5.2 requires usage credits. Switch to another model, or manage usage credits"
+                + " at https://claude.ai/settings/usage, to continue.";
+            String events = """
+                {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","errorCode":"credits_required"}}
+                {"type":"assistant","message":{"id":"m1","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"%1$s"}],"usage":{"input_tokens":0,"output_tokens":0}},"error":"rate_limit","is_api_error_message":true,"api_error_status":429}
+                {"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":429,"api_error_code":"credits_required","api_error":"model_requires_usage_credits","result":"%1$s","session_id":"cli-sess-6","total_cost_usd":0.0001}
+                """.formatted(notice);
+
+            client = createClient(events);
+            String sessionId = client.createSession(null);
+            PromptRequest req = new PromptRequest(
+                sessionId, List.of(new ContentBlock.Text("hi")), null, null);
+
+            ClientPromptException e = assertThrows(ClientPromptException.class, () -> client.sendPrompt(req, onUpdate));
+            assertEquals("Prompt failed for " + client.displayName() + ": " + notice, e.getMessage());
+            assertTrue(e.isRecoverable());
+            assertTrue(updates.stream().noneMatch(SessionUpdate.AgentMessageChunk.class::isInstance),
+                "the CLI's notice is not shown as the model's answer");
+            assertTrue(updates.stream().noneMatch(SessionUpdate.TurnUsage.class::isInstance),
+                "a failed turn gets no stats line");
+        }
+
+        @Test
+        void aFailedResultThatAsksToSignInIsAnAuthenticationError() throws Exception {
+            String events = """
+                {"type":"result","subtype":"success","is_error":true,"result":"Invalid API key · Please run /login"}
+                """;
+
+            client = createClient(events);
+            String sessionId = client.createSession(null);
+            PromptRequest req = new PromptRequest(
+                sessionId, List.of(new ContentBlock.Text("hi")), null, null);
+
+            ClientException e = assertThrows(ClientException.class, () -> client.sendPrompt(req, onUpdate));
+            assertTrue(e.getMessage().contains("not authenticated"), e.getMessage());
+        }
+
+        @Test
+        void aNoticeInATurnThatDoesNotFailIsShownAfterTheAnswer() throws Exception {
+            String events = """
+                {"type":"assistant","message":{"id":"m1","model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"Partial answer"}]}}
+                {"type":"assistant","message":{"id":"m2","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"Output limit reached."}]},"error":"max_output_tokens","is_api_error_message":true}
+                {"type":"result","subtype":"success","is_error":false,"session_id":"cli-sess-7"}
+                """;
+
+            client = createClient(events);
+            String sessionId = client.createSession(null);
+            client.sendPrompt(new PromptRequest(sessionId, List.of(new ContentBlock.Text("hi")), null, null), onUpdate);
+
+            String text = updates.stream()
+                .filter(SessionUpdate.AgentMessageChunk.class::isInstance)
+                .map(u -> ((ContentBlock.Text) ((SessionUpdate.AgentMessageChunk) u).content().get(0)).text())
+                .reduce("", String::concat);
+            assertEquals("Partial answer\nOutput limit reached.", text);
+        }
+
+        @Test
+        void aSuccessfulResultAfterAFailedOneEndsTheTurnNormally() throws Exception {
+            String events = """
+                {"type":"result","subtype":"success","is_error":true,"api_error_status":529,"result":"Overloaded"}
+                {"type":"result","subtype":"success","is_error":false,"session_id":"cli-sess-8"}
+                """;
+
+            client = createClient(events);
+            String sessionId = client.createSession(null);
+            PromptResponse response = client.sendPrompt(
+                new PromptRequest(sessionId, List.of(new ContentBlock.Text("hi")), null, null), onUpdate);
+
+            assertEquals("end_turn", response.stopReason());
         }
 
         @Test
@@ -295,7 +371,8 @@ class ClaudeClientStreamTest {
 
             String sessionId = client.createSession(null);
             client.sendPrompt(new PromptRequest(sessionId, List.of(new ContentBlock.Text("ok")), null, null), onUpdate);
-            client.sendPrompt(new PromptRequest(sessionId, List.of(new ContentBlock.Text("retry")), null, null), onUpdate);
+            PromptRequest retry = new PromptRequest(sessionId, List.of(new ContentBlock.Text("retry")), null, null);
+            assertThrows(ClientPromptException.class, () -> client.sendPrompt(retry, onUpdate));
 
             Field cliIdsField = findField(ClaudeClient.class, "cliSessionIds");
             cliIdsField.setAccessible(true);
