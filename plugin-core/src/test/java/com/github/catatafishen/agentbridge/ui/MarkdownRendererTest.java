@@ -110,6 +110,21 @@ class MarkdownRendererTest {
         }
 
         @Test
+        void bareUrlExcludesTrailingSentencePunctuation() {
+            for (String punctuation : new String[]{".", ",", ";", ":", "!", "?", "'", "\"", "..."}) {
+                String result = render("See https://example.com/docs" + punctuation);
+                assertTrue(result.contains("<a href='https://example.com/docs'>https://example.com/docs</a>"),
+                    "punctuation " + punctuation + " leaked into the link: " + result);
+            }
+        }
+
+        @Test
+        void bareUrlKeepsPunctuationInsideTheUrl() {
+            String result = render("Open https://example.com/a.b/c?x=1 now.");
+            assertTrue(result.contains("<a href='https://example.com/a.b/c?x=1'>"), result);
+        }
+
+        @Test
         void tableRendered() {
             String md = "| Col1 | Col2 |\n|------|------|\n| a | b |";
             String result = render(md);
