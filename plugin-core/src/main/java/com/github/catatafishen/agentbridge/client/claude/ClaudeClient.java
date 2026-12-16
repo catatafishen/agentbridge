@@ -6,6 +6,7 @@ import com.github.catatafishen.agentbridge.bridge.McpStdioLaunch;
 import com.github.catatafishen.agentbridge.bridge.SessionOption;
 import com.github.catatafishen.agentbridge.bridge.TransportType;
 import com.github.catatafishen.agentbridge.client.ClientException;
+import com.github.catatafishen.agentbridge.client.ClientPromptException;
 import com.github.catatafishen.agentbridge.custommcp.CustomMcpRegistrar;
 import com.github.catatafishen.agentbridge.custommcp.CustomMcpSettings;
 import com.github.catatafishen.agentbridge.model.ContentBlock;
@@ -408,7 +409,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
 
     @Override
     public @NotNull PromptResponse sendPrompt(@NotNull PromptRequest request,
-                                              @NotNull Consumer<SessionUpdate> onUpdate) throws ClientException {
+                                              @NotNull Consumer<SessionUpdate> onUpdate)
+        throws ClientException, ClientPromptException {
         ensureStarted();
         String sessionId = request.sessionId();
         AtomicBoolean cancelled = sessionCancelled.computeIfAbsent(sessionId, k -> new AtomicBoolean(false));
@@ -573,7 +575,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
                                  @NotNull List<ContentBlock.Image> imageBlocks,
                                  @Nullable Consumer<String> onChunk,
                                  @Nullable Consumer<SessionUpdate> onUpdate,
-                                 @NotNull AtomicBoolean cancelled) throws ClientException {
+                                 @NotNull AtomicBoolean cancelled) throws ClientException, ClientPromptException {
         // Hoisted out of try so the auth-error catch can clean them up — otherwise a
         // ClaudeAuthRequiredException raised mid-stream would leak the running `claude`
         // subprocess and the stderr-drainer thread.
@@ -600,7 +602,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
             CliStdin stdin = new CliStdin(proc.getOutputStream());
             PromptWriter promptWriter = new PromptWriter(proc, stdin, prompt, imageBlocks);
 
-            String stopReason = parseStreamOutput(sessionId, proc, stdin, onChunk, onUpdate, cancelled);
+            ClaudeResultError.Run errors = new ClaudeResultError.Run();
+            String stopReason = parseStreamOutput(sessionId, proc, stdin, onChunk, onUpdate, cancelled, errors);
             proc.waitFor();
             stderrThread.join(2000);
             promptWriter.awaitFinished();
@@ -608,6 +611,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
 
             reportStderr(sessionId, stderrBuf, stopReason, onChunk);
             promptWriter.throwIfFailed(cancelled);
+            if (!cancelled.get()) reportErrors(errors, onChunk);
             return stopReason;
         } catch (ClaudeAuthRequiredException e) {
             // Tear down the still-running `claude` process and the stderr drainer thread
@@ -627,6 +631,20 @@ public final class ClaudeClient extends AbstractClaudeClient {
             Thread.currentThread().interrupt();
             throw new ClientException("Interrupted waiting for claude process", e, false);
         }
+    }
+
+    /**
+     * Fails the prompt with what the CLI said about a failed turn. The CLI keeps its session after one, so the next
+     * prompt continues it.
+     */
+    private void reportErrors(@NotNull ClaudeResultError.Run errors, @Nullable Consumer<String> onChunk)
+        throws ClientPromptException {
+        String failure = errors.failure();
+        if (failure != null) {
+            throw new ClientPromptException("Prompt failed for " + displayName() + ": " + failure, null, true);
+        }
+        String notice = errors.unreportedNotice();
+        if (notice != null && onChunk != null) onChunk.accept("\n" + notice);
     }
 
     /**
@@ -711,7 +729,8 @@ public final class ClaudeClient extends AbstractClaudeClient {
                                      @NotNull CliStdin stdin,
                                      @Nullable Consumer<String> onChunk,
                                      @Nullable Consumer<SessionUpdate> onUpdate,
-                                     @NotNull AtomicBoolean cancelled) throws IOException {
+                                     @NotNull AtomicBoolean cancelled,
+                                     @NotNull ClaudeResultError.Run errors) throws IOException {
         String stopReason = STOP_REASON_END_TURN;
         int eventCount = 0;
         ClaudeSubAgentRouter subAgents = new ClaudeSubAgentRouter();
@@ -730,7 +749,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
                     eventCount++;
                     logStreamEvent(event, line, eventCount);
                     stopReason = handleStreamEvent(
-                        sessionId, event, stopReason, new StreamContext(stdin, subAgents, context, resumedFrom, generation, onChunk, onUpdate));
+                        sessionId, event, stopReason, new StreamContext(stdin, subAgents, context, resumedFrom, generation, errors, onChunk, onUpdate));
                 } catch (ClaudeAuthRequiredException e) {
                     // Re-throw so the surrounding runClaude(...) translates it to ClientException
                     // and PromptOrchestrator can fire markAuthError. Don't let the generic
@@ -770,6 +789,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
                                  @NotNull ClaudeContextGauge.Run context,
                                  @Nullable String resumedFrom,
                                  int resumeGeneration,
+                                 @NotNull ClaudeResultError.Run errors,
                                  @Nullable Consumer<String> onChunk,
                                  @Nullable Consumer<SessionUpdate> onUpdate) {
     }
@@ -890,8 +910,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
     private String handleResultEvent(@NotNull String sessionId,
                                      @NotNull JsonObject event,
                                      @NotNull StreamContext ctx) {
-        boolean isError = event.has(FIELD_SUBTYPE)
-            && SUBTYPE_ERROR.equals(event.get(FIELD_SUBTYPE).getAsString());
+        boolean isError = ClaudeResultError.isFailed(event);
         String resumedFrom = ctx.resumedFrom();
         String cliId = event.has(FIELD_SESSION_ID) ? event.get(FIELD_SESSION_ID).getAsString() : null;
         if (cliId != null && !isError) {
@@ -904,41 +923,44 @@ public final class ClaudeClient extends AbstractClaudeClient {
         // A failed run's cost is recorded too, so that it is not charged to the next turn.
         ClaudeContextGauge.Reading context = ctx.context().onResult(event);
         emitUsageStats(event, cliId != null ? cliId : resumedFrom, resumedFrom, context, isError ? null : ctx.onUpdate());
-        if (isError && event.has(SUBTYPE_ERROR)) {
-            handleResultError(sessionId, event, ctx);
-        }
         // Close stdin so profile-based sessions (which keep stdout open waiting
         // for the next message) receive the EOF signal and exit cleanly.
         ctx.stdin().closeQuietly();
+        ctx.errors().onResult(isError ? handleResultError(sessionId, event, ctx) : null);
         return isError ? SUBTYPE_ERROR : STOP_REASON_END_TURN;
     }
 
-    private void handleResultError(@NotNull String sessionId,
-                                   @NotNull JsonObject event,
-                                   @NotNull StreamContext ctx) {
-        Consumer<String> onChunk = ctx.onChunk();
-        Consumer<SessionUpdate> onUpdate = ctx.onUpdate();
-        String errorText = extractErrorText(event.get(SUBTYPE_ERROR));
+    /** What the CLI says about a failed turn, for the prompt to fail with once the CLI has exited. */
+    @NotNull
+    private static String handleResultError(@NotNull String sessionId,
+                                          @NotNull JsonObject event,
+                                          @NotNull StreamContext ctx) {
+        String errorText = ClaudeResultError.describe(event);
         LOG.warn("Claude CLI error (session=" + sessionId + "): " + errorText);
         String resumedFrom = ctx.resumedFrom();
-        if (resumedFrom != null) {
+        if (resumedFrom != null && !ClaudeResultError.isApiError(event)) {
             LOG.warn("Session was resumed with --resume " + resumedFrom
                 + " — the error may indicate the session file is invalid or corrupted");
         }
-        if (onChunk != null) onChunk.accept("\n[Error: " + errorText + "]");
-        if (isRateLimitError(errorText)) emitRateLimitBanner(errorText, onUpdate);
-        if (isClaudeAuthError(errorText)) {
+        if (ClaudeResultError.isAuthFailure(event, errorText)) {
             // Surface auth errors as exceptions so PromptOrchestrator's existing
             // auth-error pipeline (markAuthError → SetupBanner) fires.
             // See docs/AUTH-HANDLING.md.
             throw new ClaudeAuthRequiredException(errorText);
         }
+        return errorText;
     }
 
     private void streamAssistantMessage(@NotNull JsonObject event, @NotNull StreamContext ctx) {
+        String childId = ctx.subAgents().childId(event);
+        if (childId == null && ClaudeResultError.isApiErrorNotice(event)) {
+            String notice = ClaudeResultError.noticeText(event);
+            LOG.info("Claude CLI API error notice, shown only if the turn does not fail: " + notice);
+            ctx.errors().onNotice(notice);
+            return;
+        }
         if (!event.has(FIELD_MESSAGE) || ctx.onUpdate() == null) return;
         JsonObject message = event.getAsJsonObject(FIELD_MESSAGE);
-        String childId = ctx.subAgents().childId(event);
         if (childId == null) reportLiveContext(message, ctx);
         if (!message.has(FIELD_CONTENT)) return;
         AssistantMessage source = new AssistantMessage(

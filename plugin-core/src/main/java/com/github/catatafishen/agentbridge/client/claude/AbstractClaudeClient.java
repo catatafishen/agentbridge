@@ -19,7 +19,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
 
 /**
  * Shared base for Claude-based {@link AbstractClient} implementations.
@@ -146,25 +145,6 @@ abstract class AbstractClaudeClient extends AbstractClient {
         } else {
             onUpdate.accept(new SessionUpdate.ToolCallUpdate(toolUseId, SessionUpdate.ToolCallStatus.FAILED, null, result, null));
         }
-    }
-
-    private static final Pattern RATE_LIMIT_PATTERN =
-        Pattern.compile("hit.*limit|rate.?limit|usage.*limit", Pattern.CASE_INSENSITIVE);
-
-    protected static boolean isRateLimitError(@NotNull String errorText) {
-        return RATE_LIMIT_PATTERN.matcher(errorText).find();
-    }
-
-    protected void emitBannerEvent(@NotNull String message, @NotNull SessionUpdate.BannerLevel level,
-                                   @NotNull SessionUpdate.ClearOn clearOn,
-                                   @Nullable Consumer<SessionUpdate> onUpdate) {
-        if (onUpdate == null) return;
-        onUpdate.accept(new SessionUpdate.Banner(message, level, clearOn));
-    }
-
-    protected void emitRateLimitBanner(@NotNull String message,
-                                       @Nullable Consumer<SessionUpdate> onUpdate) {
-        emitBannerEvent(message, SessionUpdate.BannerLevel.WARNING, SessionUpdate.ClearOn.NEXT_SUCCESS, onUpdate);
     }
 
     protected void emitThought(@NotNull String text, @Nullable Consumer<SessionUpdate> onUpdate) {

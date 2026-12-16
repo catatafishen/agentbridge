@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -134,43 +133,6 @@ class AbstractClaudeClientTest {
     @Test
     void normalizeToolName_onlyPrefix() {
         assertEquals("", client.normalizeToolName("mcp__agentbridge__"));
-    }
-
-    // ── isRateLimitError (protected static) ─────────────────────────────
-
-    @Test
-    void isRateLimitError_hitLimit() throws Exception {
-        assertTrue(invokeIsRateLimitError("You hit your premium request limit"));
-    }
-
-    @Test
-    void isRateLimitError_rateLimit() throws Exception {
-        assertTrue(invokeIsRateLimitError("rate limit exceeded"));
-    }
-
-    @Test
-    void isRateLimitError_rateLimitWithHyphen() throws Exception {
-        assertTrue(invokeIsRateLimitError("rate-limit exceeded"));
-    }
-
-    @Test
-    void isRateLimitError_usageLimit() throws Exception {
-        assertTrue(invokeIsRateLimitError("Your usage limit has been reached"));
-    }
-
-    @Test
-    void isRateLimitError_caseInsensitive() throws Exception {
-        assertTrue(invokeIsRateLimitError("Rate Limit reached for this model"));
-    }
-
-    @Test
-    void isRateLimitError_noMatch() throws Exception {
-        assertFalse(invokeIsRateLimitError("connection refused"));
-    }
-
-    @Test
-    void isRateLimitError_emptyString() throws Exception {
-        assertFalse(invokeIsRateLimitError(""));
     }
 
     // ── resolveModel ──────────────────────────────────────────────────
@@ -445,13 +407,5 @@ class AbstractClaudeClientTest {
             assertEquals("a", client.testGetSessionOption("s1", "key"));
             assertEquals("b", client.testGetSessionOption("s2", "key"));
         }
-    }
-
-    // ── Reflection helpers ──────────────────────────────────────────────
-
-    private static boolean invokeIsRateLimitError(String errorText) throws Exception {
-        Method m = AbstractClaudeClient.class.getDeclaredMethod("isRateLimitError", String.class);
-        m.setAccessible(true);
-        return (boolean) m.invoke(null, errorText);
     }
 }
