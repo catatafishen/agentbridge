@@ -211,6 +211,17 @@ class PromptOrchestrator(
         { callbacks.appendNewEntries() },
     )
     private var pendingBanner: PendingBanner? = null
+
+    /**
+     * When the agent's usage limit lifts, parsed from the last prompt the agent refused for it; null when not
+     * limited. A successful turn clears it.
+     */
+    @Volatile
+    var rateLimitResetAt: java.time.Instant? = null
+        private set
+
+    /** Invoked on the EDT when the agent refuses a prompt with a usage-limit message that names a reset time. */
+    var onRateLimited: ((java.time.Instant) -> Unit)? = null
     private var turnHadContent = false
     private var codeChangeListener: Runnable? = null
 
@@ -744,6 +755,7 @@ class PromptOrchestrator(
         PsiBridgeService.getInstance(project).flushPendingAutoFormat()
         PsiBridgeService.getInstance(project).clearFileAccessTracking()
         pendingBanner = null
+        rateLimitResetAt = null
 
         consolePanel().finishResponse(turnToolCallCount, turnModelId, "")
         // Only count prompts against the Copilot quota when the active client is Copilot;
@@ -1392,6 +1404,7 @@ class PromptOrchestrator(
             isAuthenticationError = { authService.isAuthenticationError(it) },
             isClientHealthy = agentManager.isClientHealthy,
         )
+        noteRateLimit(c.displayMessage)
 
         if (c.shouldRestorePrompt) {
             consolePanel().removePromptEntry(pendingPromptEntryId)
@@ -1441,6 +1454,17 @@ class PromptOrchestrator(
             statusBanner()?.showError(bannerMsg, "Reconnect") { reconnectAfterError() }
         }
         e.printStackTrace()
+    }
+
+    /**
+     * A prompt refused for a usage limit says when the limit resets, e.g. Claude CLI's
+     * "You've hit your 5-hour limit · resets 6:20pm (Europe/Helsinki)". Remembering it lets the send
+     * button and the recovery prompt wait for it.
+     */
+    private fun noteRateLimit(message: String) {
+        val resetAt = RateLimitResetParser.parse(message) ?: return
+        rateLimitResetAt = resetAt
+        ApplicationManager.getApplication().invokeLater { onRateLimited?.invoke(resetAt) }
     }
 
     private fun reconnectAfterError() {

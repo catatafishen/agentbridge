@@ -46,6 +46,7 @@ class ChatToolWindowContent(
         private val LOG =
             com.intellij.openapi.diagnostic.Logger.getInstance(ChatToolWindowContent::class.java)
         const val MSG_LOADING = "Loading..."
+        private const val SCHEDULED_SEND_ID = "scheduled-send"
         const val MSG_UNKNOWN_ERROR = "Unknown error"
         const val CARD_CONNECT = "connect"
         const val CARD_CHAT = "chat"
@@ -1448,6 +1449,7 @@ class ChatToolWindowContent(
             createOrchestratorCallbacks(),
             toolWindow.disposable,
         )
+        promptOrchestrator.onRateLimited = { resetAt -> handleRateLimited(resetAt) }
 
         // Shortcut hint bar — initialized here so input wiring below can reference it.
         shortcutHintToolbar = ActionManager.getInstance()
@@ -1563,6 +1565,59 @@ class ChatToolWindowContent(
         }
     }
 
+    private var scheduledSendTimer: javax.swing.Timer? = null
+
+    private fun handleRateLimited(resetAt: java.time.Instant) {
+        val recovery = com.github.catatafishen.agentbridge.settings.RateLimitRecoverySettings.prompt
+        if (recovery.isBlank() || scheduledSendTimer != null) return
+        scheduleSend(resetAt, recovery)
+    }
+
+    private fun scheduleSend(at: java.time.Instant, text: String) {
+        cancelScheduledSend()
+        consolePanel.showQueuedMessage(SCHEDULED_SEND_ID, text, scheduledCaption(at))
+        val timer = javax.swing.Timer(1000) {
+            if (java.time.Instant.now().isBefore(at)) {
+                consolePanel.updateQueuedMessageCaption(SCHEDULED_SEND_ID, scheduledCaption(at))
+            } else {
+                fireScheduledSend(text)
+            }
+        }
+        timer.initialDelay = 0
+        timer.start()
+        scheduledSendTimer = timer
+    }
+
+    private fun scheduledCaption(at: java.time.Instant): String {
+        val remaining = java.time.Duration.between(java.time.Instant.now(), at).coerceAtLeast(java.time.Duration.ZERO)
+        val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+            .format(at.atZone(java.time.ZoneId.systemDefault()))
+        val countdown = String.format(
+            "%d:%02d:%02d", remaining.toHours(), remaining.toMinutesPart(), remaining.toSecondsPart(),
+        )
+        return "Usage limit reached. Sending at $time (in $countdown)"
+    }
+
+    /** Stops a pending scheduled send and removes its bubble; the text is not sent. */
+    private fun cancelScheduledSend() {
+        scheduledSendTimer?.stop()
+        scheduledSendTimer = null
+        consolePanel.removeQueuedMessage(SCHEDULED_SEND_ID)
+    }
+
+    private fun fireScheduledSend(text: String) {
+        cancelScheduledSend()
+        if (isSending) {
+            consolePanel.addInfoEntry("Scheduled prompt not sent: the agent is busy.")
+            return
+        }
+        // Whatever the user is typing now must survive: swap it out while the scheduled text goes through the normal send path.
+        val saved = promptTextArea.text
+        promptTextArea.text = text
+        onSendStopClicked()
+        if (saved.isNotBlank()) promptTextArea.text = saved
+    }
+
     private fun onSendStopClicked() {
         val rawText = promptTextArea.text.trim()
         if (isSending) {
@@ -1579,6 +1634,7 @@ class ChatToolWindowContent(
             return
         }
         consolePanel.disableQuickReplies()
+        cancelScheduledSend()
         statusBanner?.dismissCurrent()
         // Auto-clean approved review rows when a brand-new user turn starts (not nudge / queued follow-up).
         if (com.github.catatafishen.agentbridge.settings.McpServerSettings.getInstance(project).isAutoCleanReviewOnNewPrompt) {
@@ -2210,7 +2266,9 @@ class ChatToolWindowContent(
             button.toolTipText = presentation.description
             // Direct routing avoids the deprecated AnActionEvent.createFromAnAction.
             button.addActionListener {
-                if (!isSending) {
+                if (isRateLimited() && promptTextArea.text.trim().isNotEmpty()) {
+                    showRateLimitDropdown(button)
+                } else if (!isSending) {
                     onSendStopClicked()
                 } else {
                     showSendDropdown(button)
@@ -2248,6 +2306,46 @@ class ChatToolWindowContent(
                 return
             }
             showSendDropdown(sendButton ?: return)
+        }
+
+        private fun isRateLimited(): Boolean {
+            val reset = promptOrchestrator.rateLimitResetAt ?: return false
+            return reset.isAfter(java.time.Instant.now())
+        }
+
+        private fun showRateLimitDropdown(anchor: Component) {
+            val reset = promptOrchestrator.rateLimitResetAt ?: return
+            val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                .format(reset.atZone(java.time.ZoneId.systemDefault()))
+            val group = DefaultActionGroup()
+            group.add(object : AnAction(
+                "Send at $time", "The usage limit resets then; send this prompt automatically", AllIcons.Actions.Profile
+            ) {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun actionPerformed(e: AnActionEvent) = scheduleSendAt(reset)
+            })
+            group.add(object : AnAction("Send Now", "Send immediately despite the limit", AllIcons.Actions.Forward) {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun actionPerformed(e: AnActionEvent) {
+                    if (isSending) showSendDropdown(anchor) else onSendStopClicked()
+                }
+            })
+            JBPopupFactory.getInstance()
+                .createActionGroupPopup(
+                    null,
+                    group,
+                    DataContext.EMPTY_CONTEXT,
+                    JBPopupFactory.ActionSelectionAid.MNEMONICS,
+                    false
+                )
+                .showUnderneathOf(anchor)
+        }
+
+        private fun scheduleSendAt(at: java.time.Instant) {
+            val text = promptTextArea.text.trim()
+            if (text.isEmpty()) return
+            promptTextArea.text = ""
+            scheduleSend(at, text)
         }
 
         private fun showSendDropdown(anchor: Component) {
@@ -2799,8 +2897,14 @@ class ChatToolWindowContent(
                 sendQuickReply(text)
             }
         }
-        nativeChatPanel.onRestoreQueuedMessage = { _, text ->
+        nativeChatPanel.onRestoreQueuedMessage = { id, text ->
             ApplicationManager.getApplication().invokeLater {
+                if (id == SCHEDULED_SEND_ID) {
+                    // Pulling a scheduled send back to the input cancels its timer.
+                    cancelScheduledSend()
+                    promptTextArea.text = text
+                    return@invokeLater
+                }
                 promptTextArea.text = text
                 val idx = queuedTexts.lastIndexOf(text)
                 if (idx >= 0) queuedTexts.removeAt(idx)

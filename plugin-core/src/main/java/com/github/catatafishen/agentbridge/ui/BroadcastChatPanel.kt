@@ -375,8 +375,11 @@ class BroadcastChatPanel(
         dispatchUi { nativePanel.addNudgeEntry(id, text, source) }
     }
 
-    override fun showQueuedMessage(id: String, text: String) =
-        dispatchUi { nativePanel.showQueuedMessage(id, text) }
+    override fun showQueuedMessage(id: String, text: String, caption: String?) =
+        dispatchUi { nativePanel.showQueuedMessage(id, text, caption) }
+
+    override fun updateQueuedMessageCaption(id: String, caption: String) =
+        dispatchUi { nativePanel.updateQueuedMessageCaption(id, caption) }
 
     override fun removeQueuedMessage(id: String) = dispatchUi { nativePanel.removeQueuedMessage(id) }
 
