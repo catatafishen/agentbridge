@@ -6,6 +6,9 @@ import com.intellij.codeInspection.ex.InspectionToolWrapper;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.fileEditor.FileEditor;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -235,15 +238,27 @@ public final class PlatformApiCompat {
         return notifications;
     }
 
+    /**
+     * Runs a single provider's {@code collectNotificationData} on a pooled thread under a read
+     * action, bounded by {@link #NOTIFICATION_PROVIDER_TIMEOUT_MS}.
+     *
+     * <p>The provider runs under its own {@link ProgressIndicator}. Some providers (e.g. the
+     * TypeScript out-of-memory banner) call {@code runBlockingCancellable}, which throws
+     * {@code IllegalStateException: There is no ProgressIndicator or Job in this thread} on a bare
+     * pooled thread. The indicator also lets the timeout cancel the provider cooperatively.</p>
+     */
     @Nullable
     private static String fetchNotificationText(
         @NotNull EditorNotificationProvider provider,
         @NotNull Project project, @NotNull VirtualFile vf, @NotNull FileEditor editor) {
+        ProgressIndicator indicator = new EmptyProgressIndicator();
         Future<Function<? super FileEditor, ? extends JComponent>> future =
             ApplicationManager.getApplication().executeOnPooledThread(
-                () -> ApplicationManager.getApplication().runReadAction(
-                    (Computable<Function<? super FileEditor, ? extends JComponent>>)
-                        () -> provider.collectNotificationData(project, vf)));
+                () -> ProgressManager.getInstance().runProcess(
+                    () -> ApplicationManager.getApplication().runReadAction(
+                        (Computable<Function<? super FileEditor, ? extends JComponent>>)
+                            () -> provider.collectNotificationData(project, vf)),
+                    indicator));
         try {
             Function<? super FileEditor, ? extends JComponent> factory =
                 future.get(NOTIFICATION_PROVIDER_TIMEOUT_MS, TimeUnit.MILLISECONDS);
@@ -255,17 +270,20 @@ public final class PlatformApiCompat {
             }
             return null;
         } catch (TimeoutException e) {
+            indicator.cancel();
             future.cancel(true);
             LOG.warn("Skipped slow EditorNotificationProvider: "
                 + provider.getClass().getName()
-                + " (exceeded " + NOTIFICATION_PROVIDER_TIMEOUT_MS
-                + "ms — likely doing expensive index operations on EDT)");
+                + " (exceeded " + NOTIFICATION_PROVIDER_TIMEOUT_MS + "ms)");
             return null;
         } catch (InterruptedException e) {
+            indicator.cancel();
             Thread.currentThread().interrupt();
             return null;
         } catch (Exception e) {
-            // Skip failing providers — some may not be compatible with the current context
+            // Skip failing providers — some may not be compatible with the current context.
+            // Logged at debug so a provider that always fails is still diagnosable.
+            LOG.debug("EditorNotificationProvider failed: " + provider.getClass().getName(), e);
             return null;
         }
     }
