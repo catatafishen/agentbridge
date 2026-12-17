@@ -18,6 +18,7 @@ public final class GitFetchTool extends GitTool {
     private static final String PARAM_REMOTE = "remote";
     private static final String PARAM_BRANCH = "branch";
     private static final String PARAM_PRUNE = "prune";
+    private static final String DEFAULT_REMOTE = "origin";
 
     public GitFetchTool(Project project) {
         super(project);
@@ -59,7 +60,7 @@ public final class GitFetchTool extends GitTool {
     public @Nullable String resolvePermissionQuestion(@Nullable JsonObject args) {
         JsonObject enriched = args != null ? args.deepCopy() : new JsonObject();
         if (!enriched.has(PARAM_REMOTE)) {
-            enriched.addProperty(PARAM_REMOTE, "origin");
+            enriched.addProperty(PARAM_REMOTE, DEFAULT_REMOTE);
         }
         String resolved = PermissionTemplateUtil.substituteArgs(permissionTemplate(), enriched);
         return PermissionTemplateUtil.stripPlaceholders(resolved);
@@ -84,6 +85,21 @@ public final class GitFetchTool extends GitTool {
         String root = resolveRepoRootOrError(repoParam);
         if (root.startsWith("Error")) return root;
 
+        List<String> cmdArgs = buildFetchArgs(args);
+
+        String result = runGitIn(root, cmdArgs.toArray(String[]::new));
+        String output = result.isBlank() ? "Fetch completed successfully." : result;
+        markFetchCompleted(root);
+
+        return output + getBranchContextIn(root);
+    }
+
+    /**
+     * Builds the {@code git fetch} arguments. Git reads the first positional argument as the remote, so a
+     * branch given without a remote would be taken for a remote name; in that case the documented default
+     * remote ({@value #DEFAULT_REMOTE}) is put before it. With neither, git picks the remote itself.
+     */
+    static @NotNull List<String> buildFetchArgs(@NotNull JsonObject args) {
         List<String> cmdArgs = new ArrayList<>();
         cmdArgs.add("fetch");
 
@@ -95,18 +111,23 @@ public final class GitFetchTool extends GitTool {
             cmdArgs.add("--tags");
         }
 
-        if (args.has(PARAM_REMOTE) && !args.get(PARAM_REMOTE).getAsString().isEmpty()) {
-            cmdArgs.add(args.get(PARAM_REMOTE).getAsString());
+        String remote = nonEmptyString(args, PARAM_REMOTE);
+        String branch = nonEmptyString(args, PARAM_BRANCH);
+        if (remote == null && branch != null) {
+            remote = DEFAULT_REMOTE;
         }
-
-        if (args.has(PARAM_BRANCH) && !args.get(PARAM_BRANCH).getAsString().isEmpty()) {
-            cmdArgs.add(args.get(PARAM_BRANCH).getAsString());
+        if (remote != null) {
+            cmdArgs.add(remote);
         }
+        if (branch != null) {
+            cmdArgs.add(branch);
+        }
+        return cmdArgs;
+    }
 
-        String result = runGitIn(root, cmdArgs.toArray(String[]::new));
-        String output = result.isBlank() ? "Fetch completed successfully." : result;
-        markFetchCompleted(root);
-
-        return output + getBranchContextIn(root);
+    private static @Nullable String nonEmptyString(@NotNull JsonObject args, @NotNull String key) {
+        if (!args.has(key)) return null;
+        String value = args.get(key).getAsString();
+        return value.isEmpty() ? null : value;
     }
 }
