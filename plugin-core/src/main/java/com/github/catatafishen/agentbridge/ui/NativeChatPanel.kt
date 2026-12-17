@@ -2491,12 +2491,27 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
     }
 
     private val queuedMessages = mutableMapOf<String, JComponent>()
+    private val queuedCaptions = mutableMapOf<String, JBLabel>()
 
-    override fun showQueuedMessage(id: String, text: String) {
+    override fun showQueuedMessage(id: String, text: String, caption: String?) {
         removeQueuedMessage(id)
         val pane = createMarkdownPane(text)
+        val content: JComponent = if (caption != null) {
+            val label = JBLabel(caption).apply {
+                foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
+                font = com.intellij.util.ui.JBUI.Fonts.smallFont()
+            }
+            queuedCaptions[id] = label
+            JPanel(BorderLayout()).apply {
+                isOpaque = false
+                add(label, BorderLayout.NORTH)
+                add(pane, BorderLayout.CENTER)
+            }
+        } else {
+            pane
+        }
         val (row, _) = createMessageRow(
-            pane,
+            content,
             NativeChatColors.QUEUED_BUBBLE_BG,
             rightAligned = true,
             noBorder = true
@@ -2516,7 +2531,12 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         queuedMessages[id] = container
     }
 
+    override fun updateQueuedMessageCaption(id: String, caption: String) {
+        queuedCaptions[id]?.text = caption
+    }
+
     override fun removeQueuedMessage(id: String) {
+        queuedCaptions.remove(id)
         queuedMessages.remove(id)?.let {
             contentPanel.remove(it)
             contentPanel.revalidate()

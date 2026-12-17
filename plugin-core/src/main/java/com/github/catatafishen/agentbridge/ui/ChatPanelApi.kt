@@ -309,7 +309,10 @@ interface ChatPanelApi : Disposable {
     fun removeNudgeBubble(id: String)
     fun addNudgeEntry(id: String, text: String, source: NudgeSource = NudgeSource.HUMAN)
 
-    fun showQueuedMessage(id: String, text: String)
+    fun showQueuedMessage(id: String, text: String, caption: String? = null)
+
+    /** Updates the small caption (e.g. a countdown) shown above a queued message; no-op if it isn't shown. */
+    fun updateQueuedMessageCaption(id: String, caption: String)
     fun removeQueuedMessage(id: String)
     fun removeQueuedMessageByText(text: String)
 }
