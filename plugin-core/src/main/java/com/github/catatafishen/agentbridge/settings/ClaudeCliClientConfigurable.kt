@@ -6,7 +6,6 @@ import com.github.catatafishen.agentbridge.ui.ThemeColor
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.project.Project
-import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.dsl.builder.*
@@ -83,7 +82,10 @@ class ClaudeCliClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project
                 )
                 .bindText(
                     { AgentProfileManager.getInstance().loadExtraCliArgs(AgentProfileManager.CLAUDE_CLI_PROFILE_ID) },
-                    { AgentProfileManager.getInstance().saveExtraCliArgs(AgentProfileManager.CLAUDE_CLI_PROFILE_ID, it.trim()) }
+                    {
+                        AgentProfileManager.getInstance()
+                            .saveExtraCliArgs(AgentProfileManager.CLAUDE_CLI_PROFILE_ID, it.trim())
+                    }
                 )
         }
         row("Instructions file:") {

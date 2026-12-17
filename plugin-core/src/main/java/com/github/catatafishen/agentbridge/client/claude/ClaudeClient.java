@@ -172,7 +172,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
     private final int mcpPort;
     private final AgentConfig config;
     private final ProcessFactory processFactory;
-    /** The model saved for this profile: the one the next session starts on. */
+    /**
+     * The model saved for this profile: the one the next session starts on.
+     */
     private final Supplier<String> savedModel;
 
     /**
@@ -362,7 +364,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
 
     // ── Model listing ────────────────────────────────────────────────────────
 
-    /** Listed when the CLI cannot list its models, e.g. before {@code claude /login}. */
+    /**
+     * Listed when the CLI cannot list its models, e.g. before {@code claude /login}.
+     */
     private static final List<Model> FALLBACK_MODELS = List.of(
         new Model("default", "Default (recommended)", null, null),
         new Model("opus", "Opus", null, null),
@@ -783,7 +787,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
         }
     }
 
-    /** What handling one prompt's stream-json events needs besides the event itself. */
+    /**
+     * What handling one prompt's stream-json events needs besides the event itself.
+     */
     private record StreamContext(@NotNull CliStdin stdin,
                                  @NotNull ClaudeSubAgentRouter subAgents,
                                  @NotNull ClaudeContextGauge.Run context,
@@ -856,7 +862,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
         }
     }
 
-    /** Tool results arrive as a "user" event with tool_result content blocks. */
+    /**
+     * Tool results arrive as a "user" event with tool_result content blocks.
+     */
     private void handleUserEvent(@NotNull JsonObject event, @NotNull StreamContext ctx) {
         if (!event.has(FIELD_MESSAGE) || ctx.onUpdate() == null) return;
         JsonObject msg = event.getAsJsonObject(FIELD_MESSAGE);
@@ -974,7 +982,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
         }
     }
 
-    /** Moves the context gauge during the turn, once the model's window is known from an earlier turn. */
+    /**
+     * Moves the context gauge during the turn, once the model's window is known from an earlier turn.
+     */
     private static void reportLiveContext(@NotNull JsonObject message, @NotNull StreamContext ctx) {
         ClaudeContextGauge.Reading reading = ctx.context().onAssistantMessage(message);
         if (reading != null && ctx.onUpdate() != null) {
@@ -1003,7 +1013,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
         }
     }
 
-    /** A sub-agent's hand-back call shows as its text; every other tool call gets a chip. */
+    /**
+     * A sub-agent's hand-back call shows as its text; every other tool call gets a chip.
+     */
     private void streamToolUse(@NotNull JsonObject block, @NotNull AssistantMessage source,
                                @NotNull ClaudeSubAgentRouter subAgents) {
         String name = block.has("name") ? block.get("name").getAsString() : "";
@@ -1065,7 +1077,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
         emitToolCallEnd(event, extractToolResultContent(event), onUpdate);
     }
 
-    /** Emits the end of the tool call in tool_result {@code event}, with {@code content} as its result. */
+    /**
+     * Emits the end of the tool call in tool_result {@code event}, with {@code content} as its result.
+     */
     private void emitToolCallEnd(@NotNull JsonObject event, @NotNull String content,
                                  @Nullable Consumer<SessionUpdate> onUpdate) {
         LOG.info("[tool_result event] raw: " + event);

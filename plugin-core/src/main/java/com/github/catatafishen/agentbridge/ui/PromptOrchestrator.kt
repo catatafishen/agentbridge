@@ -145,6 +145,7 @@ class PromptOrchestrator(
     private val sessionSettings = SessionSettingsRestorer()
 
     internal var conversationSummaryInjected: Boolean = false
+
     @Volatile
     private var currentPromptThread: Thread? = null
 
