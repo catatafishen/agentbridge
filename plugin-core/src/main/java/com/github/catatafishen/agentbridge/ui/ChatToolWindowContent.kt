@@ -1450,6 +1450,7 @@ class ChatToolWindowContent(
             toolWindow.disposable,
         )
         promptOrchestrator.onRateLimited = { resetAt -> handleRateLimited(resetAt) }
+        com.intellij.openapi.util.Disposer.register(toolWindow.disposable) { scheduledSendTimer.stop() }
 
         // Shortcut hint bar — initialized here so input wiring below can reference it.
         shortcutHintToolbar = ActionManager.getInstance()
@@ -1565,57 +1566,35 @@ class ChatToolWindowContent(
         }
     }
 
-    private var scheduledSendTimer: javax.swing.Timer? = null
+    private val scheduledSendTimer: javax.swing.Timer = javax.swing.Timer(1000) { scheduledSend.tick() }
+
+    private val scheduledSend: ScheduledSend = ScheduledSend(object : ScheduledSend.Host {
+        override fun showBubble(text: String, caption: String) =
+            consolePanel.showQueuedMessage(SCHEDULED_SEND_ID, text, caption)
+
+        override fun updateCaption(caption: String) = consolePanel.updateQueuedMessageCaption(SCHEDULED_SEND_ID, caption)
+        override fun removeBubble() = consolePanel.removeQueuedMessage(SCHEDULED_SEND_ID)
+        override fun startTicking() = scheduledSendTimer.restart()
+        override fun stopTicking() = scheduledSendTimer.stop()
+        override fun isAgentBusy() = isSending
+
+        override fun send(text: String) {
+            // Whatever the user is typing now must survive: swap it out while the scheduled text goes through
+            // the normal send path.
+            val saved = promptTextArea.text
+            promptTextArea.text = text
+            onSendStopClicked()
+            if (saved.isNotBlank()) promptTextArea.text = saved
+        }
+
+        override fun reportNotSent(text: String) =
+            consolePanel.addInfoEntry("Scheduled prompt not sent: the agent is busy.")
+    })
 
     private fun handleRateLimited(resetAt: java.time.Instant) {
-        val recovery = com.github.catatafishen.agentbridge.settings.RateLimitRecoverySettings.prompt
-        if (recovery.isBlank() || scheduledSendTimer != null) return
-        scheduleSend(resetAt, recovery)
-    }
-
-    private fun scheduleSend(at: java.time.Instant, text: String) {
-        cancelScheduledSend()
-        consolePanel.showQueuedMessage(SCHEDULED_SEND_ID, text, scheduledCaption(at))
-        val timer = javax.swing.Timer(1000) {
-            if (java.time.Instant.now().isBefore(at)) {
-                consolePanel.updateQueuedMessageCaption(SCHEDULED_SEND_ID, scheduledCaption(at))
-            } else {
-                fireScheduledSend(text)
-            }
-        }
-        timer.initialDelay = 0
-        timer.start()
-        scheduledSendTimer = timer
-    }
-
-    private fun scheduledCaption(at: java.time.Instant): String {
-        val remaining = java.time.Duration.between(java.time.Instant.now(), at).coerceAtLeast(java.time.Duration.ZERO)
-        val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-            .format(at.atZone(java.time.ZoneId.systemDefault()))
-        val countdown = String.format(
-            "%d:%02d:%02d", remaining.toHours(), remaining.toMinutesPart(), remaining.toSecondsPart(),
+        scheduledSend.scheduleRecovery(
+            resetAt, com.github.catatafishen.agentbridge.settings.RateLimitRecoverySettings.prompt,
         )
-        return "Usage limit reached. Sending at $time (in $countdown)"
-    }
-
-    /** Stops a pending scheduled send and removes its bubble; the text is not sent. */
-    private fun cancelScheduledSend() {
-        scheduledSendTimer?.stop()
-        scheduledSendTimer = null
-        consolePanel.removeQueuedMessage(SCHEDULED_SEND_ID)
-    }
-
-    private fun fireScheduledSend(text: String) {
-        cancelScheduledSend()
-        if (isSending) {
-            consolePanel.addInfoEntry("Scheduled prompt not sent: the agent is busy.")
-            return
-        }
-        // Whatever the user is typing now must survive: swap it out while the scheduled text goes through the normal send path.
-        val saved = promptTextArea.text
-        promptTextArea.text = text
-        onSendStopClicked()
-        if (saved.isNotBlank()) promptTextArea.text = saved
     }
 
     private fun onSendStopClicked() {
@@ -1634,7 +1613,7 @@ class ChatToolWindowContent(
             return
         }
         consolePanel.disableQuickReplies()
-        cancelScheduledSend()
+        scheduledSend.cancel()
         statusBanner?.dismissCurrent()
         // Auto-clean approved review rows when a brand-new user turn starts (not nudge / queued follow-up).
         if (com.github.catatafishen.agentbridge.settings.McpServerSettings.getInstance(project).isAutoCleanReviewOnNewPrompt) {
@@ -2315,8 +2294,7 @@ class ChatToolWindowContent(
 
         private fun showRateLimitDropdown(anchor: Component) {
             val reset = promptOrchestrator.rateLimitResetAt ?: return
-            val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-                .format(reset.atZone(java.time.ZoneId.systemDefault()))
+            val time = ScheduledSendFormatter.clockTime(reset)
             val group = DefaultActionGroup()
             group.add(object : AnAction(
                 "Send at $time", "The usage limit resets then; send this prompt automatically", AllIcons.Actions.Profile
@@ -2345,7 +2323,7 @@ class ChatToolWindowContent(
             val text = promptTextArea.text.trim()
             if (text.isEmpty()) return
             promptTextArea.text = ""
-            scheduleSend(at, text)
+            scheduledSend.schedule(at, text)
         }
 
         private fun showSendDropdown(anchor: Component) {
@@ -2901,7 +2879,7 @@ class ChatToolWindowContent(
             ApplicationManager.getApplication().invokeLater {
                 if (id == SCHEDULED_SEND_ID) {
                     // Pulling a scheduled send back to the input cancels its timer.
-                    cancelScheduledSend()
+                    scheduledSend.cancel()
                     promptTextArea.text = text
                     return@invokeLater
                 }
