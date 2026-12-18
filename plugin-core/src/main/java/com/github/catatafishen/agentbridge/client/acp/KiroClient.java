@@ -49,6 +49,7 @@ public final class KiroClient extends AcpClient {
     private static final Logger LOG = Logger.getInstance(KiroClient.class);
     private static final String KEY_RAW_INPUT = "rawInput";
     private static final String KEY_AGENTBRIDGE = "@agentbridge/";
+    private static final String AGENTBRIDGE_ALL_TOOLS = "@agentbridge";
     private static final String KEY_STATUS = "status";
     private static final String KIRO_CLI = "kiro-cli";
     private static final String KIRO_DB_FILE = "data.sqlite3";
@@ -665,25 +666,35 @@ public final class KiroClient extends AcpClient {
         return List.of(KIRO_CLI, "acp", "--agent", "intellij-task", "--trust-all-tools");
     }
 
-    @Override
-    protected void beforeLaunch(String cwd, int mcpPort) throws IOException {
-        Path kiroDir = Path.of(SystemProperties.getUserHome(), ".kiro", "agents");
-        Files.createDirectories(kiroDir);
-        Path agentPath = kiroDir.resolve("intellij-task.json");
-
+    /**
+     * Builds the {@code intellij-task} agent definition written to {@code ~/.kiro/agents/}.
+     * All AgentBridge MCP tools are referenced as {@code @agentbridge}, the server name alone,
+     * which the agent format documents as all tools of a server. With {@code @agentbridge/*},
+     * Kiro CLI 2.16 was reported to load none of the AgentBridge tools (#986).
+     */
+    static JsonObject buildAgentDefinitionStatic() {
         JsonObject agent = new JsonObject();
         agent.addProperty("name", "intellij-task");
         agent.addProperty(KEY_DESCRIPTION, "IDE-only agent");
 
         JsonArray tools = new JsonArray();
-        tools.add("@agentbridge/*");
+        tools.add(AGENTBRIDGE_ALL_TOOLS);
         tools.add("web_fetch");
         tools.add("web_search");
         agent.add("tools", tools);
 
         JsonArray allowedTools = new JsonArray();
-        allowedTools.add("@agentbridge/*");
+        allowedTools.add(AGENTBRIDGE_ALL_TOOLS);
         agent.add("allowedTools", allowedTools);
+        return agent;
+    }
+
+    @Override
+    protected void beforeLaunch(String cwd, int mcpPort) throws IOException {
+        Path kiroDir = Path.of(SystemProperties.getUserHome(), ".kiro", "agents");
+        Files.createDirectories(kiroDir);
+        Path agentPath = kiroDir.resolve("intellij-task.json");
+        JsonObject agent = buildAgentDefinitionStatic();
 
         try (Writer writer = Files.newBufferedWriter(agentPath)) {
             gson.toJson(agent, writer);
