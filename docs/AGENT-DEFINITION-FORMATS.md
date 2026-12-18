@@ -109,7 +109,7 @@ See [JUNIE-TOOL-WORKAROUND.md](JUNIE-TOOL-WORKAROUND.md).
   "name": "intellij-agent",
   "tools": [
     "web_search",
-    "@agentbridge/*"
+    "@agentbridge"
   ],
   "allowedTools": [
     "@agentbridge/read_file",
