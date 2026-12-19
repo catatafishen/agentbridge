@@ -5,8 +5,11 @@ import java.awt.image.BufferedImage
 /**
  * The last frame a [NativeMarkdownPane] rendered, with the size, content version and backdrop
  * (see [PaneBackdrop]; null for a translucent frame) it was rendered for.
+ *
+ * The frame counts against the shared [ChatPaintCaches] budget, which drops it when the pane has
+ * not been painted recently.
  */
-internal class PaneFrameCache {
+internal class PaneFrameCache : PaintCacheOwner {
 
     var image: BufferedImage? = null
         private set
@@ -34,9 +37,21 @@ internal class PaneFrameCache {
         height = h
         this.version = version
         this.backdrop = backdrop
+        ChatPaintCaches.track(this, image)
+    }
+
+    /** Marks the frame as just painted, so the shared budget evicts it last. */
+    fun markUsed() {
+        image?.let { ChatPaintCaches.track(this, it) }
     }
 
     fun clear() {
+        image = null
+        ChatPaintCaches.release(this)
+    }
+
+    /** Called by [ChatPaintCaches] when the budget is exceeded; the budget has already forgotten this cache. */
+    override fun dropPaintCache() {
         image = null
     }
 }

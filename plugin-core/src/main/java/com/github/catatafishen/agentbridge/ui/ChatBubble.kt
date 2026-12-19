@@ -56,6 +56,9 @@ open class RoundedPanel(
     private var cachedBorderColorRGB = Int.MIN_VALUE
     private var cachedStyle = "modern"
 
+    /** Lets [ChatPaintCaches] drop the cached background when this bubble has not been painted recently. */
+    private val paintCacheOwner = PaintCacheOwner { cachedBg = null }
+
     /**
      * Fires after the resize burst quiets down, ensuring any bubble whose background
      * was blitted stale (wrong dimensions) gets an accurate repaint.
@@ -97,20 +100,31 @@ open class RoundedPanel(
         // stale-width bubble would re-arm the burst, preventing NativeMarkdownPane from painting
         // new content). Only NativeMarkdownPane.getPreferredSize() ticks the clock (a true resize
         // signal). The settleTimer below self-heals any stale background after the burst expires.
-        if (cachedBg != null && ResizeBurstClock.isBurstActive()) {
-            UIUtil.drawImage(g, cachedBg!!, 0, 0, null)
+        val stale = cachedBg
+        if (stale != null && ResizeBurstClock.isBurstActive()) {
+            ChatPaintCaches.track(paintCacheOwner, stale)
+            UIUtil.drawImage(g, stale, 0, 0, null)
             settleTimer.restart()
             return
         }
-        if (cachedBg == null || cachedBgW != w || cachedBgH != h ||
+        var bg = cachedBg
+        if (bg == null || cachedBgW != w || cachedBgH != h ||
             cachedBgColorRGB != bgRGB || cachedBorderColorRGB != borderRGB || cachedStyle != bubbleStyle
         ) {
-            cachedBg = renderBgToImage(w, h)
+            bg = renderBgToImage(w, h)
+            cachedBg = bg
             cachedBgW = w; cachedBgH = h
             cachedBgColorRGB = bgRGB; cachedBorderColorRGB = borderRGB
             cachedStyle = bubbleStyle
         }
-        UIUtil.drawImage(g, cachedBg!!, 0, 0, null)
+        ChatPaintCaches.track(paintCacheOwner, bg)
+        UIUtil.drawImage(g, bg, 0, 0, null)
+    }
+
+    override fun removeNotify() {
+        paintCacheOwner.dropPaintCache()
+        ChatPaintCaches.release(paintCacheOwner)
+        super.removeNotify()
     }
 
     // Colors below are alpha-composited from already-resolved JBColor components at paint time.

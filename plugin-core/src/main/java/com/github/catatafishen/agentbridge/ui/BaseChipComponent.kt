@@ -46,6 +46,12 @@ abstract class BaseChipComponent(kind: String?, settings: McpServerSettings?) : 
     private var cachedNormalBgRGB = Int.MIN_VALUE
     private var cachedHoverBgRGB = Int.MIN_VALUE
 
+    /** Lets [ChatPaintCaches] drop the cached chip images when this chip has not been painted recently. */
+    private val paintCacheOwner = PaintCacheOwner {
+        cachedNormal = null
+        cachedHover = null
+    }
+
     companion object {
         /** Chip height tracks editor font size so text never clips when the user scales up. DPI-aware. */
         val CHIP_HEIGHT: Int get() = JBUI.scale(PlatformApiCompat.getEditorFontSize() + 9)
@@ -65,7 +71,7 @@ abstract class BaseChipComponent(kind: String?, settings: McpServerSettings?) : 
     override fun getMaximumSize(): Dimension = Dimension(preferredSize.width, CHIP_HEIGHT)
 
     override fun paintComponent(g: Graphics) {
-        val w = width;
+        val w = width
         val h = height
         if (w <= 0 || h <= 0) return
         val normalRGB = bgCol.rgb
@@ -80,7 +86,14 @@ abstract class BaseChipComponent(kind: String?, settings: McpServerSettings?) : 
         } else {
             cachedNormal ?: renderChipImage(w, h, hovered = false).also { cachedNormal = it }
         }
+        ChatPaintCaches.track(paintCacheOwner, cachedNormal, cachedHover)
         UIUtil.drawImage(g, img, 0, 0, null)
+    }
+
+    override fun removeNotify() {
+        paintCacheOwner.dropPaintCache()
+        ChatPaintCaches.release(paintCacheOwner)
+        super.removeNotify()
     }
 
     private fun renderChipImage(w: Int, h: Int, hovered: Boolean): BufferedImage {
