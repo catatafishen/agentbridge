@@ -76,4 +76,19 @@ class PaneFrameCacheTest {
         assertFalse(cache.matches(100, 50, 7, BACKDROP));
         assertFalse(cache.isOfVersion(7));
     }
+
+    @Test
+    void budgetEvictionDropsTheFrameSoTheNextPaintRerenders() {
+        PaneFrameCache cache = cacheWithFrame(BACKDROP);
+        cache.dropPaintCache();
+        assertNull(cache.getImage());
+        assertFalse(cache.fits(100, 50, BACKDROP));
+    }
+
+    @Test
+    void markUsedOnAnEmptyCacheKeepsItEmpty() {
+        PaneFrameCache cache = new PaneFrameCache();
+        cache.markUsed();
+        assertNull(cache.getImage());
+    }
 }

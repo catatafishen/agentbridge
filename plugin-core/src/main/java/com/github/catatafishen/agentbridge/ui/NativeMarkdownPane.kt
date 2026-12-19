@@ -315,6 +315,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
         val backdrop = PaneBackdrop.resolve(this)
         val backdropRgb = backdrop?.rgb
         val frame = frameCache.image
+        frameCache.markUsed()
 
         // Exact cache hit: same bounds, content and backdrop — just blit.
         if (frame != null && frameCache.matches(w, h, contentVersion, backdropRgb)) {
@@ -515,6 +516,12 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
         frameCache.clear()
     }
 
+    /** A pane that left the UI keeps no frame; it re-renders if it is shown again. */
+    override fun removeNotify() {
+        frameCache.clear()
+        super.removeNotify()
+    }
+
     /**
      * Wheel routing: Shift+wheel over a code block scrolls it horizontally; every
      * other wheel event is forwarded to the enclosing scroll pane so the chat keeps
@@ -525,7 +532,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
             val view = findScrollableCodeViewAt(e.point)
             if (view != null && view.isScrollableNow()) {
                 e.consume()
-                view.scroll((e.wheelRotation * JBUI.scale(15)).toInt())
+                view.scroll(e.wheelRotation * JBUI.scale(15))
                 invalidatePaintCache()
                 repaint()
                 return
