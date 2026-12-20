@@ -67,17 +67,9 @@ public class ProfileBasedAgentConfig implements AgentConfig {
         this.project = project;
     }
 
-    /**
-     * Creates the appropriate {@link ProfileBasedAgentConfig} subclass for the given profile.
-     * Returns an {@link OpenCodeAgentConfig} for OpenCode, or a base {@code ProfileBasedAgentConfig}
-     * for all other agents.
-     */
     public static ProfileBasedAgentConfig create(@NotNull AgentProfile profile,
                                                  @Nullable ToolRegistry registry,
                                                  @Nullable Project project) {
-        if (OpenCodeAgentConfig.PROFILE_ID.equals(profile.getId())) {
-            return new OpenCodeAgentConfig(profile, registry, project);
-        }
         return new ProfileBasedAgentConfig(profile, registry, project);
     }
 
@@ -109,15 +101,6 @@ public class ProfileBasedAgentConfig implements AgentConfig {
      */
     protected @NotNull String getMcpContainerKey() {
         return MCP_SERVERS_KEY;
-    }
-
-    /**
-     * Returns agent-specific native tool names that should be denied in generated configs.
-     * Only applied when {@link AgentProfile#isExcludeAgentBuiltInTools()} is {@code true}.
-     * Default returns an empty list.
-     */
-    protected @NotNull List<String> getNativeToolDenyList() {
-        return List.of();
     }
 
     @Override
@@ -284,22 +267,6 @@ public class ProfileBasedAgentConfig implements AgentConfig {
      */
     public void configureLoginCommandEnvironment(@NotNull Map<String, String> environment, @Nullable String projectBasePath) {
         // No-op: all agents use standard home directories for authentication.
-    }
-
-    /**
-     * Format JSON with pretty printing, falling back to raw content if formatting fails.
-     */
-    @NotNull
-    protected String formatJsonSafely(@NotNull String json) {
-        try {
-            return new com.google.gson.GsonBuilder()
-                .setPrettyPrinting()
-                .create()
-                .toJson(JsonParser.parseString(json));
-        } catch (Exception e) {
-            LOG.warn("Failed to format JSON (invalid JSON?), using raw content. JSON: " + json, e);
-            return json;
-        }
     }
 
     @Override
@@ -562,53 +529,6 @@ public class ProfileBasedAgentConfig implements AgentConfig {
         if (allowCount > 0 || denyCount > 0) {
             LOG.info("Permission CLI flags: " + allowCount + " allowed, " + denyCount + " denied");
         }
-    }
-
-    /**
-     * Merges a {@code "permission"} block into an existing JSON config string.
-     * Reads per-tool permissions from plugin settings and adds them as
-     * {@code "permission": {"toolId": "allow|ask|deny", ...}}.
-     */
-    @NotNull
-    protected String mergePermissionsIntoConfig(@NotNull String configJson) {
-        try {
-            var parsed = com.google.gson.JsonParser.parseString(configJson).getAsJsonObject();
-            var permObj = buildPermissionJsonObject();
-            if (!permObj.isEmpty()) {
-                parsed.add("permission", permObj);
-                LOG.info("Merged " + permObj.size() + " tool permissions into agent config JSON");
-            }
-            return new com.google.gson.Gson().toJson(parsed);
-        } catch (Exception e) {
-            LOG.warn("Failed to merge permissions into config JSON — using original", e);
-            return configJson;
-        }
-    }
-
-    @NotNull
-    private com.google.gson.JsonObject buildPermissionJsonObject() {
-        var permObj = new com.google.gson.JsonObject();
-
-        // Subclasses may deny their agent's native built-in tools
-        if (profile.isExcludeAgentBuiltInTools()) {
-            for (String nativeTool : getNativeToolDenyList()) {
-                permObj.addProperty(nativeTool, "deny");
-            }
-        }
-
-        if (registry == null) return permObj;
-        var settings = getSettings();
-        for (var entry : registry.getAllTools()) {
-            if (entry.isBuiltIn()) {
-                if (profile.isExcludeAgentBuiltInTools()) {
-                    permObj.addProperty(entry.id(), "deny");
-                }
-                continue;
-            }
-            var perm = settings.getToolPermission(entry.id());
-            permObj.addProperty(entry.id(), perm.name().toLowerCase(java.util.Locale.ROOT));
-        }
-        return permObj;
     }
 
     /**
