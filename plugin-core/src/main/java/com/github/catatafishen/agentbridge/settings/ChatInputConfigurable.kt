@@ -262,6 +262,20 @@ class ChatInputConfigurable(private val project: Project) :
                 )
         }
         separator()
+        row("Usage-limit recovery prompt:") {
+            textField()
+                .align(AlignX.FILL)
+                .resizableColumn()
+                .comment(
+                    "When an agent refuses a prompt for a usage limit and says when it resets, this prompt is " +
+                        "queued and sent then. Leave empty to turn this off."
+                )
+                .bindText(
+                    { RateLimitRecoverySettings.prompt },
+                    { RateLimitRecoverySettings.prompt = it }
+                )
+        }
+        separator()
         row {
             checkBox("Auto-pause when typing")
                 .comment(

@@ -101,19 +101,6 @@ class ClaudeCliClientConfigurable(@Suppress("UNUSED_PARAMETER") project: Project
                     { profile()?.prependInstructionsTo = it.trim() }
                 )
         }
-        row("Rate-limit recovery prompt:") {
-            textField()
-                .align(AlignX.FILL)
-                .resizableColumn()
-                .comment(
-                    "When a usage limit is hit, this prompt is put in the input box (if empty) and sent " +
-                        "automatically when the limit resets. Leave empty to disable."
-                )
-                .bindText(
-                    { RateLimitRecoverySettings.prompt },
-                    { RateLimitRecoverySettings.prompt = it }
-                )
-        }
         row("Bubble color:") {
             cell(ThemeColorComboBox())
                 .comment(
