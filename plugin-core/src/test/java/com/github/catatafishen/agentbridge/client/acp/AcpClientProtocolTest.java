@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -581,6 +583,33 @@ class AcpClientProtocolTest {
         }
 
         @Test
+        void anErrorAnswerCarriesTheRetryTimeTheClientReadsFromIt() {
+            client.setPromptRetryAfter(Duration.ofMinutes(5));
+            when(mockTransport.sendRequest(eq(SESSION_PROMPT), any())).thenReturn(CompletableFuture.failedFuture(
+                new JsonRpcException(-32603, "Internal error: Free usage limit reached")));
+            Instant before = Instant.now();
+
+            var failure = assertThrows(ClientPromptException.class, () -> client.sendPrompt(prompt(), update -> {
+            }));
+
+            Instant retryAt = failure.getRetryAt();
+            assertNotNull(retryAt);
+            assertFalse(retryAt.isBefore(before.plus(Duration.ofMinutes(5))));
+            assertTrue(retryAt.isBefore(Instant.now().plus(Duration.ofMinutes(5)).plusSeconds(1)));
+        }
+
+        @Test
+        void anErrorAnswerHasNoRetryTimeByDefault() {
+            when(mockTransport.sendRequest(eq(SESSION_PROMPT), any())).thenReturn(CompletableFuture.failedFuture(
+                new JsonRpcException(-32603, "Internal error: Rate limit reached")));
+
+            var failure = assertThrows(ClientPromptException.class, () -> client.sendPrompt(prompt(), update -> {
+            }));
+
+            assertNull(failure.getRetryAt());
+        }
+
+        @Test
         void aPromptSentRightAfterStopWaitsUntilTheAgentHasEndedTheStoppedTurn() throws Exception {
             CompletableFuture<JsonElement> stoppedTurn = new CompletableFuture<>();
             CompletableFuture<JsonElement> nextTurn =
@@ -1123,6 +1152,16 @@ class AcpClientProtocolTest {
         }
 
         private volatile java.util.concurrent.Executor permissionExecutor = Runnable::run;
+        private volatile Duration promptRetryAfter;
+
+        void setPromptRetryAfter(Duration wait) {
+            this.promptRetryAfter = wait;
+        }
+
+        @Override
+        protected Duration promptRetryAfter(@NotNull JsonRpcException error) {
+            return promptRetryAfter;
+        }
 
         void setPermissionExecutor(java.util.concurrent.Executor executor) {
             this.permissionExecutor = executor;

@@ -1384,7 +1384,7 @@ class PromptOrchestrator(
             isAuthenticationError = { authService.isAuthenticationError(it) },
             isClientHealthy = agentManager.isClientHealthy,
         )
-        noteRateLimit(c.displayMessage)
+        c.rateLimitResetAt?.let { noteRateLimit(it) }
 
         if (c.shouldRestorePrompt) {
             consolePanel().removePromptEntry(pendingPromptEntryId)
@@ -1436,13 +1436,8 @@ class PromptOrchestrator(
         e.printStackTrace()
     }
 
-    /**
-     * A prompt refused for a usage limit says when the limit resets, e.g. Claude CLI's
-     * "You've hit your 5-hour limit · resets 6:20pm (Europe/Helsinki)". Remembering it lets the send
-     * button and the recovery prompt wait for it.
-     */
-    private fun noteRateLimit(message: String) {
-        val resetAt = RateLimitResetParser.parse(message) ?: return
+    /** Remembering when a usage limit resets lets the send button and the recovery prompt wait for it. */
+    private fun noteRateLimit(resetAt: java.time.Instant) {
         rateLimitResetAt = resetAt
         ApplicationManager.getApplication().invokeLater { onRateLimited?.invoke(resetAt) }
     }

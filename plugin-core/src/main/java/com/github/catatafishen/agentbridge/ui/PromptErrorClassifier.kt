@@ -2,6 +2,7 @@ package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.client.ClientException
 import com.github.catatafishen.agentbridge.client.ClientPromptException
+import java.time.Instant
 
 /**
  * Pure error classification for prompt errors.
@@ -20,13 +21,17 @@ object PromptErrorClassifier {
         val isProcessCrashWithRecovery: Boolean,
         val shouldRestorePrompt: Boolean,
         val displayMessage: String,
+        /** When a prompt refused by a rate or usage limit can be sent again, or null when not known. */
+        val rateLimitResetAt: Instant? = null,
     )
 
+    @JvmOverloads
     fun classify(
         exception: Exception,
         turnHadContent: Boolean,
         isAuthenticationError: (String) -> Boolean,
         isClientHealthy: Boolean,
+        now: Instant = Instant.now(),
     ): Classification {
         val isCancelled = exception is InterruptedException
             || exception.cause is InterruptedException
@@ -65,7 +70,17 @@ object PromptErrorClassifier {
             isProcessCrashWithRecovery = isProcessCrashWithRecovery,
             shouldRestorePrompt = !turnHadContent && !isCancelled,
             displayMessage = msg,
+            rateLimitResetAt = if (isCancelled) null else rateLimitResetAt(exception, msg, now),
         )
+    }
+
+    /**
+     * The retry time the client read from the agent's error, else a reset time named in the message (Claude CLI's
+     * "resets 6:20pm (Europe/Helsinki)"). Either way with [RateLimitResetParser.SAFETY_MARGIN] added.
+     */
+    private fun rateLimitResetAt(exception: Exception, message: String, now: Instant): Instant? {
+        val retryAt = causeChain(exception).filterIsInstance<ClientPromptException>().firstNotNullOfOrNull { it.retryAt }
+        return retryAt?.plus(RateLimitResetParser.SAFETY_MARGIN) ?: RateLimitResetParser.parse(message, now)
     }
 
     /** The message of the first exception in the cause chain that is an authentication error, or null. */
