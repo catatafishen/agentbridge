@@ -212,7 +212,7 @@ public final class ActiveAgentManager implements Disposable {
     @NotNull
     public AgentConfig getConfig() {
         if (cachedConfig == null) {
-            cachedConfig = ProfileBasedAgentConfig.create(getActiveProfile(), ToolRegistry.getInstance(project), project);
+            cachedConfig = ProfileBasedAgentConfig.create(getActiveProfile(), project);
         }
         return cachedConfig;
     }
@@ -550,14 +550,14 @@ public final class ActiveAgentManager implements Disposable {
         String defaultCommand = profile.getDefaultStartCommand();
 
         if (storedCommand.isEmpty() || storedCommand.equals(defaultCommand)) {
-            AgentConfig config = ProfileBasedAgentConfig.create(profile, ToolRegistry.getInstance(project), project);
+            AgentConfig config = ProfileBasedAgentConfig.create(profile, project);
             cachedConfig = config;
             return config;
         }
 
         // User has customised the command — use CommandOverrideAgentConfig
         LOG.info("Using custom start command for " + profile.getDisplayName() + ": " + storedCommand);
-        AgentConfig realConfig = ProfileBasedAgentConfig.create(profile, ToolRegistry.getInstance(project), project);
+        AgentConfig realConfig = ProfileBasedAgentConfig.create(profile, project);
         cachedConfig = realConfig;
         return new CommandOverrideAgentConfig(realConfig, storedCommand);
     }

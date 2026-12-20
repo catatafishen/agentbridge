@@ -11,7 +11,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import java.io.File;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -159,42 +158,12 @@ class CommandOverrideAgentConfigTest {
         assertEquals("copilot", config.getAgentBinaryPath());
     }
 
-    // ── buildAcpProcess ───────────────────────────────────────────────────────
-
-    @Test
-    @DisplayName("buildAcpProcess replaces first token with provided binaryPath")
-    void buildAcpProcessReplacesBinary() {
-        var config = new CommandOverrideAgentConfig(delegate, "old-binary --api --flag");
-        var pb = config.buildAcpProcess("/resolved/binary", "/project", 3333);
-        assertEquals(List.of("/resolved/binary", "--api", "--flag"), pb.command());
-    }
-
-    @Test
-    @DisplayName("buildAcpProcess with single-token command uses provided binaryPath")
-    void buildAcpProcessSingleTokenCommand() {
-        var config = new CommandOverrideAgentConfig(delegate, "copilot");
-        var pb = config.buildAcpProcess("/usr/local/bin/copilot", null, 4444);
-        assertEquals(List.of("/usr/local/bin/copilot"), pb.command());
-    }
-
-    @Test
-    @DisplayName("buildAcpProcess with blank command produces empty command list")
-    void buildAcpProcessBlankCommandEmptyList() {
-        var config = new CommandOverrideAgentConfig(delegate, "  ");
-        var pb = config.buildAcpProcess("anything", null, 1234);
-        assertTrue(pb.command().isEmpty());
-    }
-
     // ── parseCommand (via findAgentBinary) ────────────────────────────────────
 
     @Test
     @DisplayName("multi-word command is split on whitespace")
     void commandSplitOnWhitespace() throws ClientException {
         var config = new CommandOverrideAgentConfig(delegate, "  copilot   api   --model gpt-4  ");
-        // findAgentBinary returns the first token
         assertEquals("copilot", config.findAgentBinary());
-        // buildAcpProcess confirms full split
-        var pb = config.buildAcpProcess("copilot", null, 0);
-        assertEquals(List.of("copilot", "api", "--model", "gpt-4"), pb.command());
     }
 }

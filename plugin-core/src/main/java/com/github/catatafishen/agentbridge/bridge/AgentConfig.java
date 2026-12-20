@@ -48,19 +48,6 @@ public interface AgentConfig {
     String findAgentBinary() throws ClientException;
 
     /**
-     * Build the ProcessBuilder for launching the agent in ACP mode.
-     *
-     * @param binaryPath      path returned by {@link #findAgentBinary()}
-     * @param projectBasePath project root (for config-dir, working directory)
-     * @param mcpPort         port the MCP HTTP server listens on (for stdio proxy)
-     * @return configured ProcessBuilder ready to start
-     * @throws ClientException if the command cannot be built
-     */
-    @NotNull
-    ProcessBuilder buildAcpProcess(@NotNull String binaryPath, @Nullable String projectBasePath,
-                                   int mcpPort) throws ClientException;
-
-    /**
      * Extract agent-specific data from the ACP {@code initialize} response.
      * Called once after the handshake completes.
      */

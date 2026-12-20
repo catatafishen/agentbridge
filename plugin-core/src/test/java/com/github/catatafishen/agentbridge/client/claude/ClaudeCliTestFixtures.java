@@ -145,11 +145,6 @@ final class ClaudeCliTestFixtures {
         }
 
         @Override
-        public @NotNull ProcessBuilder buildAcpProcess(String s, String s1, int i) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
         public void parseInitializeResponse(@NotNull JsonObject o) {
             // No-op: the stub has no initialization payload to read.
         }

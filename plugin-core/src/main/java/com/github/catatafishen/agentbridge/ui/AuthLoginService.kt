@@ -4,7 +4,6 @@ import com.github.catatafishen.agentbridge.bridge.ProfileBasedAgentConfig
 import com.github.catatafishen.agentbridge.client.claude.ClaudeClient
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager
 import com.github.catatafishen.agentbridge.services.AgentProfileManager
-import com.github.catatafishen.agentbridge.services.ToolRegistry
 import com.github.catatafishen.agentbridge.settings.BinaryDetector
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
@@ -100,7 +99,7 @@ class AuthLoginService(private val project: Project) {
     private fun resolveAuthCommand(): List<String> {
         val agentManager = ActiveAgentManager.getInstance(project)
         val profile = agentManager.getActiveProfile()
-        val config = ProfileBasedAgentConfig.create(profile, ToolRegistry.getInstance(project), project)
+        val config = ProfileBasedAgentConfig.create(profile, project)
 
         // Resolve binary path without relying on the running client
         val binaryPath = config.agentBinaryPath
@@ -456,7 +455,7 @@ class AuthLoginService(private val project: Project) {
         try {
             val agentManager = ActiveAgentManager.getInstance(project)
             val profile = agentManager.getActiveProfile()
-            val config = ProfileBasedAgentConfig.create(profile, ToolRegistry.getInstance(project), project)
+            val config = ProfileBasedAgentConfig.create(profile, project)
             // Use login-specific env so HOME is NOT overridden (overriding HOME breaks copilot npm wrapper)
             config.configureLoginCommandEnvironment(pb.environment(), project.basePath)
         } catch (e: Exception) {
@@ -472,7 +471,7 @@ class AuthLoginService(private val project: Project) {
         return try {
             val agentManager = ActiveAgentManager.getInstance(project)
             val profile = agentManager.getActiveProfile()
-            val config = ProfileBasedAgentConfig.create(profile, ToolRegistry.getInstance(project), project)
+            val config = ProfileBasedAgentConfig.create(profile, project)
             val envMap = mutableMapOf<String, String>()
             config.configureLoginCommandEnvironment(envMap, project.basePath)
             envMap
