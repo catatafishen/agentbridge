@@ -45,7 +45,7 @@ class CodexClientProtocolTest {
         mockTransport = mock(JsonRpcTransport.class);
         mockApprovalHandler = mock(CodexApprovalHandler.class);
         AgentProfile profile = CodexClient.createDefaultProfile();
-        AgentConfig config = new ProfileBasedAgentConfig(profile, null);
+        AgentConfig config = new ProfileBasedAgentConfig(profile);
 
         client = new CodexClient(profile, config, null, null, 0, mockTransport, mockApprovalHandler);
     }
@@ -129,7 +129,7 @@ class CodexClientProtocolTest {
             ToolRegistry registry = new ToolRegistry(mock(Project.class));
             registry.register(runCommand);
             AgentProfile profile = CodexClient.createDefaultProfile();
-            client = new CodexClient(profile, new ProfileBasedAgentConfig(profile, null), registry, null, 0,
+            client = new CodexClient(profile, new ProfileBasedAgentConfig(profile), registry, null, 0,
                 mockTransport, mockApprovalHandler);
             setActiveTurn();
             List<SessionUpdate> updates = captureUpdates();

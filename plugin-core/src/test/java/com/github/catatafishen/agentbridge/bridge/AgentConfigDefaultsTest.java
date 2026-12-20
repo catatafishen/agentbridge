@@ -48,13 +48,6 @@ class AgentConfigDefaultsTest {
             }
 
             @Override
-            public @NotNull ProcessBuilder buildAcpProcess(@NotNull String binaryPath,
-                                                           @Nullable String projectBasePath,
-                                                           int mcpPort) throws ClientException {
-                return new ProcessBuilder("stub");
-            }
-
-            @Override
             public void parseInitializeResponse(@NotNull JsonObject result) {
                 // No-op test stub for default-method coverage.
             }

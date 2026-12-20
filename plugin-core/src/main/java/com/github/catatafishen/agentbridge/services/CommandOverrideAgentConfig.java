@@ -8,13 +8,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /**
- * Decorator that overrides binary discovery and process building with a user-provided
- * command string, while delegating all other agent-specific concerns (display name,
+ * Decorator that overrides binary discovery with a user-provided command string, while delegating all other agent-specific concerns (display name,
  * notification group, init parsing, auth, modes, tool config) to the wrapped config.
  *
  * <p>Used when the user edits the start command in the connect panel away from
@@ -58,17 +55,6 @@ final class CommandOverrideAgentConfig implements AgentConfig {
         }
         resolvedBinaryPath = binary;
         return binary;
-    }
-
-    @Override
-    public @NotNull ProcessBuilder buildAcpProcess(@NotNull String binaryPath,
-                                                   @Nullable String projectBasePath,
-                                                   int mcpPort) {
-        List<String> cmd = parseCommand();
-        if (!cmd.isEmpty()) {
-            cmd.set(0, binaryPath);
-        }
-        return new ProcessBuilder(cmd);
     }
 
     @Override
@@ -162,10 +148,9 @@ final class CommandOverrideAgentConfig implements AgentConfig {
     }
 
     private List<String> parseCommand() {
-        // Always return a mutable list: buildAcpProcess() replaces the first token in place.
         if (rawCommand.isBlank()) {
-            return new ArrayList<>();
+            return List.of();
         }
-        return new ArrayList<>(Arrays.asList(rawCommand.trim().split("\\s+")));
+        return List.of(rawCommand.trim().split("\\s+"));
     }
 }
