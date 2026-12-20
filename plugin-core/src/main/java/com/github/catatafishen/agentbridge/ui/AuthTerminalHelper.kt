@@ -3,7 +3,6 @@ package com.github.catatafishen.agentbridge.ui
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.SystemInfo
 
 private val LOG = Logger.getInstance("AuthTerminalHelper")
 
@@ -18,20 +17,6 @@ private val LOG = Logger.getInstance("AuthTerminalHelper")
 fun runAuthInEmbeddedTerminal(
     project: Project,
     command: String,
-    tabName: String,
-    onTerminalUnavailable: () -> Unit,
-) {
-    runAuthInEmbeddedTerminal(project, command, emptyMap(), tabName, onTerminalUnavailable)
-}
-
-/**
- * Opens a named tab in IntelliJ's embedded Terminal tool window and runs [command] once the
- * shell is ready, with additional environment variables exported first.
- */
-fun runAuthInEmbeddedTerminal(
-    project: Project,
-    command: String,
-    envVars: Map<String, String>,
     tabName: String,
     onTerminalUnavailable: () -> Unit,
 ) {
@@ -64,9 +49,8 @@ fun runAuthInEmbeddedTerminal(
                         // and has no callback.
                         Thread.sleep(100)
                     }
-                    val fullCommand = buildCommandWithEnvironment(command, envVars)
                     widget.javaClass.getMethod("executeCommand", String::class.java)
-                        .invoke(widget, fullCommand)
+                        .invoke(widget, command)
                 } catch (e: Exception) {
                     LOG.warn("Failed to execute auth command in terminal widget", e)
                     ApplicationManager.getApplication().invokeLater { onTerminalUnavailable() }
@@ -79,25 +63,5 @@ fun runAuthInEmbeddedTerminal(
             LOG.warn("Failed to open auth terminal tab", e)
             onTerminalUnavailable()
         }
-    }
-}
-
-/**
- * Builds a shell command that exports environment variables before running the main command.
- * Handles both Unix-like and Windows shells.
- */
-private fun buildCommandWithEnvironment(command: String, envVars: Map<String, String>): String {
-    if (envVars.isEmpty()) return command
-
-    val isWindows = SystemInfo.isWindows
-
-    return if (isWindows) {
-        // Windows cmd: set VAR=value && command
-        val exports = envVars.entries.joinToString(" && ") { (key, value) -> "set $key=$value" }
-        "$exports && $command"
-    } else {
-        // Unix shells: export VAR=value; command
-        val exports = envVars.entries.joinToString("; ") { (key, value) -> "export $key='$value'" }
-        "$exports; $command"
     }
 }

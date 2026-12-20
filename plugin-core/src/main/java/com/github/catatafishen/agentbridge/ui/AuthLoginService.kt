@@ -268,7 +268,7 @@ class AuthLoginService(private val project: Project) {
     private fun startTerminalSignInExternal(command: String) {
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
-                launchExternalTerminal(command, emptyMap())
+                launchExternalTerminal(command)
             } catch (e: Exception) {
                 LOG.warn("Could not open external terminal for sign-in: $command", e)
                 ApplicationManager.getApplication().invokeLater {
@@ -383,7 +383,7 @@ class AuthLoginService(private val project: Project) {
     private fun startCopilotLoginExternal(command: String) {
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
-                launchExternalTerminal(command, emptyMap())
+                launchExternalTerminal(command)
             } catch (e: Exception) {
                 LOG.warn("Could not open external terminal for Copilot auth", e)
                 ApplicationManager.getApplication().invokeLater {
@@ -401,7 +401,7 @@ class AuthLoginService(private val project: Project) {
     private fun startGhLoginExternal() {
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
-                launchExternalTerminal("gh auth login", emptyMap())
+                launchExternalTerminal("gh auth login")
             } catch (e: Exception) {
                 LOG.warn("Could not open external terminal for GitHub auth", e)
                 ApplicationManager.getApplication().invokeLater {
@@ -416,34 +416,25 @@ class AuthLoginService(private val project: Project) {
         }
     }
 
-    private fun launchExternalTerminal(command: String, envVars: Map<String, String>) {
-        val fullCommand = buildCommandWithEnvironment(command, envVars)
-
+    private fun launchExternalTerminal(command: String) {
         when {
             SystemInfo.isWindows ->
-                ProcessBuilder("cmd", "/c", "start", "cmd", "/k", fullCommand).start()
+                ProcessBuilder("cmd", "/c", "start", "cmd", "/k", command).start()
 
             SystemInfo.isMac ->
                 ProcessBuilder(
                     "osascript", "-e",
-                    "tell application \"Terminal\" to do script \"$fullCommand\"",
+                    "tell application \"Terminal\" to do script \"$command\"",
                 ).start()
 
             else ->
                 ProcessBuilder(
                     "sh", "-c",
-                    "x-terminal-emulator -e '$fullCommand' || " +
-                        "gnome-terminal -- bash -c '$fullCommand' || " +
-                        "konsole -e bash -c '$fullCommand' || " +
-                        "xterm -e bash -c '$fullCommand'",
+                    "x-terminal-emulator -e '$command' || " +
+                        "gnome-terminal -- bash -c '$command' || " +
+                        "konsole -e bash -c '$command' || " +
+                        "xterm -e bash -c '$command'",
                 ).start()
         }
     }
-
-    /**
-     * Builds a shell command that exports environment variables before running the main command.
-     * Handles both Unix-like and Windows shells.
-     */
-    private fun buildCommandWithEnvironment(command: String, envVars: Map<String, String>): String =
-        AuthCommandBuilder.buildCommandWithEnvironment(command, envVars)
 }

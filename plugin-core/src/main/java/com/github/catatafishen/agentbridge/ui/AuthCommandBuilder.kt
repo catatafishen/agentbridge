@@ -1,9 +1,7 @@
 package com.github.catatafishen.agentbridge.ui
 
-import com.intellij.openapi.util.SystemInfo
-
 /**
- * Pure parsing and command-building logic for auth flows.
+ * Pure parsing logic for auth flows.
  * Extracted from [AuthLoginService] to enable unit testing without Project or UI dependencies.
  */
 object AuthCommandBuilder {
@@ -46,28 +44,5 @@ object AuthCommandBuilder {
         val url = urlMatch?.value ?: existingUrl
 
         return ParseResult(code, url)
-    }
-
-    /**
-     * Builds a shell command that exports environment variables before running the main command.
-     * Handles both Unix-like (`export K='V'; cmd`) and Windows (`set K=V && cmd`) shells.
-     */
-    fun buildCommandWithEnvironment(command: String, envVars: Map<String, String>): String {
-        if (envVars.isEmpty()) return command
-
-        val isWindows = SystemInfo.isWindows
-
-        return if (isWindows) {
-            // Windows cmd: set VAR=value && command
-            val exports = envVars.entries.joinToString(" && ") { (key, value) -> "set $key=$value" }
-            "$exports && $command"
-        } else {
-            // Unix shells: export VAR=value; command
-            // Wrap value in single quotes; escape embedded single quotes using the '\'' shell idiom
-            val exports = envVars.entries.joinToString("; ") { (key, value) ->
-                "export $key='${value.replace("'", "'\\''")}'"
-            }
-            "$exports; $command"
-        }
     }
 }

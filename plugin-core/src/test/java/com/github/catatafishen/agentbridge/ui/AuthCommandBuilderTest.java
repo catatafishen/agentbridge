@@ -2,10 +2,6 @@ package com.github.catatafishen.agentbridge.ui;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.Map;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -267,70 +263,5 @@ class AuthCommandBuilderTest {
         String str = pr.toString();
         assertTrue(str.contains("CODE"));
         assertTrue(str.contains("URL"));
-    }
-
-    // ─── buildCommandWithEnvironment ─────────────────────────────────────
-
-    @Test
-    void buildCommandWithEnvironment_emptyMap_returnsCommandUnchanged() {
-        String result = AuthCommandBuilder.INSTANCE.buildCommandWithEnvironment(
-            "copilot auth", Collections.emptyMap());
-        assertEquals("copilot auth", result);
-    }
-
-    @Test
-    void buildCommandWithEnvironment_singleEnvVar_unixFormat() {
-        // This test assumes a Unix-like OS (Linux/macOS)
-        String osName = System.getProperty("os.name").toLowerCase();
-        if (osName.contains("win")) {
-            return; // skip on Windows
-        }
-
-        Map<String, String> env = Collections.singletonMap("TOKEN", "abc123");
-        String result = AuthCommandBuilder.INSTANCE.buildCommandWithEnvironment(
-            "copilot auth", env);
-        assertEquals("export TOKEN='abc123'; copilot auth", result);
-    }
-
-    @Test
-    void buildCommandWithEnvironment_multipleEnvVars_unixFormat() {
-        String osName = System.getProperty("os.name").toLowerCase();
-        if (osName.contains("win")) {
-            return; // skip on Windows
-        }
-
-        // Use LinkedHashMap to guarantee insertion order
-        Map<String, String> env = new LinkedHashMap<>();
-        env.put("KEY1", "val1");
-        env.put("KEY2", "val2");
-
-        String result = AuthCommandBuilder.INSTANCE.buildCommandWithEnvironment(
-            "my-command", env);
-        assertEquals("export KEY1='val1'; export KEY2='val2'; my-command", result);
-    }
-
-    @Test
-    void buildCommandWithEnvironment_preservesCommandExactly() {
-        String osName = System.getProperty("os.name").toLowerCase();
-        if (osName.contains("win")) {
-            return; // skip on Windows
-        }
-
-        String command = "npx @anthropic/copilot auth --flag=value";
-        Map<String, String> env = Collections.singletonMap("PATH", "/usr/bin");
-        String result = AuthCommandBuilder.INSTANCE.buildCommandWithEnvironment(command, env);
-        assertTrue(result.endsWith("; " + command));
-    }
-
-    @Test
-    void buildCommandWithEnvironment_envVarWithSpecialChars_unixFormat() {
-        String osName = System.getProperty("os.name").toLowerCase();
-        if (osName.contains("win")) {
-            return; // skip on Windows
-        }
-
-        Map<String, String> env = Collections.singletonMap("MY_VAR", "hello world");
-        String result = AuthCommandBuilder.INSTANCE.buildCommandWithEnvironment("cmd", env);
-        assertEquals("export MY_VAR='hello world'; cmd", result);
     }
 }
