@@ -1,9 +1,7 @@
 package com.github.catatafishen.agentbridge.client.claude;
 
 import com.github.catatafishen.agentbridge.bridge.AgentConfig;
-import com.github.catatafishen.agentbridge.bridge.AuthMethod;
 import com.github.catatafishen.agentbridge.services.AgentProfile;
-import com.google.gson.JsonObject;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.ByteArrayInputStream;
@@ -124,49 +122,5 @@ final class ClaudeCliTestFixtures {
     }
 
     static final class StubAgentConfig implements AgentConfig {
-        @Override
-        public @NotNull String getDisplayName() {
-            return "test-claude";
-        }
-
-        @Override
-        public @NotNull String getNotificationGroupId() {
-            return "test";
-        }
-
-        @Override
-        public void prepareForLaunch(String s) {
-            // No-op: the stub never launches a real agent process.
-        }
-
-        @Override
-        public @NotNull String findAgentBinary() {
-            return "/usr/bin/claude";
-        }
-
-        @Override
-        public void parseInitializeResponse(@NotNull JsonObject o) {
-            // No-op: the stub has no initialization payload to read.
-        }
-
-        @Override
-        public String parseModelUsage(JsonObject o) {
-            return null;
-        }
-
-        @Override
-        public @NotNull AuthMethod getAuthMethod() {
-            return new AuthMethod();
-        }
-
-        @Override
-        public String getAgentBinaryPath() {
-            return "/usr/bin/claude";
-        }
-
-        @Override
-        public String getSessionInstructions() {
-            return null;
-        }
     }
 }

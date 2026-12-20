@@ -37,7 +37,7 @@ import javax.swing.*
 class AcpConnectPanel(
     private val project: Project,
     private val parentDisposable: Disposable,
-    private val onConnect: (String, String?, Boolean) -> Unit
+    private val onConnect: (String, Boolean) -> Unit
 ) : JBPanel<AcpConnectPanel>(BorderLayout()) {
 
     companion object {
@@ -698,13 +698,10 @@ class AcpConnectPanel(
 
         val profileId = selectedProfile.id
 
-        val cmd = if (selectedProfile.requiresStartCommand()) agentManager.getCustomAcpCommandFor(profileId) else ""
-        if (selectedProfile.requiresStartCommand() && cmd.isBlank()) {
+        if (selectedProfile.requiresStartCommand() && selectedProfile.defaultStartCommand.isBlank()) {
             statusBanner.showError("No start command configured for ${selectedProfile.displayName} — check Settings.")
             return
         }
-
-        val customCommand = if (cmd.isNotBlank() && cmd != selectedProfile.defaultStartCommand) cmd else null
 
         // Show immediate visual feedback before any work starts, so the EDT is free to repaint
         // the button before applySessionChoice or onConnect run.
@@ -718,7 +715,7 @@ class AcpConnectPanel(
         // the session, which should not block the current event handler.
         ApplicationManager.getApplication().invokeLater {
             val freshSession = applySessionChoice(profileId)
-            onConnect(profileId, customCommand, freshSession)
+            onConnect(profileId, freshSession)
         }
     }
 
