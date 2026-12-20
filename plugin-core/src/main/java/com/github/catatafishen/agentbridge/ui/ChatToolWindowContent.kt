@@ -327,7 +327,7 @@ class ChatToolWindowContent(
     private fun wireUpWebServerCallbacks() {
         ChatWebServer.getInstance(project)?.also { ws ->
             ws.setOnConnect { profileId ->
-                ApplicationManager.getApplication().invokeLater { connectToAgent(profileId, null) }
+                ApplicationManager.getApplication().invokeLater { connectToAgent(profileId) }
             }
             ws.setOnDisconnect {
                 ApplicationManager.getApplication().invokeLater { disconnectFromAgent() }
@@ -380,8 +380,8 @@ class ChatToolWindowContent(
         setupTitleBarActions()
         wireUpWebServerCallbacks()
 
-        connectPanel = AcpConnectPanel(project, toolWindow.disposable) { profileId, customCommand, freshSession ->
-            connectToAgent(profileId, customCommand, freshSession)
+        connectPanel = AcpConnectPanel(project, toolWindow.disposable) { profileId, freshSession ->
+            connectToAgent(profileId, freshSession)
         }
         mainPanel.add(connectPanel, CARD_CONNECT)
 
@@ -468,10 +468,7 @@ class ChatToolWindowContent(
      *                     the chat panel to be cleared if it already contains messages from a
      *                     previous connection.
      */
-    private fun connectToAgent(profileId: String, customCommand: String?, freshSession: Boolean = false) {
-        if (customCommand != null) {
-            agentManager.setCustomAcpCommand(customCommand)
-        }
+    private fun connectToAgent(profileId: String, freshSession: Boolean = false) {
         if (agentManager.activeProfileId != profileId) {
             agentManager.switchAgent(profileId)
         }

@@ -64,11 +64,11 @@ object DefaultsSections {
         PropertyDefaultsSection(
             id = "client-options",
             title = "Agent client options",
-            description = "Per agent: custom start command, model, agent, mode, effort and limits. Options an agent reports itself " +
+            description = "Per agent: model, agent, mode, effort and limits. Options an agent reports itself " +
                 "(other than effort) are not copied.",
             keys = {
                 AgentProfileManager.getInstance().allProfiles.flatMap {
-                    GenericSettings.userChoiceKeys(it.id) + ActiveAgentManager.customAcpCommandKey(it.id)
+                    GenericSettings.userChoiceKeys(it.id)
                 }
             },
         ),

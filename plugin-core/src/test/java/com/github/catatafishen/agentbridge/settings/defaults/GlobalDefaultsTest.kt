@@ -541,15 +541,6 @@ class GlobalDefaultsTest {
         }
 
         @Test
-        fun `the custom start command is copied under the per-profile key the accessors use`() {
-            assertEquals("agent.customAcpCommand.claude-cli", ActiveAgentManager.customAcpCommandKey("claude-cli"))
-            assertTrue(
-                ActiveAgentManager.USER_CHOICE_KEYS.none { it == "agent.customAcpCommand" },
-                "the unsuffixed prefix is not a key anything reads or writes",
-            )
-        }
-
-        @Test
         fun `tool permission keys are the ones GenericSettings reads and writes`() {
             assertEquals("tool.perm.read_file", GenericSettings.toolPermissionKey("read_file"))
             assertEquals("tool.outsideProjectAccess", GenericSettings.outsideProjectAccessKey())

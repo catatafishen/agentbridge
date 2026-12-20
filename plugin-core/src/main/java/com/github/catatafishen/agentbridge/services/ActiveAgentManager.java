@@ -1,6 +1,5 @@
 package com.github.catatafishen.agentbridge.services;
 
-import com.github.catatafishen.agentbridge.bridge.AgentConfig;
 import com.github.catatafishen.agentbridge.bridge.ProfileBasedAgentConfig;
 import com.github.catatafishen.agentbridge.client.AbstractClient;
 import com.github.catatafishen.agentbridge.client.ClientRegistry;
@@ -54,7 +53,6 @@ public final class ActiveAgentManager implements Disposable {
     private static final String KEY_FOLLOW_AGENT_TOOL_WINDOWS = ToolLayerSettings.FOLLOW_AGENT_TOOL_WINDOWS_KEY;
     private static final String KEY_INJECT_CONV_HISTORY = "agent.injectConversationHistory";
     private static final String KEY_AUTO_CONNECT = "agent.autoConnect";
-    private static final String KEY_CUSTOM_ACP_COMMAND = "agent.customAcpCommand";
     private static final String KEY_SHARED_TURN_TIMEOUT_MINUTES = "agent.sharedTurnTimeoutMinutes";
     private static final String KEY_SHARED_INACTIVITY_TIMEOUT_SECONDS = "agent.sharedInactivityTimeoutSeconds";
     private static final String KEY_SHARED_MAX_TOOL_CALLS = "agent.sharedMaxToolCallsPerTurn";
@@ -74,7 +72,6 @@ public final class ActiveAgentManager implements Disposable {
     private final AtomicLong agentGeneration = new AtomicLong();
 
     private final AtomicReference<AbstractClient> acpClient = new AtomicReference<>();
-    private AgentConfig cachedConfig;
     private GenericSettings cachedSettings;
     private GenericAgentUiSettings cachedUiSettings;
     private volatile boolean started;
@@ -184,7 +181,7 @@ public final class ActiveAgentManager implements Disposable {
 
         LOG.info("Switching active agent from " + previousId + " to " + profileId);
         stop();
-        clearCachedConfig();
+        clearCachedSettings();
         PropertiesComponent.getInstance(project).setValue(KEY_ACTIVE_PROFILE, profileId);
 
         for (Runnable listener : switchListeners) {
@@ -205,17 +202,6 @@ public final class ActiveAgentManager implements Disposable {
     }
 
     // ── Agent lifecycle (absorbed from AgentService) ─────────────────────────
-
-    /**
-     * Returns the agent configuration for the active profile.
-     */
-    @NotNull
-    public AgentConfig getConfig() {
-        if (cachedConfig == null) {
-            cachedConfig = ProfileBasedAgentConfig.create(getActiveProfile(), project);
-        }
-        return cachedConfig;
-    }
 
     /**
      * Returns the UI settings for the active profile.
@@ -272,15 +258,6 @@ public final class ActiveAgentManager implements Disposable {
             Math.max(0, count),
             DEFAULT_MAX_TOOL_CALLS_PER_TURN
         );
-    }
-
-    /**
-     * The property that holds the custom start command of one agent profile. Lives with the other
-     * per-agent choices, so the global defaults list it for every profile.
-     */
-    @NotNull
-    public static String customAcpCommandKey(@NotNull String profileId) {
-        return KEY_CUSTOM_ACP_COMMAND + "." + profileId;
     }
 
     private static final String KEY_BRANCH_SESSION_AT_STARTUP = "agent.branchSessionAtStartup";
@@ -411,18 +388,16 @@ public final class ActiveAgentManager implements Disposable {
                 previous.close();
             }
 
-            clearCachedConfig();
+            clearCachedSettings();
 
             AbstractClient client = switch (profile.getTransportType()) {
                 case CLAUDE_CLI -> {
                     int mcpPort = resolveMcpPort();
-                    AgentConfig config = resolveStartConfig();
-                    yield new ClaudeClient(profile, config, ToolRegistry.getInstance(project), project, mcpPort);
+                    yield new ClaudeClient(profile, new ProfileBasedAgentConfig(profile), ToolRegistry.getInstance(project), project, mcpPort);
                 }
                 case CODEX_APP_SERVER -> {
                     int mcpPort = resolveMcpPort();
-                    AgentConfig config = resolveStartConfig();
-                    yield new CodexClient(profile, config, ToolRegistry.getInstance(project), project, mcpPort);
+                    yield new CodexClient(profile, new ProfileBasedAgentConfig(profile), ToolRegistry.getInstance(project), project, mcpPort);
                 }
                 case ACP, IN_PROCESS -> createAcpClient(agentId);
             };
@@ -486,7 +461,7 @@ public final class ActiveAgentManager implements Disposable {
         sessionSwitchService.prepareSession(getActiveProfileId());
 
         stop();
-        clearCachedConfig();
+        clearCachedSettings();
         start();
     }
 
@@ -537,29 +512,6 @@ public final class ActiveAgentManager implements Disposable {
         }
         LOG.warn("No MCP server available — IntelliJ code tools will be unavailable for this session.");
         return 0;
-    }
-
-    /**
-     * Returns the config to use for starting the ACP process.
-     * If the user has customised the start command, wraps it as a command override.
-     */
-    @NotNull
-    private AgentConfig resolveStartConfig() {
-        AgentProfile profile = getActiveProfile();
-        String storedCommand = getCustomAcpCommand();
-        String defaultCommand = profile.getDefaultStartCommand();
-
-        if (storedCommand.isEmpty() || storedCommand.equals(defaultCommand)) {
-            AgentConfig config = ProfileBasedAgentConfig.create(profile, project);
-            cachedConfig = config;
-            return config;
-        }
-
-        // User has customised the command — use CommandOverrideAgentConfig
-        LOG.info("Using custom start command for " + profile.getDisplayName() + ": " + storedCommand);
-        AgentConfig realConfig = ProfileBasedAgentConfig.create(profile, project);
-        cachedConfig = realConfig;
-        return new CommandOverrideAgentConfig(realConfig, storedCommand);
     }
 
     private void ensureSettingsForActiveProfile() {
@@ -630,8 +582,7 @@ public final class ActiveAgentManager implements Disposable {
         throw new IllegalArgumentException("Unknown ACP agent profile: " + profileId);
     }
 
-    private void clearCachedConfig() {
-        cachedConfig = null;
+    private void clearCachedSettings() {
         cachedSettings = null;
         cachedUiSettings = null;
     }
@@ -752,46 +703,6 @@ public final class ActiveAgentManager implements Disposable {
 
     public void setAutoConnect(boolean enabled) {
         PropertiesComponent.getInstance(project).setValue(KEY_AUTO_CONNECT, enabled, false);
-    }
-
-    // ── Custom ACP command (per-profile) ─────────────────────────────────────
-
-    @NotNull
-    public String getCustomAcpCommand() {
-        String profileId = getActiveProfileId();
-        String stored = PropertiesComponent.getInstance(project)
-            .getValue(customAcpCommandKey(profileId));
-        if (stored != null && !stored.isEmpty()) {
-            return stored;
-        }
-        return getActiveProfile().getDefaultStartCommand();
-    }
-
-    public void setCustomAcpCommand(@NotNull String command) {
-        String profileId = getActiveProfileId();
-        String defaultCommand = getActiveProfile().getDefaultStartCommand();
-        String value = command.equals(defaultCommand) ? "" : command;
-        PropertiesComponent.getInstance(project)
-            .setValue(customAcpCommandKey(profileId), value, "");
-    }
-
-    @NotNull
-    public String getCustomAcpCommandFor(@NotNull String profileId) {
-        String stored = PropertiesComponent.getInstance(project)
-            .getValue(customAcpCommandKey(profileId));
-        if (stored != null && !stored.isEmpty()) {
-            return stored;
-        }
-        AgentProfile profile = AgentProfileManager.getInstance().getProfile(profileId);
-        return profile != null ? profile.getDefaultStartCommand() : "";
-    }
-
-    public void setCustomAcpCommandFor(@NotNull String profileId, @NotNull String command) {
-        AgentProfile profile = AgentProfileManager.getInstance().getProfile(profileId);
-        String defaultCommand = profile != null ? profile.getDefaultStartCommand() : "";
-        String value = command.equals(defaultCommand) ? "" : command;
-        PropertiesComponent.getInstance(project)
-            .setValue(customAcpCommandKey(profileId), value, "");
     }
 
     // ── Backwards compatibility ──────────────────────────────────────────────

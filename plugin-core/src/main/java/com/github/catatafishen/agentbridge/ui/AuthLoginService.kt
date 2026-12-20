@@ -99,19 +99,17 @@ class AuthLoginService(private val project: Project) {
     private fun resolveAuthCommand(): List<String> {
         val agentManager = ActiveAgentManager.getInstance(project)
         val profile = agentManager.getActiveProfile()
-        val config = ProfileBasedAgentConfig.create(profile, project)
 
         // Resolve binary path without relying on the running client
-        val binaryPath = config.agentBinaryPath
-            ?: try {
-                config.findAgentBinary()
-            } catch (e: Exception) {
-                LOG.warn("AuthLoginService: findAgentBinary failed, trying BinaryDetector", e)
-                BinaryDetector.findBinaryPath(profile.binaryName)
-                    ?: profile.binaryName.also {
-                        LOG.warn("AuthLoginService: BinaryDetector could not find '${profile.binaryName}', using bare name as last resort")
-                    }
-            }
+        val binaryPath = try {
+            ProfileBasedAgentConfig(profile).findAgentBinary()
+        } catch (e: Exception) {
+            LOG.warn("AuthLoginService: findAgentBinary failed, trying BinaryDetector", e)
+            BinaryDetector.findBinaryPath(profile.binaryName)
+                ?: profile.binaryName.also {
+                    LOG.warn("AuthLoginService: BinaryDetector could not find '${profile.binaryName}', using bare name as last resort")
+                }
+        }
 
         // Determine the login subcommand from the running client if available;
         // fall back to "login" if the client hasn't started (auth failure during startup).
@@ -150,9 +148,6 @@ class AuthLoginService(private val project: Project) {
         try {
             val pb = ProcessBuilder(cmd)
             pb.redirectErrorStream(true)
-
-            // Configure agent-specific environment (e.g., COPILOT_HOME for copilot CLI)
-            configureAuthEnvironment(pb)
 
             process = pb.start()
         } catch (e: Exception) {
@@ -243,9 +238,8 @@ class AuthLoginService(private val project: Project) {
             return
         }
         val command = resolveAuthCommand().joinToString(" ")
-        val envVars = getAuthEnvironmentVars()
-        LOG.info("AuthLoginService: starting copilot login with command='$command', envVars=$envVars")
-        runAuthInEmbeddedTerminal(project, command, envVars, "Copilot Sign In") {
+        LOG.info("AuthLoginService: starting copilot login with command='$command'")
+        runAuthInEmbeddedTerminal(project, command, "Copilot Sign In") {
             startCopilotLoginExternal(command)
         }
     }
@@ -389,8 +383,7 @@ class AuthLoginService(private val project: Project) {
     private fun startCopilotLoginExternal(command: String) {
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
-                val envVars = getAuthEnvironmentVars()
-                launchExternalTerminal(command, envVars)
+                launchExternalTerminal(command, emptyMap())
             } catch (e: Exception) {
                 LOG.warn("Could not open external terminal for Copilot auth", e)
                 ApplicationManager.getApplication().invokeLater {
@@ -444,40 +437,6 @@ class AuthLoginService(private val project: Project) {
                         "konsole -e bash -c '$fullCommand' || " +
                         "xterm -e bash -c '$fullCommand'",
                 ).start()
-        }
-    }
-
-    /**
-     * Configures environment variables for auth commands to use the same
-     * home directories as the main ACP agent processes.
-     */
-    private fun configureAuthEnvironment(pb: ProcessBuilder) {
-        try {
-            val agentManager = ActiveAgentManager.getInstance(project)
-            val profile = agentManager.getActiveProfile()
-            val config = ProfileBasedAgentConfig.create(profile, project)
-            // Use login-specific env so HOME is NOT overridden (overriding HOME breaks copilot npm wrapper)
-            config.configureLoginCommandEnvironment(pb.environment(), project.basePath)
-        } catch (e: Exception) {
-            LOG.warn("Failed to configure auth environment", e)
-        }
-    }
-
-    /**
-     * Gets environment variables for auth (login) commands.
-     * Only sets agent-specific credential-directory vars; does NOT override HOME.
-     */
-    private fun getAuthEnvironmentVars(): Map<String, String> {
-        return try {
-            val agentManager = ActiveAgentManager.getInstance(project)
-            val profile = agentManager.getActiveProfile()
-            val config = ProfileBasedAgentConfig.create(profile, project)
-            val envMap = mutableMapOf<String, String>()
-            config.configureLoginCommandEnvironment(envMap, project.basePath)
-            envMap
-        } catch (e: Exception) {
-            LOG.warn("Failed to get auth environment variables", e)
-            emptyMap()
         }
     }
 
