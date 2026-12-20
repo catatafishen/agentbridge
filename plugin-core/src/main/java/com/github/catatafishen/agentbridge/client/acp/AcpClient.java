@@ -67,6 +67,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -1284,17 +1285,24 @@ public abstract class AcpClient extends AbstractClient {
             }
             PromptResponse recovery = tryRecoverPromptException(e);
             if (recovery != null) return recovery;
-            String rootMsg = describePromptFailure(e, this::describePromptError);
-            String msg = rootMsg != null
-                ? ERR_PROMPT_FAILED_PREFIX + displayName() + ": " + rootMsg
-                : ERR_PROMPT_FAILED_PREFIX + displayName();
-            // An agent still busy with a turn it was told to cancel cannot take prompts in that session.
-            throw new ClientPromptException(msg, e, previousTurnEnded && AcpPromptFailure.keepsSession(e));
+            throw promptFailure(e, previousTurnEnded);
         } finally {
             // The turn's last bubble is closed, so text the agent sends after it starts a bubble of its own.
             messageBreaks.clear();
             afterPromptComplete();
         }
+    }
+
+    private ClientPromptException promptFailure(Exception e, boolean previousTurnEnded) {
+        String rootMsg = describePromptFailure(e, this::describePromptError);
+        String msg = rootMsg != null
+            ? ERR_PROMPT_FAILED_PREFIX + displayName() + ": " + rootMsg
+            : ERR_PROMPT_FAILED_PREFIX + displayName();
+        JsonRpcException rpcError = findJsonRpcError(e);
+        Duration retryAfter = rpcError != null ? promptRetryAfter(rpcError) : null;
+        // An agent still busy with a turn it was told to cancel cannot take prompts in that session.
+        return new ClientPromptException(msg, e, previousTurnEnded && AcpPromptFailure.keepsSession(e),
+            retryAfter != null ? Instant.now().plus(retryAfter) : null);
     }
 
     /**
@@ -1464,17 +1472,31 @@ public abstract class AcpClient extends AbstractClient {
     }
 
     /**
+     * How long the agent asks to wait before the next prompt, read from a {@code session/prompt} error. Override
+     * for an agent whose error {@code data} carries it; {@code null} means unknown.
+     */
+    protected @Nullable Duration promptRetryAfter(@NotNull JsonRpcException error) {
+        return null;
+    }
+
+    /**
      * Describes the first {@link JsonRpcException} in the cause chain with {@code describe}, or falls back to
      * {@link #extractRootCauseMessage}.
      */
     static @Nullable String describePromptFailure(@NotNull Throwable e,
                                                   @NotNull Function<JsonRpcException, String> describe) {
+        JsonRpcException rpcError = findJsonRpcError(e);
+        String described = rpcError != null ? describe.apply(rpcError) : null;
+        return described != null ? described : extractRootCauseMessage(e);
+    }
+
+    /** The first {@link JsonRpcException} in the cause chain of {@code e}, or {@code null}. */
+    static @Nullable JsonRpcException findJsonRpcError(@NotNull Throwable e) {
         Throwable current = e;
         while (current != null && !(current instanceof JsonRpcException)) {
             current = current.getCause();
         }
-        String described = current instanceof JsonRpcException rpcError ? describe.apply(rpcError) : null;
-        return described != null ? described : extractRootCauseMessage(e);
+        return (JsonRpcException) current;
     }
 
     /**

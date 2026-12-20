@@ -91,5 +91,16 @@ class AcpClientExtendedTest {
             RuntimeException e = new RuntimeException("timeout");
             assertEquals("timeout", AcpClient.describePromptFailure(e, error -> "described"));
         }
+
+        @Test
+        void findsTheRpcErrorDeepInTheCauseChain() {
+            RuntimeException e = new RuntimeException("outer", new IllegalStateException("middle", rpcError));
+            assertSame(rpcError, AcpClient.findJsonRpcError(e));
+        }
+
+        @Test
+        void noRpcErrorInTheCauseChainGivesNull() {
+            assertNull(AcpClient.findJsonRpcError(new RuntimeException("timeout")));
+        }
     }
 }

@@ -25,6 +25,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -274,6 +275,11 @@ public final class OpenCodeClient extends AcpClient {
     @Override
     protected @Nullable String describePromptError(@NotNull JsonRpcException error) {
         return OpenCodePromptError.describe(error.getAgentMessage(), error.getData(), Instant.now(), ZoneId.systemDefault());
+    }
+
+    @Override
+    protected @Nullable Duration promptRetryAfter(@NotNull JsonRpcException error) {
+        return OpenCodePromptError.limitResetAfter(error.getData());
     }
 
     /**

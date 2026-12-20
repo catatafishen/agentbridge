@@ -5,11 +5,15 @@ import com.github.catatafishen.agentbridge.client.ClientPromptException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PromptErrorClassifierTest {
@@ -422,5 +426,53 @@ class PromptErrorClassifierTest {
         String str = result.toString();
         assertTrue(str.contains("isCancelled"));
         assertTrue(str.contains("displayMessage"));
+    }
+
+    // ── rateLimitResetAt ────────────────────────────────────────────────
+
+    private static final Instant NOW = Instant.parse("2026-12-20T14:00:00Z");
+
+    private PromptErrorClassifier.Classification classifyAt(Exception exception) {
+        return PromptErrorClassifier.INSTANCE.classify(exception, false, NO_AUTH::apply, true, NOW);
+    }
+
+    @Test
+    void retryTimeFromTheClientPlusTheSafetyMarginIsTheResetTime() {
+        Instant retryAt = NOW.plusSeconds(3600);
+        var result = classifyAt(new ClientPromptException("Prompt failed for OpenCode: limit", null, true, retryAt));
+        assertEquals(retryAt.plus(RateLimitResetParser.INSTANCE.getSAFETY_MARGIN()), result.getRateLimitResetAt());
+    }
+
+    @Test
+    void retryTimeIsFoundInTheCauseChain() {
+        Instant retryAt = NOW.plusSeconds(60);
+        var wrapped = new ExecutionException(new ClientPromptException("limit", null, true, retryAt));
+        assertEquals(retryAt.plus(RateLimitResetParser.INSTANCE.getSAFETY_MARGIN()), classifyAt(wrapped).getRateLimitResetAt());
+    }
+
+    @Test
+    void retryTimeFromTheClientWinsOverAResetTimeInTheMessage() {
+        Instant retryAt = NOW.plusSeconds(600);
+        var e = new ClientPromptException("You've hit your limit · resets 6:20pm (UTC)", null, true, retryAt);
+        assertEquals(retryAt.plus(RateLimitResetParser.INSTANCE.getSAFETY_MARGIN()), classifyAt(e).getRateLimitResetAt());
+    }
+
+    @Test
+    void withoutARetryTimeTheResetTimeInTheMessageIsUsed() {
+        var e = new ClientPromptException("You've hit your 5-hour limit · resets 6:20pm (UTC)");
+        Instant expected = NOW.atZone(ZoneOffset.UTC).withHour(18).withMinute(20).toInstant()
+            .plus(RateLimitResetParser.INSTANCE.getSAFETY_MARGIN());
+        assertEquals(expected, classifyAt(e).getRateLimitResetAt());
+    }
+
+    @Test
+    void anErrorWithNeitherHasNoResetTime() {
+        assertNull(classifyAt(new ClientPromptException("Prompt failed for OpenCode: boom")).getRateLimitResetAt());
+    }
+
+    @Test
+    void aCancelledPromptHasNoResetTime() {
+        var cancelled = new ClientPromptException("cancelled", new InterruptedException(), true, NOW.plusSeconds(60));
+        assertNull(classifyAt(cancelled).getRateLimitResetAt());
     }
 }

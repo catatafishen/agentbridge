@@ -184,4 +184,78 @@ class OpenCodePromptErrorTest {
                 OpenCodePromptError.retryHint(Duration.ofMinutes(1), NOW, ZoneId.of("Europe/Bratislava")));
         }
     }
+
+    @Nested
+    @DisplayName("retryAfter")
+    class RetryAfter {
+
+        private Duration retryAfter(String dataJson) {
+            return OpenCodePromptError.retryAfter(dataJson == null ? null : JsonParser.parseString(dataJson));
+        }
+
+        @Test
+        @DisplayName("retryAfterMs is the wait")
+        void retryAfterMsIsTheWait() {
+            assertEquals(Duration.ofMillis(13_275_000),
+                retryAfter("{\"errorName\":\"provider.free-limit\",\"status\":429,\"retryAfterMs\":13275000}"));
+        }
+
+        @Test
+        @DisplayName("no retryAfterMs, no data or data that is not an object give no wait")
+        void missingWait() {
+            assertNull(retryAfter("{\"errorName\":\"provider.error\",\"status\":500}"));
+            assertNull(retryAfter(null));
+            assertNull(retryAfter("[1,2]"));
+        }
+
+        @Test
+        @DisplayName("a zero, negative or text wait gives no wait")
+        void implausibleWait() {
+            assertNull(retryAfter("{\"retryAfterMs\":0}"));
+            assertNull(retryAfter("{\"retryAfterMs\":-5}"));
+            assertNull(retryAfter("{\"retryAfterMs\":\"soon\"}"));
+        }
+
+        @Test
+        @DisplayName("a wait over 45 days is ignored")
+        void tooLongWait() {
+            assertNull(retryAfter("{\"retryAfterMs\":" + Duration.ofDays(46).toMillis() + "}"));
+            assertEquals(Duration.ofDays(45), retryAfter("{\"retryAfterMs\":" + Duration.ofDays(45).toMillis() + "}"));
+        }
+    }
+
+    @Nested
+    @DisplayName("limitResetAfter")
+    class LimitResetAfter {
+
+        private Duration limitResetAfter(String dataJson) {
+            return OpenCodePromptError.limitResetAfter(JsonParser.parseString(dataJson));
+        }
+
+        @Test
+        @DisplayName("a rate or usage limit (HTTP 429) gives its wait")
+        void aLimitGivesItsWait() {
+            assertEquals(Duration.ofMinutes(5),
+                limitResetAfter("{\"errorName\":\"provider.go-limit\",\"status\":429,\"retryAfterMs\":300000}"));
+        }
+
+        @Test
+        @DisplayName("a transient provider error with a wait is no limit")
+        void aTransientErrorIsNoLimit() {
+            assertNull(limitResetAfter("{\"errorName\":\"provider.internal\",\"status\":503,\"retryAfterMs\":2000}"));
+        }
+
+        @Test
+        @DisplayName("data without errorName or status is not OpenCode's limit error")
+        void notOpenCodesShape() {
+            assertNull(limitResetAfter("{\"status\":429,\"retryAfterMs\":300000}"));
+            assertNull(limitResetAfter("{\"errorName\":\"provider.rate-limit\",\"retryAfterMs\":300000}"));
+        }
+
+        @Test
+        @DisplayName("a limit without a plausible wait gives none")
+        void aLimitWithoutWait() {
+            assertNull(limitResetAfter("{\"errorName\":\"provider.budget-limit\",\"status\":429}"));
+        }
+    }
 }
