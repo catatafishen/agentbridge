@@ -5,9 +5,20 @@ import com.github.catatafishen.agentbridge.psi.McpErrorCode;
 import com.github.catatafishen.agentbridge.psi.ToolError;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.command.CommandProcessor;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Computable;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiDirectory;
+import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiElement;
+import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiManager;
+import com.intellij.refactoring.move.moveFilesOrDirectories.MoveFilesOrDirectoriesProcessor;
+import com.intellij.refactoring.rename.RenameProcessor;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -16,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 public final class MoveFileTool extends FileTool {
 
@@ -64,7 +76,8 @@ public final class MoveFileTool extends FileTool {
             "Falls back to a plain VFS move only for files/directories the IDE cannot represent as PSI. " +
             "The destination can be a directory path (file keeps its name) or a full target path including a new " +
             "filename (move + rename in one step). The destination directory is created automatically " +
-            "(including any missing parents) if it does not exist.";
+            "(including any missing parents) if it does not exist. Never overwrites: fails if the destination " +
+            "directory already contains a file with the source name or the target name.";
     }
 
     @Override
@@ -80,64 +93,64 @@ public final class MoveFileTool extends FileTool {
         if (vf == null) return ToolError.of(McpErrorCode.FILE_NOT_FOUND, pathStr,
             "Check the path and try again. Use find_file to search by name.");
 
-        VirtualFile destFile = resolveVirtualFile(destStr);
-        if (destFile == null) destFile = refreshAndFindVirtualFile(destStr);
-
-        VirtualFile destDir;
-        String newFileName = null;   // null = keep source filename
-        String absoluteDestPath = null;
-
-        if (destFile != null && destFile.isDirectory()) {
-            // Existing directory — move into it, keep filename.
-            destDir = destFile;
-        } else if (destFile != null) {
-            // Destination exists but is a file, not a directory.
-            return ToolError.of(McpErrorCode.FILE_NOT_FOUND,
-                "Destination path exists but is not a directory: " + destStr);
-        } else {
-            // Destination doesn't exist — determine intent from whether the parent exists.
-            Path destPath = Path.of(destStr.replace('\\', '/'));
-            if (!destPath.isAbsolute()) {
-                String basePath = project.getBasePath();
-                if (basePath != null) destPath = Path.of(basePath).resolve(destPath);
-            }
-            Path parent = destPath.getParent();
-            VirtualFile parentVf = null;
-            if (parent != null) {
-                parentVf = resolveVirtualFile(parent.toString());
-                if (parentVf == null) parentVf = refreshAndFindVirtualFile(parent.toString());
-            }
-            if (parentVf != null && parentVf.isDirectory()) {
-                String leaf = destPath.getFileName().toString();
-                if (leaf.contains(".")) {
-                    // Leaf has a file extension → treat as full target path (move + rename).
-                    destDir = parentVf;
-                    newFileName = leaf;
-                } else {
-                    // No extension → destination is a new directory; create it.
-                    try {
-                        absoluteDestPath = createDirectoryOnDisk(destStr);
-                        destDir = null;
-                    } catch (IOException e) {
-                        return ToolError.of(McpErrorCode.INTERNAL_ERROR,
-                            "Destination directory could not be created: " + destStr + " — " + e.getMessage());
-                    }
-                }
-            } else {
-                // No existing parent — create the full destination path as a new directory.
-                try {
-                    absoluteDestPath = createDirectoryOnDisk(destStr);
-                    destDir = null;
-                } catch (IOException e) {
-                    return ToolError.of(McpErrorCode.INTERNAL_ERROR,
-                        "Destination directory could not be created: " + destStr + " — " + e.getMessage());
-                }
-            }
-        }
+        Destination dest = resolveDestination(destStr);
+        if (dest.error() != null) return dest.error();
 
         CompletableFuture<String> resultFuture = new CompletableFuture<>();
-        performMoveOnEdt(vf, destDir, absoluteDestPath, newFileName, resultFuture);
+        performMoveOnEdt(vf, dest.directory(), dest.createdDirectoryPath(), dest.newFileName(), resultFuture);
         return resultFuture.get(MOVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Where a move goes. Exactly one of {@code directory} (an existing directory) and
+     * {@code createdDirectoryPath} (a directory just created on disk, not yet in the VFS) is set,
+     * unless {@code error} is set. {@code newFileName} is {@code null} when the file keeps its name.
+     */
+    private record Destination(@Nullable VirtualFile directory,
+                               @Nullable String createdDirectoryPath,
+                               @Nullable String newFileName,
+                               @Nullable String error) {
+
+        static Destination failed(@NotNull String error) {
+            return new Destination(null, null, null, error);
+        }
+    }
+
+    private @NotNull Destination resolveDestination(@NotNull String destStr) {
+        VirtualFile destFile = resolveVirtualFile(destStr);
+        if (destFile == null) destFile = refreshAndFindVirtualFile(destStr);
+        if (destFile != null) {
+            if (destFile.isDirectory()) return new Destination(destFile, null, null, null);
+            return Destination.failed(ToolError.of(McpErrorCode.INVALID_PARAM,
+                "Destination already exists and is a file: " + destStr
+                    + ". move_file never overwrites; delete it first or choose another destination."));
+        }
+
+        // Destination doesn't exist: a leaf with an extension in an existing directory is a move + rename
+        // target; anything else is a new directory to create.
+        Path destPath = Path.of(destStr.replace('\\', '/'));
+        if (!destPath.isAbsolute()) {
+            String basePath = project.getBasePath();
+            if (basePath != null) destPath = Path.of(basePath).resolve(destPath);
+        }
+        VirtualFile parentVf = findDirectory(destPath.getParent());
+        Path leaf = destPath.getFileName();
+        if (parentVf != null && leaf != null && leaf.toString().contains(".")) {
+            return new Destination(parentVf, null, leaf.toString(), null);
+        }
+        try {
+            return new Destination(null, createDirectoryOnDisk(destStr), null, null);
+        } catch (IOException e) {
+            return Destination.failed(ToolError.of(McpErrorCode.INTERNAL_ERROR,
+                "Destination directory could not be created: " + destStr + " — " + e.getMessage()));
+        }
+    }
+
+    private @Nullable VirtualFile findDirectory(@Nullable Path path) {
+        if (path == null) return null;
+        VirtualFile vf = resolveVirtualFile(path.toString());
+        if (vf == null) vf = refreshAndFindVirtualFile(path.toString());
+        return vf != null && vf.isDirectory() ? vf : null;
     }
 
     private void performMoveOnEdt(VirtualFile vf, @Nullable VirtualFile destDir,
@@ -157,6 +170,11 @@ public final class MoveFileTool extends FileTool {
                         "Destination directory could not be found after creation: " + absoluteDestPath));
                     return;
                 }
+                String conflictError = checkNameConflict(vf, resolvedDestDir, newFileName);
+                if (conflictError != null) {
+                    resultFuture.complete(conflictError);
+                    return;
+                }
                 PsiMoveTarget target = resolvePsiMoveTarget(vf, resolvedDestDir);
                 String result;
                 if (target.canUseRefactoring()) {
@@ -169,6 +187,53 @@ public final class MoveFileTool extends FileTool {
                 resultFuture.complete("Error moving file: " + e.getMessage());
             }
         });
+    }
+
+    /**
+     * Refuses a move that would collide with an existing file in the destination. Without this check the
+     * refactoring engine throws {@code IncorrectOperationException} from inside the refactoring, which the
+     * IDE reports as a plugin error (with the misleading text "Directory '…' already exists").
+     *
+     * @return an error response, or {@code null} when the move can go ahead
+     */
+    private @Nullable String checkNameConflict(VirtualFile vf, VirtualFile destDir, @Nullable String newFileName) {
+        boolean sameDirectory = destDir.equals(vf.getParent());
+        String conflict = conflictingName(vf.getName(), newFileName, sameDirectory,
+            name -> destDir.findChild(name) != null);
+        if (conflict == null) return null;
+        if (sameDirectory && conflict.equals(vf.getName())) {
+            return ToolError.of(McpErrorCode.INVALID_PARAM,
+                vf.getPath() + " is already in " + destDir.getPath() + ". Nothing to move.");
+        }
+        String hint = newFileName != null && conflict.equals(vf.getName())
+            ? " move_file moves the file before renaming it, so rename the source first with rename_file,"
+            + " then move it."
+            : " move_file never overwrites; delete or move that file first, or choose another destination.";
+        return ToolError.of(McpErrorCode.INVALID_PARAM,
+            "Destination already contains " + FileUtil.join(destDir.getPath(), conflict) + "." + hint);
+    }
+
+    /**
+     * Finds the file name that would collide when moving {@code sourceName} into a directory and then
+     * optionally renaming it to {@code newFileName}. The move happens first under the source name, so that
+     * name must be free in the destination too, not only the final one.
+     *
+     * @param sameDirectory       whether the destination is the source's own directory
+     * @param existsInDestination whether the destination directory already has a child with the given name
+     * @return the colliding name, or {@code null} if there is none
+     */
+    static @Nullable String conflictingName(@NotNull String sourceName,
+                                            @Nullable String newFileName,
+                                            boolean sameDirectory,
+                                            @NotNull Predicate<String> existsInDestination) {
+        String finalName = newFileName != null ? newFileName : sourceName;
+        if (sameDirectory) {
+            if (finalName.equals(sourceName)) return sourceName;
+        } else if (existsInDestination.test(sourceName)) {
+            return sourceName;
+        }
+        if (!finalName.equals(sourceName) && existsInDestination.test(finalName)) return finalName;
+        return null;
     }
 
     /**
@@ -194,8 +259,8 @@ public final class MoveFileTool extends FileTool {
 
     private PsiMoveTarget resolvePsiMoveTarget(VirtualFile vf, VirtualFile destDir) {
         return ApplicationManager.getApplication().runReadAction(
-            (com.intellij.openapi.util.Computable<PsiMoveTarget>) () -> {
-                var psiManager = com.intellij.psi.PsiManager.getInstance(project);
+            (Computable<PsiMoveTarget>) () -> {
+                var psiManager = PsiManager.getInstance(project);
                 return new PsiMoveTarget(
                     vf,
                     destDir,
@@ -208,16 +273,13 @@ public final class MoveFileTool extends FileTool {
     private String performRefactoringMove(PsiMoveTarget target, @Nullable String newFileName) {
         String oldPath = target.sourceFile().getPath();
         String finalName = newFileName != null ? newFileName : target.sourceFile().getName();
-        String newPath = com.intellij.openapi.util.io.FileUtil.join(
-            target.destinationDirectory().getPath(),
-            finalName
-        );
-        var document = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(target.sourceFile());
+        String newPath = FileUtil.join(target.destinationDirectory().getPath(), finalName);
+        var document = FileDocumentManager.getInstance().getDocument(target.sourceFile());
         notifyBeforeEdit(project, target.sourceFile(), document);
         try {
-            var processor = new com.intellij.refactoring.move.moveFilesOrDirectories.MoveFilesOrDirectoriesProcessor(
+            var processor = new MoveFilesOrDirectoriesProcessor(
                 project,
-                new com.intellij.psi.PsiElement[]{target.psiFile()},
+                new PsiElement[]{target.psiFile()},
                 target.psiDirectory(),
                 true,
                 true,
@@ -230,16 +292,15 @@ public final class MoveFileTool extends FileTool {
             // After the move, target.sourceFile() now lives in destinationDirectory.
             // If a rename was requested, run a separate PSI rename refactoring.
             if (newFileName != null) {
-                var movedPsi = com.intellij.psi.PsiManager.getInstance(project).findFile(target.sourceFile());
+                var movedPsi = PsiManager.getInstance(project).findFile(target.sourceFile());
                 if (movedPsi != null && movedPsi.isValid()) {
-                    var renameProcessor = new com.intellij.refactoring.rename.RenameProcessor(
-                        project, movedPsi, newFileName, false, false);
+                    var renameProcessor = new RenameProcessor(project, movedPsi, newFileName, false, false);
                     renameProcessor.setPreviewUsages(false);
                     renameProcessor.run();
                 }
             }
-            com.intellij.psi.PsiDocumentManager.getInstance(project).commitAllDocuments();
-            com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments();
+            PsiDocumentManager.getInstance(project).commitAllDocuments();
+            FileDocumentManager.getInstance().saveAllDocuments();
             return "Moved " + oldPath + " to " + newPath + " using IntelliJ refactoring engine";
         } finally {
             notifyEditComplete();
@@ -251,7 +312,7 @@ public final class MoveFileTool extends FileTool {
         String finalName = newFileName != null ? newFileName : vf.getName();
         MoveFileTool requestor = this;
         ApplicationManager.getApplication().runWriteAction(() ->
-            com.intellij.openapi.command.CommandProcessor.getInstance().executeCommand(
+            CommandProcessor.getInstance().executeCommand(
                 project,
                 () -> {
                     try {
@@ -259,7 +320,7 @@ public final class MoveFileTool extends FileTool {
                         if (newFileName != null) {
                             vf.rename(requestor, newFileName);
                         }
-                    } catch (java.io.IOException e) {
+                    } catch (IOException e) {
                         throw new IllegalStateException("VFS move failed", e);
                     }
                 },
@@ -274,8 +335,8 @@ public final class MoveFileTool extends FileTool {
     private record PsiMoveTarget(
         VirtualFile sourceFile,
         VirtualFile destinationDirectory,
-        com.intellij.psi.PsiFile psiFile,
-        com.intellij.psi.PsiDirectory psiDirectory) {
+        PsiFile psiFile,
+        PsiDirectory psiDirectory) {
 
         private boolean canUseRefactoring() {
             return psiFile != null && psiDirectory != null && psiFile.isPhysical() && psiDirectory.isPhysical();
