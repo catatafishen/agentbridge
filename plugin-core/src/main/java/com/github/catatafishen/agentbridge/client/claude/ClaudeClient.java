@@ -11,6 +11,7 @@ import com.github.catatafishen.agentbridge.custommcp.CustomMcpRegistrar;
 import com.github.catatafishen.agentbridge.custommcp.CustomMcpSettings;
 import com.github.catatafishen.agentbridge.model.ContentBlock;
 import com.github.catatafishen.agentbridge.model.Model;
+import com.github.catatafishen.agentbridge.model.PlanUsage;
 import com.github.catatafishen.agentbridge.model.PromptResponse;
 import com.github.catatafishen.agentbridge.model.SessionUpdate;
 import com.github.catatafishen.agentbridge.sandbox.BwrapSandbox;
@@ -20,6 +21,7 @@ import com.github.catatafishen.agentbridge.services.AgentProfile;
 import com.github.catatafishen.agentbridge.services.GenericSettings;
 import com.github.catatafishen.agentbridge.services.McpInjectionMethod;
 import com.github.catatafishen.agentbridge.services.PermissionInjectionMethod;
+import com.github.catatafishen.agentbridge.services.PlanUsageService;
 import com.github.catatafishen.agentbridge.services.ToolRegistry;
 import com.github.catatafishen.agentbridge.session.SessionSwitchService;
 import com.github.catatafishen.agentbridge.session.exporters.ExportUtils;
@@ -44,6 +46,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -56,6 +59,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -173,6 +177,13 @@ public final class ClaudeClient extends AbstractClaudeClient {
     private final AgentConfig config;
     private final ProcessFactory processFactory;
     /**
+     * Where plan usage goes: the IDE's plan usage service for a client the IDE creates, nowhere for one built by the
+     * test constructor. Tests may replace it before a prompt starts the thread that reads it.
+     */
+    private BiConsumer<String, PlanUsage> planUsageSink = (profileId, usage) -> {
+        // A client built by the test constructor has no IDE to report to.
+    };
+    /**
      * The model saved for this profile: the one the next session starts on.
      */
     private final Supplier<String> savedModel;
@@ -204,6 +215,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
                         int mcpPort) {
         this(profile, config, registry, project, mcpPort, DEFAULT_PROCESS_FACTORY,
             () -> project != null ? new GenericSettings(profile.getId(), project).getSelectedModel() : null);
+        planUsageSink = (profileId, usage) -> PlanUsageService.getInstance().report(profileId, usage);
     }
 
     /**
@@ -831,9 +843,31 @@ public final class ClaudeClient extends AbstractClaudeClient {
                 respondToControlRequest(event, ctx.stdin());
                 yield currentStopReason;
             }
+            case ClaudeRateLimitParser.EVENT_TYPE -> {
+                reportPlanUsage(event);
+                yield currentStopReason;
+            }
             case "result" -> handleResultEvent(sessionId, event, ctx);
             default -> currentStopReason;
         };
+    }
+
+    /**
+     * Passes on the plan usage a {@code rate_limit_event} reports, for the chat's Stats tab. An event without limit
+     * windows (a refused request names only its error) is not usage and is skipped.
+     */
+    private void reportPlanUsage(@NotNull JsonObject event) {
+        PlanUsage usage = ClaudeRateLimitParser.parse(event, Instant.now());
+        if (usage == null) {
+            LOG.debug("ClaudeClient: rate_limit_event without limit windows: " + event);
+            return;
+        }
+        planUsageSink.accept(profile.getId(), usage);
+    }
+
+    /** Replaces where plan usage goes, for tests. */
+    void setPlanUsageSink(@NotNull BiConsumer<String, PlanUsage> sink) {
+        planUsageSink = sink;
     }
 
     /**
