@@ -1,12 +1,21 @@
 package com.github.catatafishen.agentbridge.psi.tools.file;
 
+import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.ui.renderers.SimpleStatusRenderer;
 import com.google.gson.JsonObject;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VfsUtil;
+import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiDocumentManager;
 import org.jetbrains.annotations.NotNull;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Forces IntelliJ to refresh a file or directory from disk,
@@ -69,21 +78,21 @@ public final class ReloadFromDiskTool extends FileTool {
         String basePath = project.getBasePath();
         if (basePath == null) return "No project base path";
 
-        java.util.List<String> requestedPaths = collectRequestedPaths(args);
+        List<String> requestedPaths = collectRequestedPaths(args);
         if (requestedPaths.isEmpty()) {
             return reloadProjectRoot(basePath);
         }
 
-        java.util.List<VirtualFile> resolved = new java.util.ArrayList<>();
-        java.util.List<String> notFound = new java.util.ArrayList<>();
-        java.util.List<String> reloadedNames = new java.util.ArrayList<>();
+        List<VirtualFile> resolved = new ArrayList<>();
+        List<String> notFound = new ArrayList<>();
+        List<String> reloadedNames = new ArrayList<>();
         for (String pathStr : requestedPaths) {
             resolveOne(pathStr, basePath, resolved, reloadedNames, notFound);
         }
 
         if (!resolved.isEmpty()) {
             VfsUtil.markDirtyAndRefresh(false, true, true, resolved.toArray(new VirtualFile[0]));
-            commitDocuments();
+            commitDocumentsUnder(resolved);
         }
 
         return formatResult(resolved, reloadedNames, notFound);
@@ -93,25 +102,25 @@ public final class ReloadFromDiskTool extends FileTool {
         VirtualFile root = LocalFileSystem.getInstance().findFileByPath(basePath);
         if (root == null) return "Project root not found";
         VfsUtil.markDirtyAndRefresh(false, true, true, root);
-        commitDocuments();
+        commitDocumentsUnder(List.of(root));
         return "Reloaded project root from disk (" + basePath + ")";
     }
 
     private void resolveOne(@NotNull String pathStr,
                             @NotNull String basePath,
-                            @NotNull java.util.List<VirtualFile> resolved,
-                            @NotNull java.util.List<String> reloadedNames,
-                            @NotNull java.util.List<String> notFound) {
+                            @NotNull List<VirtualFile> resolved,
+                            @NotNull List<String> reloadedNames,
+                            @NotNull List<String> notFound) {
         VirtualFile vf = resolveVirtualFile(pathStr);
         if (vf != null) {
             resolved.add(vf);
             reloadedNames.add(vf.getPath());
             return;
         }
-        // Fall back to refreshing the parent directory so a newly-created file shows up.
-        java.io.File f = new java.io.File(pathStr);
-        if (!f.isAbsolute()) f = new java.io.File(basePath, pathStr);
-        java.io.File parent = f.getParentFile();
+        // Refresh the parent directory instead so a newly-created file shows up.
+        File f = new File(pathStr);
+        if (!f.isAbsolute()) f = new File(basePath, pathStr);
+        File parent = f.getParentFile();
         VirtualFile parentVf = (parent == null) ? null
             : LocalFileSystem.getInstance().refreshAndFindFileByPath(parent.getAbsolutePath());
         if (parentVf != null) {
@@ -122,9 +131,9 @@ public final class ReloadFromDiskTool extends FileTool {
         }
     }
 
-    private @NotNull String formatResult(@NotNull java.util.List<VirtualFile> resolved,
-                                         @NotNull java.util.List<String> reloadedNames,
-                                         @NotNull java.util.List<String> notFound) {
+    private @NotNull String formatResult(@NotNull List<VirtualFile> resolved,
+                                         @NotNull List<String> reloadedNames,
+                                         @NotNull List<String> notFound) {
         StringBuilder sb = new StringBuilder();
         if (resolved.isEmpty()) {
             sb.append("No paths could be resolved.");
@@ -140,8 +149,8 @@ public final class ReloadFromDiskTool extends FileTool {
         return sb.toString();
     }
 
-    private @NotNull java.util.List<String> collectRequestedPaths(@NotNull JsonObject args) {
-        java.util.List<String> out = new java.util.ArrayList<>();
+    private @NotNull List<String> collectRequestedPaths(@NotNull JsonObject args) {
+        List<String> out = new ArrayList<>();
         if (args.has(PARAM_PATHS) && args.get(PARAM_PATHS).isJsonArray()) {
             for (var el : args.getAsJsonArray(PARAM_PATHS)) {
                 if (el.isJsonPrimitive()) {
@@ -157,8 +166,32 @@ public final class ReloadFromDiskTool extends FileTool {
         return out;
     }
 
-    private void commitDocuments() {
-        com.github.catatafishen.agentbridge.psi.EdtUtil.invokeAndWait(() ->
-            com.intellij.psi.PsiDocumentManager.getInstance(project).commitAllDocuments());
+    /**
+     * Commits the uncommitted documents of files at or under {@code roots}, so PSI-backed tools see the
+     * reloaded content right away.
+     * <p>
+     * Only documents under the reloaded paths are committed, not every document in the project. Committing
+     * all of them also reparsed unrelated documents the user was editing, on the EDT. If one of those had a
+     * PSI tree out of sync with its document, the platform logged "Inconsistent FILE tree" with this tool
+     * on the stack, though the reload had nothing to do with that file.
+     */
+    private void commitDocumentsUnder(@NotNull List<VirtualFile> roots) {
+        EdtUtil.invokeAndWait(() -> {
+            PsiDocumentManager psiDocumentManager = PsiDocumentManager.getInstance(project);
+            FileDocumentManager fileDocumentManager = FileDocumentManager.getInstance();
+            for (Document doc : psiDocumentManager.getUncommittedDocuments()) {
+                VirtualFile file = fileDocumentManager.getFile(doc);
+                if (file != null && isUnderAny(file, roots)) {
+                    psiDocumentManager.commitDocument(doc);
+                }
+            }
+        });
+    }
+
+    private static boolean isUnderAny(@NotNull VirtualFile file, @NotNull List<VirtualFile> roots) {
+        for (VirtualFile root : roots) {
+            if (VfsUtilCore.isAncestor(root, file, false)) return true;
+        }
+        return false;
     }
 }
