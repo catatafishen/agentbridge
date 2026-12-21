@@ -1,6 +1,8 @@
 package com.github.catatafishen.agentbridge.ui.side;
 
+import com.github.catatafishen.agentbridge.model.PlanUsage;
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager;
+import com.github.catatafishen.agentbridge.services.PlanUsageService;
 import com.github.catatafishen.agentbridge.session.db.ConversationDatabase;
 import com.github.catatafishen.agentbridge.session.db.ConversationStatistics;
 import com.github.catatafishen.agentbridge.ui.AgentIconProvider;
@@ -16,16 +18,21 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.ui.components.JBScrollPane;
+import com.intellij.util.messages.MessageBusConnection;
 import com.intellij.util.ui.JBUI;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
 import java.awt.*;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -33,6 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * "Active turn" section (visible while the agent is processing, with elapsed time
  * inline in the header) and cumulative session totals (time, turns, tools, lines,
  * tokens, cost), followed by a thin billing usage graph with quota information,
+ * the plan usage limits the connected agent reports (the Claude CLI does),
  * and a project-files tree at the bottom.
  *
  * <p>Lines-changed values are rendered with colored numbers (green for additions,
@@ -49,6 +57,7 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
     private static final String TOKENS_OUT_SUFFIX = " out";
     private static final String LABEL_TOOL_CALLS = "Tool calls";
     private static final String LABEL_LINES_CHANGED = "Lines changed";
+    private static final String LABEL_FOREGROUND_KEY = "Label.foreground";
 
     private final transient ProcessingTimerPanel timerPanel;
     private final transient BillingManager billing;
@@ -112,6 +121,18 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
     private final JPanel remainingRow;
     private final JPanel resetsRow;
     private final JPanel billingSection;
+
+    // Plan usage section: the subscription limits the connected agent reports. Its rows are one per limit window,
+    // so they are rebuilt when the agent lists other windows.
+    private final transient PlanUsageService planUsageService = PlanUsageService.getInstance();
+    private final transient MessageBusConnection planUsageConnection;
+    private final JLabel planUsageSuffix = new JLabel();
+    private final JPanel planUsageGrid = new JPanel(new GridBagLayout());
+    private final JPanel planUsageSection;
+    private final List<JLabel> planUsageRowLabels = new ArrayList<>();
+    private final Map<String, JLabel> planUsageValues = new HashMap<>();
+    private JLabel planUsageOverageValue;
+    private String planUsageRowsKey = "";
 
     // "Today" section — aggregates persisted turn_stats rows for the current local date,
     // across all agents. Independent of the in-memory Session totals (which only track
@@ -269,6 +290,18 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
         leftAlignChild(billingGrid);
         leftAlignChild(graphSection);
 
+        planUsageGrid.setOpaque(false);
+        planUsageGrid.setBorder(BorderFactory.createEmptyBorder(
+            JBUI.scale(2), JBUI.scale(8), JBUI.scale(2), JBUI.scale(8)));
+        planUsageSection = new JPanel();
+        planUsageSection.setLayout(new BoxLayout(planUsageSection, BoxLayout.Y_AXIS));
+        planUsageSection.setOpaque(false);
+        planUsageSection.add(createSectionHeaderWithSuffix("Plan usage", planUsageSuffix));
+        planUsageSection.add(planUsageGrid);
+        planUsageSection.setVisible(false);
+        leftAlignSection(planUsageSection);
+        planUsageGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
+
         // Assemble the stats content (pinned to the top)
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
@@ -280,6 +313,7 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
         content.add(statsGrid);
         content.add(todaySection);
         content.add(billingSection);
+        content.add(planUsageSection);
         // BoxLayout.Y_AXIS centers children with default CENTER_ALIGNMENT and sizes them
         // to their preferredWidth — section panels would visually float in the middle of
         // the side panel. Anchor each direct child of `content` at the left edge and let
@@ -312,8 +346,17 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
         });
         animationTimer.setRepeats(true);
 
-        switchListener = () -> ApplicationManager.getApplication().invokeLater(this::refreshClientSection);
+        switchListener = () -> ApplicationManager.getApplication().invokeLater(() -> {
+            refreshClientSection();
+            refresh();
+        });
         agentManager.addSwitchListener(switchListener);
+        planUsageConnection = ApplicationManager.getApplication().getMessageBus().connect();
+        planUsageConnection.subscribe(PlanUsageService.TOPIC, (profileId, usage) -> {
+            if (profileId.equals(agentManager.getActiveProfileId())) {
+                ApplicationManager.getApplication().invokeLater(this::refresh);
+            }
+        });
 
         timerPanel.setOnStatsChanged(this::refresh);
         billing.setOnBillingChanged(this::refresh);
@@ -326,6 +369,7 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
         agentManager.removeSwitchListener(switchListener);
         timerPanel.setOnStatsChanged(null);
         billing.setOnBillingChanged(null);
+        planUsageConnection.disconnect();
         animationTimer.stop();
     }
 
@@ -418,8 +462,11 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
      * would otherwise need its own subtitle row.
      */
     private JPanel createSectionHeaderWithSuffix(String title, String suffix) {
+        return createSectionHeaderWithSuffix(title, new JLabel(suffix));
+    }
+
+    private JPanel createSectionHeaderWithSuffix(String title, JLabel suffixLabel) {
         JPanel header = createSectionHeader(title);
-        JLabel suffixLabel = new JLabel(suffix);
         suffixLabel.setFont(smallFont);
         suffixLabel.setForeground(dimColor);
         scalableLabels.add(suffixLabel);
@@ -440,7 +487,7 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
 
     private JPanel addStatRowWithLabel(JPanel grid, int row, JLabel label, JLabel value) {
         label.setFont(smallFont);
-        label.setForeground(UIManager.getColor("Label.foreground"));
+        label.setForeground(UIManager.getColor(LABEL_FOREGROUND_KEY));
         value.setFont(smallFont);
         scalableLabels.add(label);
         scalableLabels.add(value);
@@ -474,6 +521,7 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
         refreshSessionStats(snap);
         refreshTodayStats(snap);
         refreshBilling(bill);
+        refreshPlanUsage(Instant.ofEpochMilli(now));
         updateDiffLabels(now);
         startAnimationTimerIfNeeded(now);
 
@@ -611,7 +659,7 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
                 remainingValue.setForeground(JBUI.CurrentTheme.Label.errorForeground());
             } else {
                 remainingValue.setText(String.valueOf(remaining));
-                remainingValue.setForeground(UIManager.getColor("Label.foreground"));
+                remainingValue.setForeground(UIManager.getColor(LABEL_FOREGROUND_KEY));
             }
             remainingRow.setVisible(true);
         } else {
@@ -630,6 +678,52 @@ public final class SessionStatsPanel extends JPanel implements Disposable {
         } else {
             resetsRow.setVisible(false);
         }
+    }
+
+    private void refreshPlanUsage(Instant now) {
+        PlanUsage usage = planUsageService.latest(agentManager.getActiveProfileId());
+        planUsageSection.setVisible(usage != null);
+        if (usage == null) return;
+        planUsageSuffix.setText("via " + agentManager.getActiveProfile().getDisplayName());
+        String overage = PlanUsageFormatter.overage(usage, now);
+        List<String> windowIds = usage.windows().stream().map(PlanUsage.Window::id).toList();
+        String rowsKey = String.join(",", windowIds) + (overage != null ? ";overage" : "");
+        if (!rowsKey.equals(planUsageRowsKey)) rebuildPlanUsageRows(windowIds, overage != null, rowsKey);
+
+        ZoneId zone = ZoneId.systemDefault();
+        for (PlanUsage.Window window : usage.windows()) {
+            JLabel value = planUsageValues.get(window.id());
+            value.setText(PlanUsageFormatter.value(window, now, zone));
+            value.setForeground(PlanUsageFormatter.isAlert(window, now)
+                ? JBUI.CurrentTheme.Label.errorForeground()
+                : UIManager.getColor(LABEL_FOREGROUND_KEY));
+        }
+        if (planUsageOverageValue != null) planUsageOverageValue.setText(overage);
+    }
+
+    private void rebuildPlanUsageRows(List<String> windowIds, boolean withOverage, String rowsKey) {
+        scalableLabels.removeAll(planUsageRowLabels);
+        planUsageRowLabels.clear();
+        planUsageValues.clear();
+        planUsageGrid.removeAll();
+        int row = 0;
+        for (String id : windowIds) {
+            JLabel value = new JLabel();
+            planUsageValues.put(id, value);
+            addPlanUsageRow(row++, PlanUsageFormatter.label(id), value);
+        }
+        planUsageOverageValue = withOverage ? new JLabel() : null;
+        if (planUsageOverageValue != null) addPlanUsageRow(row, "Extra usage", planUsageOverageValue);
+        planUsageRowsKey = rowsKey;
+        // The grid's height cap follows its rows (see leftAlignChild).
+        leftAlignChild(planUsageGrid);
+    }
+
+    private void addPlanUsageRow(int row, String labelText, JLabel value) {
+        JLabel label = new JLabel(labelText);
+        addStatRowWithLabel(planUsageGrid, row, label, value);
+        planUsageRowLabels.add(label);
+        planUsageRowLabels.add(value);
     }
 
     /**
