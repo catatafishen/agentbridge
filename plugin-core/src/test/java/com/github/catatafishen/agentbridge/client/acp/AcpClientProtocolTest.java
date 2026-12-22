@@ -1059,6 +1059,62 @@ class AcpClientProtocolTest {
         }
     }
 
+    /**
+     * Agent requests arrive on the transport's single reader thread; the ones that can wait must be
+     * handed off so the thread keeps reading updates, responses and further requests.
+     */
+    @Nested
+    class BlockingAgentRequests {
+
+        private TestAcpClient handlerClient;
+
+        @BeforeEach
+        void setUpHandlers() {
+            com.intellij.openapi.project.Project project = mock(com.intellij.openapi.project.Project.class);
+            handlerClient = new TestAcpClient(mockTransport,
+                new AcpFileSystemHandler(project), new AcpTerminalHandler(project));
+        }
+
+        private void request(JsonElement id, String method, String paramsJson) {
+            handlerClient.handleAgentRequest(id,
+                new JsonRpcTransport.IncomingRequest(method, JsonParser.parseString(paramsJson).getAsJsonObject()));
+        }
+
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "terminal/wait_for_exit", "fs/read_text_file", "fs/write_text_file"
+        })
+        void requestsThatCanWaitAreAnsweredOffTheReaderThread(String method) {
+            JsonElement id = JsonParser.parseString("\"req-blocking\"");
+
+            // Invalid params, so the handler fails fast once it runs instead of touching the IDE.
+            request(id, method, "{\"terminalId\": \"term_unknown\"}");
+
+            assertEquals(1, handlerClient.handedOffCount());
+            verify(mockTransport, org.mockito.Mockito.never())
+                .sendError(any(), org.mockito.Mockito.anyInt(), any());
+            verify(mockTransport, org.mockito.Mockito.never()).sendResponse(any(), any());
+
+            handlerClient.runHandedOffTasks();
+
+            verify(mockTransport).sendError(eq(id), org.mockito.Mockito.anyInt(), any());
+        }
+
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "terminal/output", "terminal/kill", "terminal/release"
+        })
+        void quickTerminalRequestsAreAnsweredInlineSoTheyStayInOrder(String method) {
+            JsonElement id = JsonParser.parseString("\"req-quick\"");
+
+            request(id, method, "{\"terminalId\": \"term_unknown\"}");
+
+            assertEquals(0, handlerClient.handedOffCount());
+            verify(mockTransport).sendError(eq(id), org.mockito.Mockito.anyInt(),
+                org.mockito.Mockito.contains("Unknown terminal"));
+        }
+    }
+
     @Nested
     class IsConnected {
 
@@ -1119,6 +1175,34 @@ class AcpClientProtocolTest {
 
         TestAcpClient(JsonRpcTransport transport) {
             super(null, transport);
+        }
+
+        /** Tasks the client handed off instead of running on the calling (reader) thread. */
+        private final List<Runnable> handedOff = new ArrayList<>();
+
+        TestAcpClient(JsonRpcTransport transport, AcpFileSystemHandler fsHandler,
+                      AcpTerminalHandler terminalHandler) {
+            super(null, transport, fsHandler, terminalHandler);
+        }
+
+        void runHandedOffTasks() {
+            List<Runnable> tasks = new ArrayList<>(handedOff);
+            handedOff.clear();
+            tasks.forEach(Runnable::run);
+        }
+
+        int handedOffCount() {
+            return handedOff.size();
+        }
+
+        @Override
+        protected java.util.concurrent.Executor fsRequestExecutor() {
+            return handedOff::add;
+        }
+
+        @Override
+        protected java.util.concurrent.Executor terminalWaitExecutor() {
+            return handedOff::add;
         }
 
         @Override
