@@ -23,7 +23,6 @@ import java.util.concurrent.ConcurrentHashMap;
 final class McpNotificationStreams {
 
     private static final Logger LOG = Logger.getInstance(McpNotificationStreams.class);
-    private static final String MESSAGE_EVENT = "message";
 
     private final int maxStreams;
     private final Map<String, SseSession> streams = new ConcurrentHashMap<>();
@@ -68,7 +67,7 @@ final class McpNotificationStreams {
     void broadcast(@NotNull String jsonRpcMessage) {
         for (Map.Entry<String, SseSession> entry : streams.entrySet()) {
             try {
-                entry.getValue().sendEvent(MESSAGE_EVENT, jsonRpcMessage);
+                entry.getValue().sendEvent(McpSseTransport.MESSAGE_EVENT, jsonRpcMessage);
             } catch (IOException e) {
                 LOG.info("MCP notification stream for session " + entry.getKey() + " is gone: " + e.getMessage());
                 close(entry.getKey());
