@@ -82,6 +82,11 @@ final class McpSessionRegistry {
         return lastActivityNanos.size();
     }
 
+    /** Whether the session is live, without counting the check as activity. */
+    synchronized boolean isOpen(@NotNull String sessionId) {
+        return lastActivityNanos.containsKey(sessionId);
+    }
+
     synchronized boolean touch(@NotNull String sessionId) {
         if (!lastActivityNanos.containsKey(sessionId)) return false;
         lastActivityNanos.put(sessionId, nanoTime.getAsLong());

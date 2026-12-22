@@ -71,6 +71,21 @@ class McpSessionRegistryTest {
     }
 
     @Test
+    @DisplayName("checking that a session is open does not count as activity")
+    void isOpenDoesNotTouch() {
+        AtomicLong now = new AtomicLong();
+        McpSessionRegistry registry = new McpSessionRegistry(now::get);
+        String session = registry.openSession(0);
+        assertNotNull(session);
+
+        now.set(100);
+        assertTrue(registry.isOpen(session));
+        assertEquals(Set.of(session), registry.expireIdleSessions(50));
+        assertFalse(registry.isOpen(session));
+        assertFalse(registry.isOpen("unknown"));
+    }
+
+    @Test
     @DisplayName("drain returns every live session and empties the registry")
     void drainsSessions() {
         McpSessionRegistry registry = new McpSessionRegistry();

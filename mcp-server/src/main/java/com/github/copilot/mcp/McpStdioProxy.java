@@ -57,6 +57,7 @@ public class McpStdioProxy {
         LOG.log(Level.INFO, "MCP stdio proxy starting, forwarding to {0}", mcpUrl);
 
         waitForServer(port);
+        McpNotificationListener.start(mcpUrl, SESSION, McpStdioProxy::writeNotification);
 
         try (BufferedReader reader = new BufferedReader(
             new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
@@ -75,10 +76,10 @@ public class McpStdioProxy {
 
     /**
      * The {@code Mcp-Session-Id} minted by the most recent {@code initialize} call, echoed on
-     * every later request. The stdin/stdout loop in {@link #main} is strictly sequential (one
-     * message is fully forwarded before the next is read), so a plain static field is safe here.
+     * every later request and used by the {@link McpNotificationListener} to open the session's
+     * notification stream.
      */
-    private static volatile String sessionId;
+    private static final ProxySession SESSION = new ProxySession();
 
     /**
      * The raw {@code initialize} line most recently read from stdin, cached so a mid-stream
@@ -87,7 +88,14 @@ public class McpStdioProxy {
      */
     private static volatile String lastInitializeMessage;
 
-    @SuppressWarnings("java:S106") // System.out is intentional — MCP protocol requires stdout
+    private static void writeNotification(String message) {
+        try {
+            StdoutLines.write(message);
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "Failed to write MCP notification to stdout", e);
+        }
+    }
+
     private static void processMessage(String mcpUrl, String line) {
         if (isInitializeMessage(line)) {
             lastInitializeMessage = line;
@@ -108,9 +116,7 @@ public class McpStdioProxy {
                 result = forwardToServer(mcpUrl, line);
             }
             if (shouldForwardResponse(result.body())) {
-                System.out.write(result.body().getBytes(StandardCharsets.UTF_8));
-                System.out.write('\n');
-                System.out.flush();
+                StdoutLines.write(result.body());
             }
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Failed to forward MCP message", e);
@@ -236,8 +242,9 @@ public class McpStdioProxy {
         if (!statelessHeaders.isEmpty()) {
             // 2026-07-28+: no sessions; mirror body fields into the required request headers.
             statelessHeaders.forEach(conn::setRequestProperty);
-        } else if (sessionId != null) {
-            conn.setRequestProperty(SESSION_ID_HEADER, sessionId);
+        } else {
+            String sessionId = SESSION.get();
+            if (sessionId != null) conn.setRequestProperty(SESSION_ID_HEADER, sessionId);
         }
 
         try (OutputStream os = conn.getOutputStream()) {
@@ -267,14 +274,11 @@ public class McpStdioProxy {
 
     /**
      * Captures the {@code Mcp-Session-Id} response header, if present, so it can be echoed on
-     * subsequent requests. Pure side effect on {@link #sessionId} — no return value, since the
+     * subsequent requests. Pure side effect on {@link #SESSION} — no return value, since the
      * caller (the HTTP connection) is already an I/O boundary.
      */
     private static void captureSessionId(HttpURLConnection conn) {
-        String header = conn.getHeaderField(SESSION_ID_HEADER);
-        if (header != null && !header.isBlank()) {
-            sessionId = header;
-        }
+        SESSION.set(conn.getHeaderField(SESSION_ID_HEADER));
     }
 
     /**
@@ -540,13 +544,9 @@ public class McpStdioProxy {
      * Attempts to extract the request id from a JSON-RPC message and send
      * an error response back to stdout.
      */
-    @SuppressWarnings("java:S106")
     static void writeErrorResponse(String originalMessage, String errorMessage) {
         try {
-            String response = buildErrorResponse(originalMessage, errorMessage);
-            System.out.write(response.getBytes(StandardCharsets.UTF_8));
-            System.out.write('\n');
-            System.out.flush();
+            StdoutLines.write(buildErrorResponse(originalMessage, errorMessage));
         } catch (IOException e) {
             LOG.log(Level.SEVERE, "Failed to write error response", e);
         }

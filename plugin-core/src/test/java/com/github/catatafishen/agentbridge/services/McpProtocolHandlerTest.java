@@ -420,7 +420,8 @@ class McpProtocolHandlerTest {
         JsonObject capabilities = response.getAsJsonObject("result").getAsJsonObject("capabilities");
 
         assertNotNull(capabilities.getAsJsonObject("tools"));
-        assertFalse(capabilities.getAsJsonObject("tools").get("listChanged").getAsBoolean());
+        assertTrue(capabilities.getAsJsonObject("tools").get("listChanged").getAsBoolean(),
+            "tools/list_changed is sent when custom MCP servers are switched on or off");
     }
 
     @Test

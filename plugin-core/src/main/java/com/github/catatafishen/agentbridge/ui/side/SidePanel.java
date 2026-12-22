@@ -5,6 +5,7 @@ import com.github.catatafishen.agentbridge.custommcp.CustomMcpServerConfig;
 import com.github.catatafishen.agentbridge.custommcp.CustomMcpSettings;
 import com.github.catatafishen.agentbridge.services.PromptDbService;
 import com.github.catatafishen.agentbridge.ui.BroadcastChatPanel;
+import com.github.catatafishen.agentbridge.ui.CustomMcpSessionToggle;
 import com.github.catatafishen.agentbridge.ui.review.DiffPanel;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
@@ -526,13 +527,7 @@ public final class SidePanel extends JPanel implements Disposable {
         }
 
         private void onToggleChanged(@NotNull CustomMcpServerConfig server, boolean enabled) {
-            if (!settings.applyCurrentState(server.getId(), enabled)) {
-                return;
-            }
-            ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                registrar.syncRegistrations();
-                registrar.checkAllStatuses();
-            });
+            CustomMcpSessionToggle.apply(project, server.getId(), enabled, null);
         }
 
         private static Color dotColorFor(CustomMcpRegistrar.ServerStatus status) {

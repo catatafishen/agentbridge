@@ -207,6 +207,20 @@ final class McpSseTransport {
         }
     }
 
+    /**
+     * Sends a server-initiated JSON-RPC message, such as a notification, to every open session.
+     */
+    void broadcast(@NotNull String jsonRpcMessage) {
+        for (Map.Entry<String, SseSession> entry : sessions.entrySet()) {
+            try {
+                entry.getValue().sendEvent("message", jsonRpcMessage);
+            } catch (IOException e) {
+                LOG.info("SSE session disconnected during broadcast: " + entry.getKey());
+                removeSession(entry.getKey());
+            }
+        }
+    }
+
     private void removeSession(String sessionId) {
         SseSession session = sessions.remove(sessionId);
         if (session != null) {
