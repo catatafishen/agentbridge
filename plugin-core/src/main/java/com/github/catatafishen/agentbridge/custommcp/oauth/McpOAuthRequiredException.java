@@ -11,16 +11,18 @@ import java.io.IOException;
  */
 public final class McpOAuthRequiredException extends IOException {
 
-    private final @NotNull String serverUrl;
+    private final @NotNull McpOAuthChallenge challenge;
 
-    public McpOAuthRequiredException(@NotNull String serverUrl) {
+    public McpOAuthRequiredException(@NotNull String serverUrl, @NotNull McpOAuthChallenge challenge) {
         super("HTTP 401 — OAuth authentication required for " + serverUrl);
-        this.serverUrl = serverUrl;
+        this.challenge = challenge;
     }
 
-    /** The URL of the MCP server that rejected the connection. */
+    /**
+     * The server's {@code WWW-Authenticate} challenge, used to discover its authorization server.
+     */
     @NotNull
-    public String getServerUrl() {
-        return serverUrl;
+    public McpOAuthChallenge getChallenge() {
+        return challenge;
     }
 }

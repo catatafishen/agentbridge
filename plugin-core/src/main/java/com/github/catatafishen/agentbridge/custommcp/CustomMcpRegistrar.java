@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.custommcp;
 
+import com.github.catatafishen.agentbridge.custommcp.oauth.McpOAuthChallenge;
 import com.github.catatafishen.agentbridge.custommcp.oauth.McpOAuthFlow;
 import com.github.catatafishen.agentbridge.custommcp.oauth.McpOAuthRequiredException;
 import com.github.catatafishen.agentbridge.custommcp.oauth.McpOAuthTokenStore;
@@ -168,23 +169,17 @@ public final class CustomMcpRegistrar implements Disposable {
     private ProbeResult probeServer(@NotNull CustomMcpServerConfig server) {
         try {
             if (server.isStdio()) {
-                CustomMcpStdioClient client = createStdioClient(server);
-                try {
+                try (CustomMcpStdioClient client = createStdioClient(server)) {
                     client.initialize();
                     return new ProbeResult(ServerStatus.CONNECTED, STATUS_RUNNING);
-                } finally {
-                    client.close();
                 }
-            } else {
-                String url = server.getEffectiveUrl();
-                if (url.isBlank()) return new ProbeResult(ServerStatus.DISABLED, STATUS_DISABLED);
-                CustomMcpClient client = new CustomMcpClient(url, null, server.getHeadersMap());
-                try {
-                    client.initialize();
-                    return new ProbeResult(ServerStatus.CONNECTED, STATUS_RUNNING);
-                } finally {
-                    client.close();
-                }
+            }
+            String url = server.getEffectiveUrl();
+            if (url.isBlank()) return new ProbeResult(ServerStatus.DISABLED, STATUS_DISABLED);
+            // The stored OAuth token, if any: without it an OAuth server would always probe as a 401 error.
+            try (CustomMcpClient client = newHttpClient(server, resolveToken(url))) {
+                client.initialize();
+                return new ProbeResult(ServerStatus.CONNECTED, STATUS_RUNNING);
             }
         } catch (Exception e) {
             LOG.debug("Status check failed for '" + server.getName() + "': " + e.getMessage());
@@ -338,34 +333,44 @@ public final class CustomMcpRegistrar implements Disposable {
      * Connects to one HTTP server, discovers its tools, and registers proxy instances.
      * Replaces any previously registered tools for the same server ID.
      * <p>
-     * If the server returns HTTP 401, the OAuth PKCE flow is triggered automatically:
-     * the user's browser opens for authentication, and on success the new tokens are stored
-     * and the connection is retried. Subsequent connections reuse the stored token; expired
-     * tokens are silently refreshed before connecting.
+     * If the server returns HTTP 401, the OAuth sign-in runs automatically: the user's browser
+     * opens, and on success the new tokens are stored and the connection is retried. Later
+     * connections reuse the stored token, refreshing it when it has expired, and the client
+     * refreshes it again if the server rejects it mid-session.
      */
     private void connectAndRegisterHttp(@NotNull PsiBridgeService bridge, @NotNull CustomMcpServerConfig server) {
-        String token = resolveToken(server.getEffectiveUrl());
-        CustomMcpClient client = new CustomMcpClient(server.getEffectiveUrl(), token, server.getHeadersMap());
+        String url = server.getEffectiveUrl();
+        CustomMcpClient client = newHttpClient(server, resolveToken(url));
         try {
             doConnectAndRegisterHttp(bridge, server, client);
         } catch (McpOAuthRequiredException e) {
             client.close();
-            LOG.info("OAuth required for '" + server.getName() + "' — starting authentication flow");
-            McpOAuthTokens tokens = runOAuthFlow(server);
+            LOG.info("OAuth required for '" + server.getName() + "' — starting sign-in");
+            updateStatus(server.getId(), ServerStatus.LOADING, "Waiting for sign-in in the browser...");
+            McpOAuthTokens tokens = runOAuthFlow(server, e.getChallenge());
             if (tokens == null) return;
-            CustomMcpClient authedClient = new CustomMcpClient(server.getEffectiveUrl(), tokens.accessToken(), server.getHeadersMap());
+            CustomMcpClient authedClient = newHttpClient(server, tokens.accessToken());
             try {
                 doConnectAndRegisterHttp(bridge, server, authedClient);
             } catch (Exception retryEx) {
                 authedClient.close();
                 updateStatus(server.getId(), ServerStatus.ERROR, retryEx.getMessage());
-                LOG.warn(formatConnectionError(server.getName(), server.getEffectiveUrl(), retryEx.getMessage()));
+                LOG.warn(formatConnectionError(server.getName(), url, retryEx.getMessage()));
             }
         } catch (Exception e) {
             client.close();
             updateStatus(server.getId(), ServerStatus.ERROR, e.getMessage());
-            LOG.warn(formatConnectionError(server.getName(), server.getEffectiveUrl(), e.getMessage()));
+            LOG.warn(formatConnectionError(server.getName(), url, e.getMessage()));
         }
+    }
+
+    /**
+     * An HTTP client that refreshes the server's stored OAuth token when the server rejects it.
+     */
+    @NotNull
+    private static CustomMcpClient newHttpClient(@NotNull CustomMcpServerConfig server, @Nullable String token) {
+        String url = server.getEffectiveUrl();
+        return new CustomMcpClient(url, token, server.getHeadersMap(), () -> refreshStoredToken(url));
     }
 
     /**
@@ -481,35 +486,48 @@ public final class CustomMcpRegistrar implements Disposable {
     private static String resolveToken(@NotNull String serverUrl) {
         McpOAuthTokens stored = McpOAuthTokenStore.load(serverUrl);
         if (stored == null) return null;
-        if (stored.isExpired() && stored.refreshToken() != null) {
-            McpOAuthTokens refreshed = McpOAuthFlow.refreshAccessToken(serverUrl, stored.refreshToken());
-            if (refreshed != null) {
-                McpOAuthTokenStore.store(serverUrl, refreshed);
-                return refreshed.accessToken();
-            }
-            McpOAuthTokenStore.clear(serverUrl);
-            return null;
-        }
-        return stored.isExpired() ? null : stored.accessToken();
+        return stored.isExpired() ? refreshStoredToken(serverUrl) : stored.accessToken();
     }
 
     /**
-     * Runs the OAuth PKCE flow for the given server, stores the obtained tokens, and
-     * returns them. Returns {@code null} and logs a warning if authentication fails.
+     * Refreshes the stored token for {@code serverUrl} without user interaction. A refresh the server
+     * refuses clears the stored tokens, so the next connection runs the browser sign-in.
+     *
+     * @return the new access token, or {@code null} if the user has to sign in again
      */
     @Nullable
-    private static McpOAuthTokens runOAuthFlow(@NotNull CustomMcpServerConfig server) {
+    private static String refreshStoredToken(@NotNull String serverUrl) {
+        McpOAuthTokens stored = McpOAuthTokenStore.load(serverUrl);
+        if (stored == null) return null;
+        McpOAuthTokens refreshed = McpOAuthFlow.refresh(serverUrl, stored);
+        if (refreshed == null) {
+            McpOAuthTokenStore.clear(serverUrl);
+            return null;
+        }
+        McpOAuthTokenStore.store(serverUrl, refreshed);
+        return refreshed.accessToken();
+    }
+
+    /**
+     * Runs the browser sign-in for the given server, stores the obtained tokens, and returns them.
+     * On failure, sets the server's status to the reason and returns {@code null}.
+     */
+    @Nullable
+    private McpOAuthTokens runOAuthFlow(@NotNull CustomMcpServerConfig server, @NotNull McpOAuthChallenge challenge) {
+        String url = server.getEffectiveUrl();
         try {
-            McpOAuthTokens tokens = McpOAuthFlow.authenticate(server.getUrl());
-            McpOAuthTokenStore.store(server.getUrl(), tokens);
+            McpOAuthTokens tokens = McpOAuthFlow.authenticate(url, challenge);
+            McpOAuthTokenStore.store(url, tokens);
             LOG.info("OAuth authentication succeeded for '" + server.getName() + "'");
             return tokens;
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             LOG.warn("OAuth authentication interrupted for '" + server.getName() + "'");
+            updateStatus(server.getId(), ServerStatus.ERROR, "OAuth sign-in interrupted");
             return null;
         } catch (Exception e) {
             LOG.warn("OAuth authentication failed for '" + server.getName() + "': " + e.getMessage());
+            updateStatus(server.getId(), ServerStatus.ERROR, "OAuth sign-in failed: " + e.getMessage());
             return null;
         }
     }
