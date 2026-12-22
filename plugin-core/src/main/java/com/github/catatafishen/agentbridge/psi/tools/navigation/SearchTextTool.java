@@ -10,6 +10,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiManager;
@@ -207,13 +208,18 @@ public final class SearchTextTool extends NavigationTool {
         // Collect and sort first: the content iteration order depends on module and content-root order, and
         // offset pagination is only correct if every call visits the files in the same order.
         List<SearchCandidate> candidates = new ArrayList<>();
+        // The checkCanceled() calls are what lets the non-blocking read action give way: it only
+        // yields to a pending write action (the user typing) at a cancellation check, and without one
+        // the write waits for the whole walk over every project file.
         ProjectFileScanner.scan(project, cfg.scope(), (vf, category) -> {
+            ProgressManager.checkCanceled();
             String relPath = candidatePath(vf, params);
             if (relPath != null) candidates.add(new SearchCandidate(vf, relPath));
             return true;
         });
         candidates.sort(Comparator.comparing(SearchCandidate::relPath).thenComparing(c -> c.vf().getPath()));
         for (SearchCandidate candidate : candidates) {
+            ProgressManager.checkCanceled();
             if (!searchCandidate(candidate, params)) break;
         }
 
