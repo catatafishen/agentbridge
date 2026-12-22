@@ -1,7 +1,6 @@
 package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat
-import com.github.catatafishen.agentbridge.ui.NativeMarkdownPane.Companion.RENDER_INTERVAL_MS
 import com.github.catatafishen.agentbridge.ui.renderers.ToolRenderers
 import com.github.catatafishen.agentbridge.ui.NativeMarkdownPane.Companion.RESIZE_SETTLE_MS
 import com.intellij.openapi.util.Disposer
@@ -31,10 +30,11 @@ import org.jetbrains.annotations.VisibleForTesting
  *
  * Markdown text is accumulated via [appendMarkdown] and converted to HTML using
  * [MarkdownRenderer.markdownToHtml] with file-link resolution from [FileNavigator].
- * Re-rendering is throttled to at most [RENDER_INTERVAL_MS] ms (~30 fps) during streaming.
- * Each chunk either renders immediately (if enough time has elapsed) or schedules a render
- * at the end of the current interval window, so bursts of rapid tokens never suppress
- * visible updates the way a debounce would.
+ * Re-rendering is throttled by [StreamRenderThrottle] during streaming: at most ~30 fps, and
+ * less often once a render of the (growing) message becomes slow. Each chunk either renders
+ * immediately (if enough time has elapsed) or schedules a render at the end of the current
+ * interval window, so bursts of rapid tokens never suppress visible updates the way a debounce
+ * would.
  *
  * Height is computed accurately after each render via the same HTML layout engine that
  * handles window-resize reflows for all bubbles. [onHeightGrew] fires through [setBounds]
@@ -59,8 +59,11 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
     /** Returns the raw (unformatted) markdown text accumulated so far. */
     fun getRawText(): String = rawText.toString()
 
-    /** Timestamp (ms) of the most recent [renderNow] call; used by the streaming throttle. */
-    private var lastRenderTime = 0L
+    /** When (ms) the most recent [renderNow] finished; used by the streaming throttle. */
+    private var lastRenderEndMs = 0L
+
+    /** How long (ms) the most recent [renderNow] took; the throttle interval scales with it. */
+    private var lastRenderDurationMs = 0L
 
     /** True while the render timer is scheduled within the current throttle window. */
     private var renderScheduled = false
@@ -143,7 +146,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
      *
      * Uses a **throttle** (not a debounce): if enough time has elapsed since the
      * last render, the new content is rendered immediately. Otherwise, a render is
-     * scheduled for the end of the current [RENDER_INTERVAL_MS] window, so the last
+     * scheduled for the end of the current [StreamRenderThrottle] window, so the last
      * chunk in any burst is always shown.
      *
      * This mirrors the JCEF `appendStreamingText` strategy (rAF-batched re-render)
@@ -158,14 +161,12 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
             renderNow()
             return
         }
-        val elapsed = System.currentTimeMillis() - lastRenderTime
-        if (elapsed >= RENDER_INTERVAL_MS) {
-            renderTimer.stop()
-            renderScheduled = false
+        val delay = StreamRenderThrottle.delayMs(System.currentTimeMillis(), lastRenderEndMs, lastRenderDurationMs)
+        if (delay <= 0) {
             renderNow()
         } else if (!renderScheduled) {
             renderScheduled = true
-            renderTimer.initialDelay = (RENDER_INTERVAL_MS - elapsed).toInt().coerceAtLeast(1)
+            renderTimer.initialDelay = delay.toInt().coerceAtLeast(1)
             renderTimer.restart()
         }
         // else: a render is already scheduled within this interval window.
@@ -185,9 +186,19 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
     fun renderNow() {
         renderTimer.stop()
         renderScheduled = false
-        lastRenderTime = System.currentTimeMillis()
+        val renderStartMs = System.currentTimeMillis()
         contentVersion++
-        lastContentChangeMs = lastRenderTime
+        lastContentChangeMs = renderStartMs
+        try {
+            renderHtml()
+        } finally {
+            // Stamped after the work, not before: see StreamRenderThrottle.
+            lastRenderEndMs = System.currentTimeMillis()
+            lastRenderDurationMs = lastRenderEndMs - renderStartMs
+        }
+    }
+
+    private fun renderHtml() {
         val displayText = QUICK_REPLY_TAG_REGEX.replace(rawText.toString(), "").trimEnd()
         val html = fileNavigator.markdownToHtml(displayText)
         // Replace the stale document with a fresh empty one before setText(). When the existing
@@ -297,6 +308,9 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
      * **Text selection**: if the user has selected text, the cache is bypassed so the
      * selection highlight is always painted live.
      *
+     * **Streaming**: a pane whose content changed within [LIVE_PANE_AGE_MS] is painted live too,
+     * because each of its frames would be cached only to be discarded by the next render.
+     *
      * **Backdrop**: when [PaneBackdrop] can tell the solid colour behind the pane, the cache is an
      * opaque image pre-filled with it, so text keeps subpixel antialiasing. A frame is reused only
      * over the backdrop it was rendered for.
@@ -347,6 +361,15 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
                     repaint()
                 }
             }
+            return
+        }
+
+        // A pane that is still streaming gets a new content version with every render, so a frame
+        // cached now would be thrown away by the next one. Caching it anyway costs an image of the
+        // pane's full height per frame and paints the whole message instead of the visible clip.
+        // Paint directly; the first paint after the stream goes quiet fills the cache.
+        if (System.currentTimeMillis() - lastContentChangeMs <= LIVE_PANE_AGE_MS) {
+            super.paint(g)
             return
         }
 
@@ -693,8 +716,6 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
     }
 
     companion object {
-        private const val RENDER_INTERVAL_MS = 30  // ~30fps cap; mirrors JCEF's rAF throttle
-
         /**
          * Width delta (px) within which [getPreferredSize] reuses the previously cached
          * height instead of performing a full HTML re-layout. Sized to absorb the small
