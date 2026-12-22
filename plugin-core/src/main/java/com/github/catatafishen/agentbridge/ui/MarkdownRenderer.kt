@@ -28,6 +28,22 @@ object MarkdownRenderer {
         """(?im)^\s*</?(?:task_result|commentary|example|code)>\s*$\r?\n?"""
     )
 
+    // The patterns below run for every line (or inline span) of every render, and a streaming
+    // message is re-rendered many times a second: compile them once, not per call.
+    private val HEADING_REGEX = Regex("^(#{1,4})\\s+(.+)")
+    private val HORIZONTAL_RULE_REGEX = Regex("-{3,}|\\*{3,}|_{3,}")
+    private val TABLE_SEPARATOR_CHAR_REGEX = Regex("[|\\-: ]")
+    private val INLINE_FORMATTING_REGEX: Regex = run {
+        val boldPattern = """\*\*(.+?)\*\*"""
+        val italicPattern = """\*([^*\n]+)\*"""
+        val inlineCodePattern = "`([^`]+)`"
+        val mdLinkPattern = """\[([^\]]+)]\(([^)]+)\)"""
+        // The last character may not be sentence punctuation, so "see https://x.com." links only
+        // "https://x.com". Punctuation inside the URL (paths, query strings) is still matched.
+        val urlLinkPattern = """(https?://[^\s<>\[\]()]*[^\s<>\[\]().,;:!?'"])"""
+        Regex("$boldPattern|$italicPattern|$inlineCodePattern|$mdLinkPattern|$urlLinkPattern")
+    }
+
     /** Matches standard HTML named/numeric/hex entities such as `&nbsp;`, `&#160;`, `&#x00A0;`. */
     private val HTML_ENTITY_REGEX = Regex("""&(?:[a-zA-Z]{2,8}|#\d{1,6}|#x[0-9a-fA-F]{1,6});""")
 
@@ -234,7 +250,7 @@ object MarkdownRenderer {
         isGitCommit: (String) -> Boolean
     ): Boolean {
         if (handleHorizontalRule(sb, state, t)) return true
-        val hm = Regex("^(#{1,4})\\s+(.+)").find(t)
+        val hm = HEADING_REGEX.find(t)
         if (hm != null) {
             closeAllInlineBlocks(sb, state)
             val lv = hm.groupValues[1].length + 1
@@ -253,7 +269,7 @@ object MarkdownRenderer {
     }
 
     private fun handleHorizontalRule(sb: StringBuilder, state: MarkdownState, t: String): Boolean {
-        if (t.matches(Regex("^-{3,}$")) || t.matches(Regex("^\\*{3,}$")) || t.matches(Regex("^_{3,}$"))) {
+        if (HORIZONTAL_RULE_REGEX.matches(t)) {
             closeAllInlineBlocks(sb, state)
             sb.append("<hr>")
             return true
@@ -295,7 +311,7 @@ object MarkdownRenderer {
         if (state.inList) {
             sb.append("</ul>"); state.inList = false
         }
-        if (t.replace(Regex("[|\\-: ]"), "").isEmpty()) return true
+        if (t.replace(TABLE_SEPARATOR_CHAR_REGEX, "").isEmpty()) return true
         if (!state.inTable) {
             sb.append("<table>"); state.inTable = true; state.firstTR = true
         }
@@ -369,10 +385,8 @@ object MarkdownRenderer {
      * in-progress implicit code block even without a blank line separator.
      */
     private fun isMajorBlockElement(line: String): Boolean =
-        line.matches(Regex("^#{1,4}\\s+.+")) ||
-            line.matches(Regex("^-{3,}$")) ||
-            line.matches(Regex("^\\*{3,}$")) ||
-            line.matches(Regex("^_{3,}$")) ||
+        HEADING_REGEX.matches(line) ||
+            HORIZONTAL_RULE_REGEX.matches(line) ||
             line.startsWith("> ")
 
     private fun closeAllBlocks(sb: StringBuilder, state: MarkdownState) {
@@ -393,25 +407,13 @@ object MarkdownRenderer {
     ): String {
         val result = StringBuilder()
         var lastEnd = 0
-        val combinedPattern = inlineFormattingPattern()
-        for (match in combinedPattern.findAll(text)) {
+        for (match in INLINE_FORMATTING_REGEX.findAll(text)) {
             result.append(formatNonCode(text.substring(lastEnd, match.range.first), resolveFilePath, isGitCommit))
             result.append(formatInlineMatch(match, resolveFileReference, resolveFilePath, isGitCommit))
             lastEnd = match.range.last + 1
         }
         result.append(formatNonCode(text.substring(lastEnd), resolveFilePath, isGitCommit))
         return result.toString()
-    }
-
-    private fun inlineFormattingPattern(): Regex {
-        val boldPattern = """\*\*(.+?)\*\*"""
-        val italicPattern = """\*([^*\n]+)\*"""
-        val inlineCodePattern = "`([^`]+)`"
-        val mdLinkPattern = """\[([^\]]+)]\(([^)]+)\)"""
-        // The last character may not be sentence punctuation, so "see https://x.com." links only
-        // "https://x.com". Punctuation inside the URL (paths, query strings) is still matched.
-        val urlLinkPattern = """(https?://[^\s<>\[\]()]*[^\s<>\[\]().,;:!?'"])"""
-        return Regex("$boldPattern|$italicPattern|$inlineCodePattern|$mdLinkPattern|$urlLinkPattern")
     }
 
     private fun formatInlineMatch(
