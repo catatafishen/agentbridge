@@ -530,7 +530,8 @@ class McpHttpServerStaticMethodsTest {
         @Test
         void deletingTheSessionEndsItsNotificationStream() throws Exception {
             Project project = mock(Project.class);
-            when(project.getService(AgentTabTracker.class)).thenReturn(mock(AgentTabTracker.class));
+            AgentTabTracker tracker = mock(AgentTabTracker.class);
+            when(project.getService(AgentTabTracker.class)).thenReturn(tracker);
             McpHttpServer server = new McpHttpServer(project);
             HttpExchange initialize = exchange(new Headers(), new Headers(), new ByteArrayOutputStream());
             McpHttpServer.HttpOwnerResolution owner = server.resolveHttpOwner(initialize,

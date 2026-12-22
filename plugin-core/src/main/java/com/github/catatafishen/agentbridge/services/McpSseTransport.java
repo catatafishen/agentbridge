@@ -185,7 +185,7 @@ final class McpSseTransport {
 
             // Send the response through the SSE stream (if not a notification)
             if (response != null) {
-                session.sendEvent("message", response);
+                session.sendEvent(MESSAGE_EVENT, response);
             }
         } catch (IOException e) {
             LOG.warn("SSE send failed for session " + sessionId, e);
@@ -199,7 +199,7 @@ final class McpSseTransport {
             try {
                 String errJson = McpHttpServer.buildJsonRpcErrorResponse(-32603,
                     "Internal error: " + e.getMessage());
-                session.sendEvent("message", errJson);
+                session.sendEvent(MESSAGE_EVENT, errJson);
             } catch (IOException ioEx) {
                 LOG.warn("Failed to send error via SSE", ioEx);
                 removeSession(sessionId);
@@ -213,7 +213,7 @@ final class McpSseTransport {
     void broadcast(@NotNull String jsonRpcMessage) {
         for (Map.Entry<String, SseSession> entry : sessions.entrySet()) {
             try {
-                entry.getValue().sendEvent("message", jsonRpcMessage);
+                entry.getValue().sendEvent(MESSAGE_EVENT, jsonRpcMessage);
             } catch (IOException e) {
                 LOG.info("SSE session disconnected during broadcast: " + entry.getKey());
                 removeSession(entry.getKey());
@@ -266,6 +266,9 @@ final class McpSseTransport {
      * SSE keep-alive comment frame. Visible for testing.
      */
     static final String SSE_KEEP_ALIVE = ": keepalive\n\n";
+
+    /** The SSE event type that carries a JSON-RPC message. */
+    static final String MESSAGE_EVENT = "message";
 
     /**
      * Builds a simple JSON error response string. Package-private for testing.
