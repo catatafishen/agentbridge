@@ -30,24 +30,49 @@ final class ClientProcessRegistry {
 
     private static final Logger LOG = Logger.getInstance(ClientProcessRegistry.class);
     private static final Set<Process> PROCESSES = ConcurrentHashMap.newKeySet();
+    private static final Object HOOK_LOCK = new Object();
 
-    static {
-        Thread hook = new Thread(ClientProcessRegistry::killAll, "agentbridge-process-cleanup");
-        hook.setDaemon(false);
-        Runtime.getRuntime().addShutdownHook(hook);
-        Application application = ApplicationManager.getApplication();
-        if (application != null) {
-            Disposer.register(application.getService(AgentBridgeService.class), () -> {
-                killAll();
-                removeShutdownHook(hook);
-            });
-        }
+    /**
+     * The installed shutdown hook, or {@code null} when none is installed. Installed lazily on the
+     * first {@link #register}, not in a static initializer: the platform forbids requesting a service
+     * (here {@link AgentBridgeService}, the disposal parent) during class initialization.
+     */
+    private static Thread installedHook;
+
+    private ClientProcessRegistry() {
     }
-
-    private ClientProcessRegistry() {}
 
     static void register(Process process) {
         PROCESSES.add(process);
+        ensureShutdownHookInstalled();
+    }
+
+    private static void ensureShutdownHookInstalled() {
+        synchronized (HOOK_LOCK) {
+            if (installedHook != null) {
+                return;
+            }
+            Thread hook = new Thread(ClientProcessRegistry::killAll, "agentbridge-process-cleanup");
+            hook.setDaemon(false);
+            Runtime.getRuntime().addShutdownHook(hook);
+            installedHook = hook;
+            Application application = ApplicationManager.getApplication();
+            if (application != null) {
+                Disposer.register(application.getService(AgentBridgeService.class), () -> {
+                    killAll();
+                    uninstallShutdownHook(hook);
+                });
+            }
+        }
+    }
+
+    private static void uninstallShutdownHook(Thread hook) {
+        synchronized (HOOK_LOCK) {
+            if (installedHook == hook) {
+                installedHook = null;
+            }
+        }
+        removeShutdownHook(hook);
     }
 
     static void unregister(Process process) {
