@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.custommcp;
 
+import com.github.catatafishen.agentbridge.custommcp.oauth.McpOAuthChallenge;
 import com.github.catatafishen.agentbridge.custommcp.oauth.McpOAuthRequiredException;
 import com.github.catatafishen.agentbridge.psi.ToolResult;
 import com.google.gson.Gson;
@@ -59,9 +60,13 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
 
     /**
      * Bearer token attached as {@code Authorization: Bearer …} on every request.
-     * Updated atomically via {@link #updateToken(String)}.
+     * Replaced under {@link #tokenLock} when the server rejects it and {@link #tokenRefresher} supplies a new one.
      */
     private volatile String bearerToken;
+
+    @Nullable
+    private final TokenRefresher tokenRefresher;
+    private final ReentrantLock tokenLock = new ReentrantLock();
 
     /**
      * Session ID received from the server during initialization.
@@ -84,9 +89,34 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
      * @param headers     initial headers
      */
     public CustomMcpClient(@NotNull String url, @Nullable String bearerToken, @NotNull Map<String, String> headers) {
+        this(url, bearerToken, headers, null);
+    }
+
+    /**
+     * Creates a client that, when the server answers 401, asks {@code tokenRefresher} for a new token
+     * and retries the request once before giving up with {@link McpOAuthRequiredException}.
+     */
+    public CustomMcpClient(
+        @NotNull String url,
+        @Nullable String bearerToken,
+        @NotNull Map<String, String> headers,
+        @Nullable TokenRefresher tokenRefresher
+    ) {
         this.url = url;
         this.bearerToken = bearerToken;
         this.headers = headers;
+        this.tokenRefresher = tokenRefresher;
+    }
+
+    /**
+     * Obtains a new bearer token without user interaction, typically with an OAuth refresh token.
+     * Called on the request thread; must not open a browser.
+     */
+    @FunctionalInterface
+    public interface TokenRefresher {
+        /** @return the new access token, or {@code null} if the user has to sign in again */
+        @Nullable
+        String refresh();
     }
 
     /**
@@ -174,6 +204,11 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
             params.add("arguments", arguments);
 
             return CustomMcpResults.fromResponse(sendRequest("tools/call", params));
+        } catch (McpOAuthRequiredException e) {
+            LOG.warn("Tool '" + toolName + "' on " + url + " needs a new OAuth sign-in");
+            return ToolResult.error("Error: the MCP server at " + url + " rejected the stored sign-in and the token could"
+                + " not be refreshed. The user has to sign in again: restarting the agent session reconnects the server"
+                + " and opens the browser for sign-in.");
         } catch (IOException e) {
             LOG.warn("Failed to call tool '" + toolName + "' on " + url, e);
             return ToolResult.error("Error: failed to reach MCP server at " + url + ": " + e.getMessage());
@@ -258,25 +293,9 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
         String sentSessionId = sessionId;
 
         byte[] bodyBytes = GSON.toJson(request).getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection conn = (HttpURLConnection) uri.toURL().openConnection();
+        String token = bearerToken;
+        HttpURLConnection conn = openPost(uri, token, includeSessionHeader ? sentSessionId : null);
         try {
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            conn.setReadTimeout(READ_TIMEOUT_MS);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Accept", "application/json, text/event-stream");
-            applyCustomHeaders(conn);
-
-            String token = bearerToken;
-            if (token != null) {
-                conn.setRequestProperty("Authorization", "Bearer " + token);
-            }
-
-            if (includeSessionHeader && sentSessionId != null) {
-                conn.setRequestProperty(SESSION_HEADER, sentSessionId);
-            }
-
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(bodyBytes);
             }
@@ -296,36 +315,89 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
                 return handleSessionExpiry(method, params, sentSessionId);
             }
 
-            // OAuth authentication required — surface immediately so the caller can trigger the flow.
+            // The token expired or was revoked: refresh it once, otherwise surface the 401 so the
+            // caller can run the interactive sign-in.
             if (status == 401) {
-                throw new McpOAuthRequiredException(url);
+                if (!isRetry && refreshRejectedToken(token)) {
+                    return sendRequestInternal(method, params, includeSessionHeader, true);
+                }
+                throw new McpOAuthRequiredException(url, McpOAuthChallenge.parse(conn.getHeaderField("WWW-Authenticate")));
             }
 
-            if (status == 202) {
-                return new JsonObject();
-            }
-
-            InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            if (stream == null) return new JsonObject();
-
-            String responseBody;
-            try (stream) {
-                responseBody = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-            }
-
-            if (status >= 400) {
-                String snippet = responseBody.length() > 200 ? responseBody.substring(0, 200) + "..." : responseBody;
-                throw new IOException("HTTP " + status + ": " + snippet);
-            }
-
-            try {
-                return JsonParser.parseString(stripSseEnvelope(responseBody)).getAsJsonObject();
-            } catch (Exception e) {
-                throw new IOException("Unexpected response (not valid JSON): " +
-                    responseBody.substring(0, Math.min(responseBody.length(), 200)), e);
-            }
+            return readResponse(conn, status);
         } finally {
             conn.disconnect();
+        }
+    }
+
+    /** Opens a POST connection with the JSON-RPC, custom, auth and (when given) session headers set. */
+    @NotNull
+    private HttpURLConnection openPost(@NotNull URI uri, @Nullable String token, @Nullable String sessionHeader)
+        throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) uri.toURL().openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        conn.setReadTimeout(READ_TIMEOUT_MS);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Accept", "application/json, text/event-stream");
+        applyCustomHeaders(conn);
+        if (token != null) {
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+        }
+        if (sessionHeader != null) {
+            conn.setRequestProperty(SESSION_HEADER, sessionHeader);
+        }
+        return conn;
+    }
+
+    /** Reads a response that is neither a session expiry nor a 401: empty for 202, the JSON-RPC object otherwise. */
+    @NotNull
+    private static JsonObject readResponse(@NotNull HttpURLConnection conn, int status) throws IOException {
+        if (status == 202) {
+            return new JsonObject();
+        }
+
+        InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        if (stream == null) return new JsonObject();
+
+        String responseBody;
+        try (stream) {
+            responseBody = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        if (status >= 400) {
+            String snippet = responseBody.length() > 200 ? responseBody.substring(0, 200) + "..." : responseBody;
+            throw new IOException("HTTP " + status + ": " + snippet);
+        }
+
+        try {
+            return JsonParser.parseString(stripSseEnvelope(responseBody)).getAsJsonObject();
+        } catch (Exception e) {
+            throw new IOException("Unexpected response (not valid JSON): " +
+                responseBody.substring(0, Math.min(responseBody.length(), 200)), e);
+        }
+    }
+
+    /**
+     * Replaces a token the server rejected. Concurrent requests that fail with the same token
+     * refresh it once: later threads find the token already replaced and just retry.
+     *
+     * @return {@code true} if a different token is now available to retry with
+     */
+    private boolean refreshRejectedToken(@Nullable String rejected) {
+        if (tokenRefresher == null) return false;
+        tokenLock.lock();
+        try {
+            String current = bearerToken;
+            if (current != null && !current.equals(rejected)) return true;
+            String refreshed = tokenRefresher.refresh();
+            if (refreshed == null || refreshed.equals(rejected)) return false;
+            bearerToken = refreshed;
+            LOG.info("Refreshed the OAuth access token for " + url);
+            return true;
+        } finally {
+            tokenLock.unlock();
         }
     }
 

@@ -17,8 +17,8 @@ import java.net.URI;
  * Persists OAuth tokens for custom MCP servers using IntelliJ's
  * {@link PasswordSafe} (system keychain on macOS/Windows, kwallet/SecretService on Linux).
  *
- * <p>One entry per normalized server origin (scheme+host+port). The stored value is a
- * JSON string {@code {"access_token":"…","refresh_token":"…","expires_at_ms":…}}.
+ * <p>One entry per normalized server origin (scheme+host+port). The stored value is a JSON string
+ * holding the tokens and the client they were issued to ({@link #toJson}).
  */
 public final class McpOAuthTokenStore {
 
@@ -28,6 +28,10 @@ public final class McpOAuthTokenStore {
     private static final String KEY_ACCESS_TOKEN = "access_token";
     private static final String KEY_REFRESH_TOKEN = "refresh_token";
     private static final String KEY_EXPIRES_AT_MS = "expires_at_ms";
+    private static final String KEY_TOKEN_ENDPOINT = "token_endpoint";
+    private static final String KEY_CLIENT_ID = "client_id";
+    private static final String KEY_CLIENT_SECRET = "client_secret";
+    private static final String KEY_RESOURCE = "resource";
 
     private McpOAuthTokenStore() {
     }
@@ -36,15 +40,8 @@ public final class McpOAuthTokenStore {
      * Stores tokens for the given server URL, overwriting any previous entry.
      */
     public static void store(@NotNull String serverUrl, @NotNull McpOAuthTokens tokens) {
-        CredentialAttributes attrs = attrs(serverUrl);
-        JsonObject json = new JsonObject();
-        json.addProperty(KEY_ACCESS_TOKEN, tokens.accessToken());
-        if (tokens.refreshToken() != null) {
-            json.addProperty(KEY_REFRESH_TOKEN, tokens.refreshToken());
-        }
-        json.addProperty(KEY_EXPIRES_AT_MS, tokens.expiresAtEpochMs());
-        Credentials creds = new Credentials(normalizeUrl(serverUrl), GSON.toJson(json));
-        PasswordSafe.getInstance().set(attrs, creds);
+        Credentials creds = new Credentials(normalizeUrl(serverUrl), toJson(tokens));
+        PasswordSafe.getInstance().set(attrs(serverUrl), creds);
         LOG.info("Stored OAuth tokens for " + serverUrl);
     }
 
@@ -53,18 +50,12 @@ public final class McpOAuthTokenStore {
      */
     @Nullable
     public static McpOAuthTokens load(@NotNull String serverUrl) {
-        CredentialAttributes attrs = attrs(serverUrl);
-        Credentials creds = PasswordSafe.getInstance().get(attrs);
+        Credentials creds = PasswordSafe.getInstance().get(attrs(serverUrl));
         if (creds == null) return null;
         String password = creds.getPasswordAsString();
         if (password == null || password.isBlank()) return null;
         try {
-            JsonObject json = JsonParser.parseString(password).getAsJsonObject();
-            String accessToken = json.has(KEY_ACCESS_TOKEN) ? json.get(KEY_ACCESS_TOKEN).getAsString() : null;
-            if (accessToken == null || accessToken.isBlank()) return null;
-            String refreshToken = json.has(KEY_REFRESH_TOKEN) ? json.get(KEY_REFRESH_TOKEN).getAsString() : null;
-            long expiresAtMs = json.has(KEY_EXPIRES_AT_MS) ? json.get(KEY_EXPIRES_AT_MS).getAsLong() : 0;
-            return new McpOAuthTokens(accessToken, refreshToken, expiresAtMs);
+            return fromJson(password);
         } catch (Exception e) {
             LOG.warn("Failed to parse stored OAuth tokens for " + serverUrl + ": " + e.getMessage());
             return null;
@@ -77,6 +68,47 @@ public final class McpOAuthTokenStore {
     public static void clear(@NotNull String serverUrl) {
         PasswordSafe.getInstance().set(attrs(serverUrl), null);
         LOG.info("Cleared OAuth tokens for " + serverUrl);
+    }
+
+    // ── Visible for testing ──────────────────────────────────────────────────
+
+    @NotNull
+    static String toJson(@NotNull McpOAuthTokens tokens) {
+        JsonObject json = new JsonObject();
+        json.addProperty(KEY_ACCESS_TOKEN, tokens.accessToken());
+        if (tokens.refreshToken() != null) json.addProperty(KEY_REFRESH_TOKEN, tokens.refreshToken());
+        json.addProperty(KEY_EXPIRES_AT_MS, tokens.expiresAtEpochMs());
+        McpOAuthClient client = tokens.client();
+        if (client != null) {
+            json.addProperty(KEY_TOKEN_ENDPOINT, client.tokenEndpoint());
+            json.addProperty(KEY_CLIENT_ID, client.clientId());
+            if (client.clientSecret() != null) json.addProperty(KEY_CLIENT_SECRET, client.clientSecret());
+            if (client.resource() != null) json.addProperty(KEY_RESOURCE, client.resource());
+        }
+        return GSON.toJson(json);
+    }
+
+    /**
+     * Parses a stored entry. Entries written before the client was recorded have no
+     * {@code token_endpoint}/{@code client_id} and load with a {@code null} client.
+     */
+    @Nullable
+    static McpOAuthTokens fromJson(@NotNull String stored) {
+        JsonObject json = JsonParser.parseString(stored).getAsJsonObject();
+        String accessToken = string(json, KEY_ACCESS_TOKEN);
+        if (accessToken == null || accessToken.isBlank()) return null;
+        long expiresAtMs = json.has(KEY_EXPIRES_AT_MS) ? json.get(KEY_EXPIRES_AT_MS).getAsLong() : 0;
+        String tokenEndpoint = string(json, KEY_TOKEN_ENDPOINT);
+        String clientId = string(json, KEY_CLIENT_ID);
+        McpOAuthClient client = tokenEndpoint != null && clientId != null
+            ? new McpOAuthClient(tokenEndpoint, clientId, string(json, KEY_CLIENT_SECRET), string(json, KEY_RESOURCE))
+            : null;
+        return new McpOAuthTokens(accessToken, string(json, KEY_REFRESH_TOKEN), expiresAtMs, client);
+    }
+
+    @Nullable
+    private static String string(@NotNull JsonObject json, @NotNull String key) {
+        return json.has(key) && !json.get(key).isJsonNull() ? json.get(key).getAsString() : null;
     }
 
     @NotNull

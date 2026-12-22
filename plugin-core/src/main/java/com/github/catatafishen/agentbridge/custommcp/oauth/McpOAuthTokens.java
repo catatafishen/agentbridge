@@ -9,11 +9,14 @@ import org.jetbrains.annotations.Nullable;
  * @param accessToken      bearer token for MCP server requests
  * @param refreshToken     token used to obtain a new access token without re-authorizing; may be null
  * @param expiresAtEpochMs wall-clock expiry in epoch milliseconds; 0 = unknown
+ * @param client           the client the tokens were issued to, needed to refresh them; {@code null} for
+ *                         tokens stored before the plugin recorded it
  */
 public record McpOAuthTokens(
     @NotNull String accessToken,
     @Nullable String refreshToken,
-    long expiresAtEpochMs
+    long expiresAtEpochMs,
+    @Nullable McpOAuthClient client
 ) {
 
     /**

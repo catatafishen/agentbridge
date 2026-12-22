@@ -8,22 +8,20 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Orchestrates the OAuth 2.1 PKCE flow for an MCP server.
+ * Orchestrates the OAuth 2.1 authorization code flow with PKCE for an MCP server.
  *
  * <ol>
- *   <li>Discovers the authorization server via {@code /.well-known/oauth-authorization-server}</li>
+ *   <li>Discovers the authorization server ({@link McpOAuthDiscovery})</li>
+ *   <li>Registers a client for this sign-in when the server supports it ({@link McpOAuthClientRegistration})</li>
  *   <li>Opens the user's browser to the authorization endpoint</li>
  *   <li>Waits for the callback on a local server and exchanges the code for tokens</li>
- *   <li>Optionally refreshes a stored access token using a refresh token</li>
  * </ol>
+ * Refreshing reuses the client and token endpoint stored with the tokens.
  *
  * <p>Callers must invoke this from a background thread — the {@link #authenticate} method
  * blocks for up to {@value #AUTH_TIMEOUT_MINUTES} minutes while the user completes sign-in.
@@ -35,164 +33,128 @@ public final class McpOAuthFlow {
     /** Maximum time to wait for the user to complete authorization in the browser. */
     static final int AUTH_TIMEOUT_MINUTES = 5;
 
-    /** Fixed client_id sent in all OAuth requests. */
-    private static final String CLIENT_ID = "agentbridge";
-
-    private static final int HTTP_TIMEOUT_MS = 10_000;
+    private static final String KEY_ACCESS_TOKEN = "access_token";
+    private static final String KEY_REFRESH_TOKEN = "refresh_token";
+    private static final String KEY_EXPIRES_IN = "expires_in";
 
     private McpOAuthFlow() {
     }
 
     /**
-     * Runs the full OAuth PKCE authentication flow for the given MCP server URL.
-     *
-     * <ol>
-     *   <li>Fetches authorization server metadata from {@code {origin}/.well-known/oauth-authorization-server}</li>
-     *   <li>Starts a local callback server on {@code localhost:0}</li>
-     *   <li>Opens the browser at the authorization endpoint (PKCE S256)</li>
-     *   <li>Waits up to {@value #AUTH_TIMEOUT_MINUTES} minutes for the redirect</li>
-     *   <li>Exchanges the authorization code for tokens</li>
-     * </ol>
+     * Runs the full sign-in flow for the given MCP server.
      *
      * @param serverUrl the MCP server URL that returned HTTP 401
-     * @return the obtained tokens
-     * @throws IOException          if discovery or token exchange fails
+     * @param challenge the server's 401 challenge, or {@link McpOAuthChallenge#NONE}
+     * @return the obtained tokens, carrying the client they were issued to
+     * @throws IOException          if discovery, registration, authorization or token exchange fails
      * @throws InterruptedException if the waiting thread is interrupted
      */
     @NotNull
-    public static McpOAuthTokens authenticate(@NotNull String serverUrl)
+    public static McpOAuthTokens authenticate(@NotNull String serverUrl, @NotNull McpOAuthChallenge challenge)
         throws IOException, InterruptedException {
 
-        McpOAuthMetadata meta = discoverMetadata(serverUrl);
+        McpOAuthDiscovery.Result discovery = McpOAuthDiscovery.discover(serverUrl, challenge);
         McpOAuthPkce.Params pkce = McpOAuthPkce.generate();
         String state = McpOAuthPkce.generateState();
 
         try (McpOAuthCallbackServer callbackServer = new McpOAuthCallbackServer()) {
             callbackServer.start();
             String redirectUri = callbackServer.getCallbackUri();
+            McpOAuthClient client = McpOAuthClientRegistration.obtain(discovery, redirectUri);
 
-            String authUrl = buildAuthUrl(meta.authorizationEndpoint(), redirectUri, pkce.challenge(), state, meta.scope());
+            String authUrl = buildAuthUrl(
+                discovery.metadata().authorizationEndpoint(), client, redirectUri, pkce.challenge(), state, discovery.scope()
+            );
             LOG.info("Opening browser for OAuth authorization: " + authUrl);
             BrowserUtil.browse(authUrl);
 
             McpOAuthCallbackServer.Result result = callbackServer.waitForCallback(AUTH_TIMEOUT_MINUTES, TimeUnit.MINUTES);
             if (result == null) {
-                throw new IOException("OAuth authorization timed out after " + AUTH_TIMEOUT_MINUTES + " minutes");
+                throw new IOException("OAuth sign-in was not completed in the browser within "
+                    + AUTH_TIMEOUT_MINUTES + " minutes, or the authorization server returned an error (see idea.log)");
             }
             if (!state.equals(result.state())) {
                 throw new IOException("OAuth state mismatch — possible CSRF; expected=" + state + " got=" + result.state());
             }
-            return exchangeCode(meta.tokenEndpoint(), result.code(), pkce.verifier(), redirectUri);
+            return exchangeCode(client, result.code(), pkce.verifier(), redirectUri);
         }
     }
 
     /**
-     * Attempts to refresh the access token using the stored refresh token.
+     * Exchanges the stored refresh token for a new access token, at the token endpoint and with the
+     * client the tokens were issued to. Tokens stored before the client was recorded are refreshed
+     * against the server's rediscovered token endpoint with the fallback client id, as before.
      *
-     * @param serverUrl    the MCP server URL (used for metadata discovery)
-     * @param refreshToken the stored refresh token
-     * @return refreshed tokens, or {@code null} if refresh is not supported or failed
+     * @return refreshed tokens, or {@code null} if there is no refresh token or the server refused it
      */
     @Nullable
-    public static McpOAuthTokens refreshAccessToken(@NotNull String serverUrl, @NotNull String refreshToken) {
+    public static McpOAuthTokens refresh(@NotNull String serverUrl, @NotNull McpOAuthTokens stored) {
+        String refreshToken = stored.refreshToken();
+        if (refreshToken == null) return null;
         try {
-            McpOAuthMetadata meta = discoverMetadata(serverUrl);
-            return doRefresh(meta.tokenEndpoint(), refreshToken);
+            McpOAuthClient client = stored.client() != null ? stored.client() : legacyClient(serverUrl);
+            String body = "grant_type=refresh_token"
+                + "&refresh_token=" + encode(refreshToken)
+                + clientParams(client);
+            return doTokenRequest(client, body, refreshToken);
         } catch (Exception e) {
             LOG.info("Token refresh failed for " + serverUrl + ": " + e.getMessage());
             return null;
         }
     }
 
-    /**
-     * Fetches the OAuth authorization server metadata from the well-known discovery endpoint.
-     *
-     * @param serverUrl any URL on the MCP server; only the scheme+host+port are used
-     * @throws IOException if the endpoint is unreachable or returns an unexpected response
-     */
-    @NotNull
-    public static McpOAuthMetadata discoverMetadata(@NotNull String serverUrl) throws IOException {
-        String discoveryUrl = buildDiscoveryUrl(serverUrl);
-        LOG.info("Discovering OAuth AS metadata from " + discoveryUrl);
-
-        HttpURLConnection conn = openGet(discoveryUrl);
-        try {
-            int status = conn.getResponseCode();
-            if (status != 200) {
-                throw new IOException(
-                    "OAuth discovery returned HTTP " + status + " from " + discoveryUrl
-                );
-            }
-            String body;
-            try (InputStream is = conn.getInputStream()) {
-                body = new String(is.readAllBytes(), StandardCharsets.UTF_8);
-            }
-            return parseMetadata(body);
-        } finally {
-            conn.disconnect();
-        }
-    }
-
     // ── Visible for testing ──────────────────────────────────────────────────
-
-    @NotNull
-    static String buildDiscoveryUrl(@NotNull String serverUrl) throws IOException {
-        try {
-            URI uri = URI.create(serverUrl);
-            int port = uri.getPort();
-            String host = uri.getHost();
-            String scheme = uri.getScheme();
-            if (host == null || scheme == null) {
-                throw new IOException("Cannot parse origin from URL: " + serverUrl);
-            }
-            String origin = port > 0 ? scheme + "://" + host + ":" + port : scheme + "://" + host;
-            return origin + "/.well-known/oauth-authorization-server";
-        } catch (IllegalArgumentException e) {
-            throw new IOException("Malformed MCP server URL: " + serverUrl, e);
-        }
-    }
-
-    @NotNull
-    static McpOAuthMetadata parseMetadata(@NotNull String json) throws IOException {
-        try {
-            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-            String issuer = required(obj, "issuer", json);
-            String authorizationEndpoint = required(obj, "authorization_endpoint", json);
-            String tokenEndpoint = required(obj, "token_endpoint", json);
-            String registrationEndpoint = obj.has("registration_endpoint")
-                ? obj.get("registration_endpoint").getAsString() : null;
-            String scope = obj.has("scopes_supported")
-                ? obj.getAsJsonArray("scopes_supported").asList().stream()
-                .map(com.google.gson.JsonElement::getAsString).reduce((a, b) -> a + " " + b).orElse(null)
-                : null;
-            return new McpOAuthMetadata(issuer, authorizationEndpoint, tokenEndpoint, registrationEndpoint, scope);
-        } catch (Exception e) {
-            throw new IOException("Failed to parse OAuth AS metadata: " + e.getMessage(), e);
-        }
-    }
 
     @NotNull
     static String buildAuthUrl(
         @NotNull String authEndpoint,
+        @NotNull McpOAuthClient client,
         @NotNull String redirectUri,
         @NotNull String codeChallenge,
         @NotNull String state,
         @Nullable String scope
+    ) {
+        StringBuilder url = new StringBuilder(authEndpoint)
+            .append(authEndpoint.contains("?") ? '&' : '?')
+            .append("response_type=code")
+            .append("&client_id=").append(encode(client.clientId()))
+            .append("&redirect_uri=").append(encode(redirectUri))
+            .append("&code_challenge=").append(encode(codeChallenge))
+            .append("&code_challenge_method=S256")
+            .append("&state=").append(encode(state));
+        if (scope != null && !scope.isBlank()) {
+            url.append("&scope=").append(encode(scope));
+        }
+        if (client.resource() != null) {
+            url.append("&resource=").append(encode(client.resource()));
+        }
+        return url.toString();
+    }
+
+    /**
+     * Parses a token endpoint response. A refresh response may omit {@code refresh_token}
+     * (RFC 6749 §6); {@code previousRefreshToken} is kept in that case.
+     */
+    @NotNull
+    static McpOAuthTokens parseTokenResponse(
+        @NotNull String json,
+        @Nullable McpOAuthClient client,
+        @Nullable String previousRefreshToken
     ) throws IOException {
         try {
-            String url = authEndpoint
-                + "?response_type=code"
-                + "&client_id=" + encode(CLIENT_ID)
-                + "&redirect_uri=" + encode(redirectUri)
-                + "&code_challenge=" + encode(codeChallenge)
-                + "&code_challenge_method=S256"
-                + "&state=" + encode(state);
-            if (scope != null && !scope.isBlank()) {
-                url += "&scope=" + encode(scope);
+            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
+            if (!has(obj, KEY_ACCESS_TOKEN)) {
+                throw new IOException("missing " + KEY_ACCESS_TOKEN);
             }
-            return url;
+            String accessToken = obj.get(KEY_ACCESS_TOKEN).getAsString();
+            String refreshToken = has(obj, KEY_REFRESH_TOKEN) ? obj.get(KEY_REFRESH_TOKEN).getAsString() : previousRefreshToken;
+            long expiresAtMs = 0;
+            if (has(obj, KEY_EXPIRES_IN)) {
+                expiresAtMs = System.currentTimeMillis() + obj.get(KEY_EXPIRES_IN).getAsLong() * 1000;
+            }
+            return new McpOAuthTokens(accessToken, refreshToken, expiresAtMs, client);
         } catch (Exception e) {
-            throw new IOException("Failed to build authorization URL", e);
+            throw new IOException("Failed to parse token response: " + e.getMessage(), e);
         }
     }
 
@@ -200,7 +162,7 @@ public final class McpOAuthFlow {
 
     @NotNull
     private static McpOAuthTokens exchangeCode(
-        @NotNull String tokenEndpoint,
+        @NotNull McpOAuthClient client,
         @NotNull String code,
         @NotNull String codeVerifier,
         @NotNull String redirectUri
@@ -208,92 +170,52 @@ public final class McpOAuthFlow {
         String body = "grant_type=authorization_code"
             + "&code=" + encode(code)
             + "&redirect_uri=" + encode(redirectUri)
-            + "&client_id=" + encode(CLIENT_ID)
-            + "&code_verifier=" + encode(codeVerifier);
-        return doTokenRequest(tokenEndpoint, body);
+            + "&code_verifier=" + encode(codeVerifier)
+            + clientParams(client);
+        return doTokenRequest(client, body, null);
     }
 
+    /** {@code client_id}, the secret if one was issued ({@code client_secret_post}), and the resource indicator. */
     @NotNull
-    private static McpOAuthTokens doRefresh(@NotNull String tokenEndpoint, @NotNull String refreshToken)
-        throws IOException {
-        String body = "grant_type=refresh_token"
-            + "&refresh_token=" + encode(refreshToken)
-            + "&client_id=" + encode(CLIENT_ID);
-        return doTokenRequest(tokenEndpoint, body);
-    }
-
-    @NotNull
-    private static McpOAuthTokens doTokenRequest(@NotNull String tokenEndpoint, @NotNull String formBody)
-        throws IOException {
-        byte[] bodyBytes = formBody.getBytes(StandardCharsets.UTF_8);
-
-        HttpURLConnection conn = (HttpURLConnection) URI.create(tokenEndpoint).toURL().openConnection();
-        try {
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setConnectTimeout(HTTP_TIMEOUT_MS);
-            conn.setReadTimeout(HTTP_TIMEOUT_MS);
-            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("Accept", "application/json");
-
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(bodyBytes);
-            }
-
-            int status = conn.getResponseCode();
-            InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            String responseBody = stream == null ? "" : new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-            if (status != 200) {
-                throw new IOException("Token endpoint returned HTTP " + status + ": " + responseBody);
-            }
-            return parseTokenResponse(responseBody);
-        } finally {
-            conn.disconnect();
+    private static String clientParams(@NotNull McpOAuthClient client) {
+        StringBuilder params = new StringBuilder("&client_id=").append(encode(client.clientId()));
+        if (client.clientSecret() != null) {
+            params.append("&client_secret=").append(encode(client.clientSecret()));
         }
-    }
-
-    @NotNull
-    static McpOAuthTokens parseTokenResponse(@NotNull String json) throws IOException {
-        try {
-            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-            String accessToken = required(obj, "access_token", json);
-            String refreshToken = obj.has("refresh_token") ? obj.get("refresh_token").getAsString() : null;
-            long expiresAtMs = 0;
-            if (obj.has("expires_in")) {
-                long expiresInSec = obj.get("expires_in").getAsLong();
-                expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000;
-            }
-            return new McpOAuthTokens(accessToken, refreshToken, expiresAtMs);
-        } catch (Exception e) {
-            throw new IOException("Failed to parse token response: " + e.getMessage(), e);
+        if (client.resource() != null) {
+            params.append("&resource=").append(encode(client.resource()));
         }
+        return params.toString();
     }
 
     @NotNull
-    private static HttpURLConnection openGet(@NotNull String url) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) URI.create(url).toURL().openConnection();
-        conn.setRequestMethod("GET");
-        conn.setConnectTimeout(HTTP_TIMEOUT_MS);
-        conn.setReadTimeout(HTTP_TIMEOUT_MS);
-        conn.setRequestProperty("Accept", "application/json");
-        return conn;
-    }
-
-    @NotNull
-    private static String required(@NotNull JsonObject obj, @NotNull String key, @NotNull String context)
-        throws IOException {
-        if (!obj.has(key) || obj.get(key).isJsonNull()) {
-            throw new IOException("Missing required field '" + key + "' in: " + context.substring(0, Math.min(200, context.length())));
+    private static McpOAuthTokens doTokenRequest(
+        @NotNull McpOAuthClient client,
+        @NotNull String formBody,
+        @Nullable String previousRefreshToken
+    ) throws IOException {
+        McpOAuthHttp.Response response = McpOAuthHttp.postForm(client.tokenEndpoint(), formBody);
+        if (!response.isSuccess()) {
+            throw new IOException("Token endpoint returned HTTP " + response.status() + ": " + response.snippet());
         }
-        return obj.get(key).getAsString();
+        return parseTokenResponse(response.body(), client, previousRefreshToken);
+    }
+
+    /** The client for tokens stored before the client was recorded: legacy discovery, fixed client id. */
+    @NotNull
+    private static McpOAuthClient legacyClient(@NotNull String serverUrl) throws IOException {
+        McpOAuthDiscovery.Result discovery = McpOAuthDiscovery.discover(serverUrl, McpOAuthChallenge.NONE);
+        return new McpOAuthClient(
+            discovery.metadata().tokenEndpoint(), McpOAuthClientRegistration.FALLBACK_CLIENT_ID, null, discovery.resource()
+        );
+    }
+
+    private static boolean has(@NotNull JsonObject obj, @NotNull String key) {
+        return obj.has(key) && !obj.get(key).isJsonNull();
     }
 
     @NotNull
     private static String encode(@NotNull String value) {
-        try {
-            return java.net.URLEncoder.encode(value, StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            return value;
-        }
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 }
