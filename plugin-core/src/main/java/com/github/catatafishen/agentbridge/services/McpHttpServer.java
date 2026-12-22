@@ -41,6 +41,10 @@ public final class McpHttpServer implements Disposable, McpServerControl {
     private static final String CONTENT_TYPE = "Content-Type";
     private static final String APPLICATION_JSON = "application/json";
     static final String MCP_SESSION_ID_HEADER = "Mcp-Session-Id";
+    private static final String MISSING_SESSION_ID = "Missing " + MCP_SESSION_ID_HEADER;
+    private static final String MISSING_SESSION_ID_INITIALIZE_FIRST =
+        MISSING_SESSION_ID + ". Initialize the MCP transport session first.";
+    private static final String UNKNOWN_SESSION = "Unknown or expired MCP session: ";
     private static final String MCP_PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
     private static final long HTTP_SESSION_SWEEP_INTERVAL_MINUTES = 5;
     private static final String LOOPBACK_HOST = "127.0.0.1";
@@ -70,6 +74,19 @@ public final class McpHttpServer implements Disposable, McpServerControl {
     private java.util.concurrent.ScheduledExecutorService sessionCleanupExecutor;
     private final AtomicInteger activeConnections = new AtomicInteger(0);
     private final McpSessionRegistry httpSessions = new McpSessionRegistry();
+    /**
+     * Upper bound on open {@code GET /mcp} notification streams. Each holds one of the
+     * {@link #REQUEST_THREADS} request threads for as long as it is open, so the cap leaves the
+     * rest free for tool calls.
+     */
+    private static final int MAX_NOTIFICATION_STREAMS = 8;
+    private static final int REQUEST_THREADS = 20;
+    private static final long LIST_CHANGED_DEBOUNCE_MILLIS = 300;
+    private static final long STREAM_KEEP_ALIVE_SECONDS = 30;
+    private final McpNotificationStreams notificationStreams = new McpNotificationStreams(MAX_NOTIFICATION_STREAMS);
+    /** Runs the debounced {@code tools/list_changed} send and the notification streams' keep-alive comments. */
+    private java.util.concurrent.ScheduledExecutorService notificationExecutor;
+    private Runnable toolsChangedSubscription;
     private final AtomicLong lastAutoReconnectAtNanos = new AtomicLong(0);
     /**
      * Prefix of the log lines about an MCP session id.
@@ -135,11 +152,15 @@ public final class McpHttpServer implements Disposable, McpServerControl {
                 httpServer.createContext("/mcp", this::handleMcp);
             }
 
-            // Bounded thread pool: SSE mode blocks one thread per connection, streamable HTTP
-            // uses short-lived requests. Cap at 20 to prevent thread exhaustion from reconnection storms.
-            // Uses a small queue (50) to absorb bursts; tasks rejected beyond capacity get auto-500'd by HttpServer.
-            requestExecutor = new java.util.concurrent.ThreadPoolExecutor(
-                2, 20, 60, java.util.concurrent.TimeUnit.SECONDS,
+            // Bounded thread pool. SSE connections and Streamable HTTP notification streams each
+            // block a thread while open; tool calls are short-lived. Cap at 20 to prevent thread
+            // exhaustion from reconnection storms, with a small queue (50) to absorb bursts; tasks
+            // rejected beyond capacity get auto-500'd by HttpServer.
+            // Core size equals the maximum: a ThreadPoolExecutor only grows past its core size once
+            // the queue is full, so with a smaller core a few blocked streams would leave tool calls
+            // waiting in the queue. Idle core threads still time out.
+            var pool = new java.util.concurrent.ThreadPoolExecutor(
+                REQUEST_THREADS, REQUEST_THREADS, 60, java.util.concurrent.TimeUnit.SECONDS,
                 new java.util.concurrent.LinkedBlockingQueue<>(50),
                 r -> {
                     Thread t = new Thread(r, "mcp-http");
@@ -148,11 +169,14 @@ public final class McpHttpServer implements Disposable, McpServerControl {
                 },
                 new java.util.concurrent.ThreadPoolExecutor.AbortPolicy()
             );
+            pool.allowCoreThreadTimeOut(true);
+            requestExecutor = pool;
             httpServer.setExecutor(requestExecutor);
             httpServer.start();
             if (activeTransportMode == TransportMode.STREAMABLE_HTTP) {
                 startHttpSessionCleanup();
             }
+            startToolListNotifications();
             running = true;
             LOG.info("[MCP] server started on port " + actualPort + " (" + activeTransportMode.getDisplayName()
                 + ") for project: " + project.getBasePath());
@@ -222,6 +246,7 @@ public final class McpHttpServer implements Disposable, McpServerControl {
             // stopping then sees running == false and releases the terminals it created itself, instead of
             // being missed by the sweep below, which may have run before the request created its terminal.
             running = false;
+            stopToolListNotifications();
             if (sseTransport != null) {
                 sseTransport.stop();
                 sseTransport = null;
@@ -298,7 +323,7 @@ public final class McpHttpServer implements Disposable, McpServerControl {
         // CORS headers for browser-based agents and MCP transport session propagation.
         exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
         exchange.getResponseHeaders().set(
-            "Access-Control-Allow-Methods", "POST, DELETE, OPTIONS");
+            "Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
         exchange.getResponseHeaders().set(
             "Access-Control-Allow-Headers", ALLOWED_REQUEST_HEADERS);
         exchange.getResponseHeaders().set(
@@ -309,22 +334,22 @@ public final class McpHttpServer implements Disposable, McpServerControl {
         // See issue #841.
         exchange.getResponseHeaders().set("Connection", "close");
 
-        String requestMethod = exchange.getRequestMethod();
-        if ("OPTIONS".equals(requestMethod)) {
-            exchange.sendResponseHeaders(204, -1);
-            exchange.close();
-            return;
+        switch (exchange.getRequestMethod()) {
+            case "POST" -> handleMcpPost(exchange);
+            case "GET" -> handleNotificationStream(exchange);
+            case "DELETE" -> handleSessionDelete(exchange);
+            case "OPTIONS" -> {
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            }
+            default -> {
+                exchange.sendResponseHeaders(405, -1);
+                exchange.close();
+            }
         }
-        if ("DELETE".equals(requestMethod)) {
-            handleSessionDelete(exchange);
-            return;
-        }
-        if (!"POST".equals(requestMethod)) {
-            exchange.sendResponseHeaders(405, -1);
-            exchange.close();
-            return;
-        }
+    }
 
+    private void handleMcpPost(@NotNull HttpExchange exchange) throws IOException {
         activeConnections.incrementAndGet();
         McpServerSettings settings = McpServerSettings.getInstance(project);
         HttpOwnerResolution owner = null;
@@ -349,43 +374,9 @@ public final class McpHttpServer implements Disposable, McpServerControl {
 
             owner = resolveHttpOwner(exchange, body);
             if (owner == null) return;
-            String response;
-            String ownerKey = owner.ownerKey();
-            // A nested session's agent calls its own endpoint, /mcp/nested/<token>. Its calls then run under the
-            // nested session's key, which is what makes the server refuse the tools nobody can answer and deny
-            // approvals. The transport session is still tracked under ownerKey (expiry, cleanup).
-            String nestedKey = nestedKeyOf(exchange);
-            String handlerKey = nestedKey != null ? nestedKey : ownerKey;
-            // Established (tool) requests hold the shared side of restartGate so an agent
-            // restart can only run while none is in flight; initialize bypasses it so a
-            // restarting agent can always re-handshake.
-            boolean gated = owner.kind() == HttpOwnerKind.ESTABLISHED;
-            if (gated) restartGate.readLock().lock();
-            try {
-                response = handlerKey != null
-                    ? protocolHandler.handleMessage(body, handlerKey)
-                    : protocolHandler.handleMessage(body);
-            } finally {
-                if (gated) restartGate.readLock().unlock();
-                if (ownerKey != null) {
-                    finishHttpRequest(ownerKey);
-                }
-            }
-
+            String response = dispatchHttpMessage(exchange, owner, body);
             boolean initialized = completeInitialization(exchange, owner, response);
-
-            if (response == null) {
-                // Notification — no response needed.
-                exchange.sendResponseHeaders(202, -1);
-            } else {
-                if (settings.isDebugLoggingEnabled()) {
-                    LOG.info("[MCP] >>> " + truncateForLog(response));
-                }
-                byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().set(CONTENT_TYPE, APPLICATION_JSON);
-                exchange.sendResponseHeaders(200, bytes.length);
-                exchange.getResponseBody().write(bytes);
-            }
+            writeHttpResponse(exchange, response, settings.isDebugLoggingEnabled());
 
             if (initialized && owner.newSessionId() != null) {
                 httpSessions.recordGeneration(owner.newSessionId(), currentAgentGeneration());
@@ -402,6 +393,53 @@ public final class McpHttpServer implements Disposable, McpServerControl {
             exchange.close();
             activeConnections.decrementAndGet();
         }
+    }
+
+    private @Nullable String dispatchHttpMessage(
+        @NotNull HttpExchange exchange,
+        @NotNull HttpOwnerResolution owner,
+        @NotNull String body
+    ) {
+        String ownerKey = owner.ownerKey();
+        // A nested session's agent calls its own endpoint, /mcp/nested/<token>. Its calls then run under the
+        // nested session's key, which is what makes the server refuse the tools nobody can answer and deny
+        // approvals. The transport session is still tracked under ownerKey (expiry, cleanup).
+        String nestedKey = nestedKeyOf(exchange);
+        String handlerKey = nestedKey != null ? nestedKey : ownerKey;
+        // Established (tool) requests hold the shared side of restartGate so an agent
+        // restart can only run while none is in flight; initialize bypasses it so a
+        // restarting agent can always re-handshake.
+        boolean gated = owner.kind() == HttpOwnerKind.ESTABLISHED;
+        if (gated) restartGate.readLock().lock();
+        try {
+            return handlerKey != null
+                ? protocolHandler.handleMessage(body, handlerKey)
+                : protocolHandler.handleMessage(body);
+        } finally {
+            if (gated) restartGate.readLock().unlock();
+            if (ownerKey != null) {
+                finishHttpRequest(ownerKey);
+            }
+        }
+    }
+
+    private static void writeHttpResponse(
+        @NotNull HttpExchange exchange,
+        @Nullable String response,
+        boolean debugLogging
+    ) throws IOException {
+        if (response == null) {
+            // Notification — no response needed.
+            exchange.sendResponseHeaders(202, -1);
+            return;
+        }
+        if (debugLogging) {
+            LOG.info("[MCP] >>> " + truncateForLog(response));
+        }
+        byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set(CONTENT_TYPE, APPLICATION_JSON);
+        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.getResponseBody().write(bytes);
     }
 
     /**
@@ -660,9 +698,7 @@ public final class McpHttpServer implements Disposable, McpServerControl {
 
         String sessionId = exchange.getRequestHeaders().getFirst(MCP_SESSION_ID_HEADER);
         if (sessionId == null || sessionId.isBlank()) {
-            sendJsonRpcError(exchange, 400, -32600,
-                "Missing " + MCP_SESSION_ID_HEADER
-                    + ". Initialize the MCP transport session first.");
+            sendJsonRpcError(exchange, 400, -32600, MISSING_SESSION_ID_INITIALIZE_FIRST);
             return null;
         }
         if (!httpSessions.touch(sessionId)) {
@@ -674,8 +710,7 @@ public final class McpHttpServer implements Disposable, McpServerControl {
             // the agent renegotiates a fresh MCP session immediately; restart() also attempts
             // session/resume so conversation history is preserved when the agent supports it.
             maybeAutoReconnectExpiredSession(sessionId);
-            sendJsonRpcError(exchange, 404, -32600,
-                "Unknown or expired MCP session: " + sessionId);
+            sendJsonRpcError(exchange, 404, -32600, UNKNOWN_SESSION + sessionId);
             return null;
         }
 
@@ -717,14 +752,12 @@ public final class McpHttpServer implements Disposable, McpServerControl {
     private void handleSessionDelete(@NotNull HttpExchange exchange) throws IOException {
         String sessionId = exchange.getRequestHeaders().getFirst(MCP_SESSION_ID_HEADER);
         if (sessionId == null || sessionId.isBlank()) {
-            sendJsonRpcError(exchange, 400, -32600,
-                "Missing " + MCP_SESSION_ID_HEADER);
+            sendJsonRpcError(exchange, 400, -32600, MISSING_SESSION_ID);
             exchange.close();
             return;
         }
         if (!closeHttpSession(sessionId)) {
-            sendJsonRpcError(exchange, 404, -32600,
-                "Unknown or expired MCP session: " + sessionId);
+            sendJsonRpcError(exchange, 404, -32600, UNKNOWN_SESSION + sessionId);
             exchange.close();
             return;
         }
@@ -733,7 +766,73 @@ public final class McpHttpServer implements Disposable, McpServerControl {
         exchange.close();
     }
 
+    /**
+     * Handles {@code GET /mcp}: opens the session's server-to-client event stream, used to send
+     * {@code notifications/tools/list_changed}. Blocks until the stream closes. The stream does
+     * not count as activity, so it never keeps an idle session from expiring; when the session
+     * ends, the stream is closed with it.
+     */
+    private void handleNotificationStream(@NotNull HttpExchange httpExchange) throws IOException {
+        try (HttpExchange exchange = httpExchange) {
+            String accept = exchange.getRequestHeaders().getFirst("Accept");
+            if (accept == null || !accept.contains("text/event-stream")) {
+                sendJsonRpcError(exchange, 406, -32600,
+                    "GET opens the session's notification stream; send Accept: text/event-stream");
+                return;
+            }
+            String sessionId = exchange.getRequestHeaders().getFirst(MCP_SESSION_ID_HEADER);
+            if (sessionId == null || sessionId.isBlank()) {
+                sendJsonRpcError(exchange, 400, -32600, MISSING_SESSION_ID_INITIALIZE_FIRST);
+                return;
+            }
+            if (!httpSessions.isOpen(sessionId)) {
+                sendJsonRpcError(exchange, 404, -32600, UNKNOWN_SESSION + sessionId);
+                return;
+            }
+            exchange.getResponseHeaders().set(MCP_SESSION_ID_HEADER, sessionId);
+            if (!notificationStreams.serve(exchange, sessionId)) {
+                sendJsonRpcError(exchange, 503, -32000, "Too many open MCP notification streams ("
+                    + MAX_NOTIFICATION_STREAMS + ")");
+            }
+        }
+    }
+
+    private void startToolListNotifications() {
+        notificationExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "mcp-notifications");
+            thread.setDaemon(true);
+            return thread;
+        });
+        notificationExecutor.scheduleAtFixedRate(notificationStreams::sendKeepAlive,
+            STREAM_KEEP_ALIVE_SECONDS, STREAM_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS);
+        ToolListChangeNotifier notifier = new ToolListChangeNotifier(
+            notificationExecutor, LIST_CHANGED_DEBOUNCE_MILLIS, this::broadcastToAgents);
+        toolsChangedSubscription = com.github.catatafishen.agentbridge.psi.PlatformApiCompat
+            .subscribeToolsChanged(project, notifier::onToolsChanged);
+    }
+
+    private void stopToolListNotifications() {
+        if (toolsChangedSubscription != null) {
+            toolsChangedSubscription.run();
+            toolsChangedSubscription = null;
+        }
+        if (notificationExecutor != null) {
+            notificationExecutor.shutdownNow();
+            notificationExecutor = null;
+        }
+        notificationStreams.closeAll();
+    }
+
+    /** Sends a server-initiated message to every connected agent, on whichever transport is active. */
+    private void broadcastToAgents(@NotNull String jsonRpcMessage) {
+        LOG.info("[MCP] notifying connected agents: " + jsonRpcMessage);
+        notificationStreams.broadcast(jsonRpcMessage);
+        McpSseTransport sse = sseTransport;
+        if (sse != null) sse.broadcast(jsonRpcMessage);
+    }
+
     private boolean closeHttpSession(@NotNull String sessionId) {
+        notificationStreams.close(sessionId);
         if (!httpSessions.closeSession(sessionId)) return false;
         AgentTabTracker.getInstance(project).closeOwnedTerminalTabs(
             McpSessionRegistry.ownerKey("http", sessionId));
@@ -854,6 +953,7 @@ public final class McpHttpServer implements Disposable, McpServerControl {
     private void closeExpiredHttpSessions() {
         try {
             var expired = httpSessions.expireIdleSessions(getHttpSessionIdleTimeoutNanos());
+            expired.forEach(notificationStreams::close);
             if (expired.isEmpty() || project.isDisposed()) return;
 
             AgentTabTracker tracker = AgentTabTracker.getInstance(project);
@@ -913,6 +1013,7 @@ public final class McpHttpServer implements Disposable, McpServerControl {
         // registered as owned by an MCP session, so there is nothing to close. Requesting
         // the service via getService() during dispose fails with IncorrectOperationException
         // ("services of ProjectImpl has already been disposed").
+        notificationStreams.closeAll();
         var drained = httpSessions.drainSessions();
         if (drained.isEmpty()) return;
         AgentTabTracker tracker = project.getServiceIfCreated(AgentTabTracker.class);

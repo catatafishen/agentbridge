@@ -23,6 +23,7 @@ public final class CustomMcpSettings implements PersistentStateComponent<CustomM
 
     private State myState = new State();
     private final List<SettingsListener> listeners = new CopyOnWriteArrayList<>();
+    private volatile boolean keepCurrentStatesOnce;
 
     @SuppressWarnings("java:S1905") // Cast needed: IDE doesn't resolve Project→ComponentManager supertype
     public static CustomMcpSettings getInstance(@NotNull Project project) {
@@ -51,11 +52,24 @@ public final class CustomMcpSettings implements PersistentStateComponent<CustomM
     }
 
     /**
+     * Makes the next {@link #resetCurrentStatesToDefault()} keep the current on/off states, once.
+     * Used when the user restarts the agent session to continue the same conversation, often
+     * precisely so the agent picks up servers they just switched on or off.
+     */
+    public void keepCurrentStatesForNextSession() {
+        keepCurrentStatesOnce = true;
+    }
+
+    /**
      * Resets the transient current active state from the persisted default state.
      * Called at session/project startup so manual toggles in the side panel do not
-     * become the new startup default.
+     * become the new startup default. Skipped once after {@link #keepCurrentStatesForNextSession()}.
      */
     public void resetCurrentStatesToDefault() {
+        if (keepCurrentStatesOnce) {
+            keepCurrentStatesOnce = false;
+            return;
+        }
         for (CustomMcpServerConfig server : myState.servers) {
             server.setEnabled(server.isDefaultEnabled());
         }

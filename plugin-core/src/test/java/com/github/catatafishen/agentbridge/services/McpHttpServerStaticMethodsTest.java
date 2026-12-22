@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -454,7 +455,7 @@ class McpHttpServerStaticMethodsTest {
             invokePrivate(server, "handleMcp", new Class<?>[]{HttpExchange.class}, exchange);
 
             assertEquals("*", responseHeaders.getFirst("Access-Control-Allow-Origin"));
-            assertEquals("POST, DELETE, OPTIONS",
+            assertEquals("GET, POST, DELETE, OPTIONS",
                 responseHeaders.getFirst("Access-Control-Allow-Methods"));
             assertTrue(responseHeaders.getFirst("Access-Control-Allow-Headers")
                 .contains(McpHttpServer.MCP_SESSION_ID_HEADER));
@@ -499,6 +500,72 @@ class McpHttpServerStaticMethodsTest {
             invokePrivate(server, "handleMcp", new Class<?>[]{HttpExchange.class}, unknown);
 
             verify(unknown).sendResponseHeaders(eq(404), anyLong());
+        }
+
+        @Test
+        void notificationStreamRequiresAnEventStreamAcceptAndAnOpenSession() throws Exception {
+            McpHttpServer server = new McpHttpServer(mock(Project.class));
+
+            HttpExchange noAccept = exchange(new Headers(), new Headers(), new ByteArrayOutputStream());
+            when(noAccept.getRequestMethod()).thenReturn("GET");
+            invokePrivate(server, "handleMcp", new Class<?>[]{HttpExchange.class}, noAccept);
+            verify(noAccept).sendResponseHeaders(eq(406), anyLong());
+
+            Headers missingHeaders = new Headers();
+            missingHeaders.set("Accept", "text/event-stream");
+            HttpExchange missing = exchange(missingHeaders, new Headers(), new ByteArrayOutputStream());
+            when(missing.getRequestMethod()).thenReturn("GET");
+            invokePrivate(server, "handleMcp", new Class<?>[]{HttpExchange.class}, missing);
+            verify(missing).sendResponseHeaders(eq(400), anyLong());
+
+            Headers unknownHeaders = new Headers();
+            unknownHeaders.set("Accept", "text/event-stream");
+            unknownHeaders.set(McpHttpServer.MCP_SESSION_ID_HEADER, "unknown");
+            HttpExchange unknown = exchange(unknownHeaders, new Headers(), new ByteArrayOutputStream());
+            when(unknown.getRequestMethod()).thenReturn("GET");
+            invokePrivate(server, "handleMcp", new Class<?>[]{HttpExchange.class}, unknown);
+            verify(unknown).sendResponseHeaders(eq(404), anyLong());
+        }
+
+        @Test
+        void deletingTheSessionEndsItsNotificationStream() throws Exception {
+            Project project = mock(Project.class);
+            when(project.getService(AgentTabTracker.class)).thenReturn(mock(AgentTabTracker.class));
+            McpHttpServer server = new McpHttpServer(project);
+            HttpExchange initialize = exchange(new Headers(), new Headers(), new ByteArrayOutputStream());
+            McpHttpServer.HttpOwnerResolution owner = server.resolveHttpOwner(initialize,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}");
+            assertNotNull(owner);
+            assertTrue(server.completeInitialization(initialize, owner, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"));
+
+            Headers streamHeaders = new Headers();
+            streamHeaders.set("Accept", "text/event-stream");
+            streamHeaders.set(McpHttpServer.MCP_SESSION_ID_HEADER, owner.newSessionId());
+            HttpExchange stream = exchange(streamHeaders, new Headers(), new ByteArrayOutputStream());
+            when(stream.getRequestMethod()).thenReturn("GET");
+            java.util.concurrent.CompletableFuture<Void> served = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try {
+                    invokePrivate(server, "handleMcp", new Class<?>[]{HttpExchange.class}, stream);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            java.lang.reflect.Field field = McpHttpServer.class.getDeclaredField("notificationStreams");
+            field.setAccessible(true);
+            McpNotificationStreams streams = (McpNotificationStreams) field.get(server);
+            assertTimeoutPreemptively(java.time.Duration.ofSeconds(5), () -> {
+                while (streams.size() == 0) Thread.onSpinWait();
+            });
+            verify(stream).sendResponseHeaders(200, 0);
+
+            Headers deleteHeaders = new Headers();
+            deleteHeaders.set(McpHttpServer.MCP_SESSION_ID_HEADER, owner.newSessionId());
+            HttpExchange delete = exchange(deleteHeaders, new Headers(), new ByteArrayOutputStream());
+            when(delete.getRequestMethod()).thenReturn("DELETE");
+            invokePrivate(server, "handleMcp", new Class<?>[]{HttpExchange.class}, delete);
+
+            served.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(0, streams.size());
         }
 
         @Test

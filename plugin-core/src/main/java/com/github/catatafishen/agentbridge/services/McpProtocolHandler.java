@@ -313,7 +313,8 @@ public final class McpProtocolHandler {
     private static JsonObject buildCapabilities() {
         JsonObject capabilities = new JsonObject();
         JsonObject toolsCap = new JsonObject();
-        toolsCap.addProperty("listChanged", false);
+        // Sent when custom MCP servers are switched on or off (McpHttpServer.broadcastToAgents).
+        toolsCap.addProperty("listChanged", true);
         capabilities.add("tools", toolsCap);
         JsonObject resourcesCap = new JsonObject();
         resourcesCap.addProperty("listChanged", false);

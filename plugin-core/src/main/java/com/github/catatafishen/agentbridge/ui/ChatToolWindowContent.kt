@@ -1982,7 +1982,7 @@ class ChatToolWindowContent(
      * Always visible so the user doesn't have to discover these through a popup.
      */
     private inner class SessionManagementAction : AnAction(
-        "Session Management", "Manage session (restart, clear, logout)",
+        "Session Management", "Manage session (restart, clear, MCP servers, logout)",
         AllIcons.Actions.MoreHorizontal
     ) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -2011,6 +2011,7 @@ class ChatToolWindowContent(
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 override fun actionPerformed(e: AnActionEvent) = resetSession()
             })
+            CustomMcpMenuSection.addTo(group, project) { resetSessionKeepingHistory() }
             group.addSeparator()
             group.add(object : AnAction(
                 "Logout",
@@ -3222,6 +3223,10 @@ class ChatToolWindowContent(
     }
 
     fun resetSessionKeepingHistory() {
+        // Continuing the same conversation keeps the MCP servers switched on or off in it; often the
+        // restart is there precisely so the agent sees such a change.
+        com.github.catatafishen.agentbridge.custommcp.CustomMcpSettings.getInstance(project)
+            .keepCurrentStatesForNextSession()
         startNewAgentSession()
         updateSessionInfo()
     }
