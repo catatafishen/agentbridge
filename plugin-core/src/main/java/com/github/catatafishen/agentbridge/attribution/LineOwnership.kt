@@ -3,6 +3,7 @@ package com.github.catatafishen.agentbridge.attribution
 import com.intellij.util.diff.Diff
 import com.intellij.util.diff.FilesTooBigForDiffException
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /** Who last wrote a line through an editing tool call. */
 data class LineOwner(
@@ -177,9 +178,9 @@ class LineOwnership private constructor(private val owners: MutableList<LineOwne
 
         fun hashText(lines: List<String>): String = sha256(lines.joinToString("\n"))
 
+        // HexFormat, not a "%02x".format per byte: restoring a moved run hashes once per candidate line.
         private fun sha256(s: String): String =
-            MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)))
 
         /** Splits text into lines the way the editor does: a trailing newline yields a final empty line. */
         fun splitLines(text: CharSequence): List<String> = text.toString().split('\n')

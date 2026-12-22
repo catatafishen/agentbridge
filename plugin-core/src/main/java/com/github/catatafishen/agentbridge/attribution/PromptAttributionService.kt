@@ -47,6 +47,9 @@ class PromptAttributionService(private val project: Project) : Disposable {
     private val models = ConcurrentHashMap<String, LineOwnership>()
     private val dirty: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** Files whose stored attribution is being restored on a pooled thread right now. */
+    private val pendingRestores = ConcurrentHashMap<String, DeferredOwnership>()
+
     /** Files that have, or may have, stored attribution. Loaded in the background at start. */
     private val attributedPaths: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val listeners = CopyOnWriteArrayList<Runnable>()
@@ -116,7 +119,8 @@ class PromptAttributionService(private val project: Project) : Disposable {
         val doc = ApplicationManager.getApplication()
             .runReadAction<Document?> { FileDocumentManager.getInstance().getDocument(file) } ?: return null
         val known = file.path in attributedPaths || store()?.load(file.path) != null
-        val restored = (if (known) restore(file.path, doc) else null) ?: backfill(file, doc) ?: return null
+        val restored = (if (known) restore(file.path, doc.immutableCharSequence) else null)
+            ?: backfill(file, doc) ?: return null
         return models.putIfAbsent(file.path, restored) ?: restored
     }
 
@@ -169,6 +173,7 @@ class PromptAttributionService(private val project: Project) : Disposable {
     fun reset() {
         activeTurn.set(null)
         models.clear()
+        pendingRestores.clear()
         dirty.clear()
         attributedPaths.clear()
     }
@@ -188,16 +193,57 @@ class PromptAttributionService(private val project: Project) : Disposable {
     private fun store(): LineAttributionStore? =
         ConversationDatabase.getInstance(project).takeIf { it.isReady }?.let { LineAttributionStore(it) }
 
-    private fun restore(path: String, doc: Document): LineOwnership? {
-        val stored = store()?.load(path) ?: return null
+    /**
+     * Rebuilds the stored ownership of [path] against [text]. Queries the database and hashes the
+     * text, so never call it on the EDT.
+     */
+    private fun restore(path: String, text: CharSequence): LineOwnership? {
+        val store = store() ?: return null
+        val stored = store.load(path)
+        if (stored == null) {
+            // Nothing is stored after all: forget the path, so the next change to the file does not
+            // ask the database again. A tracked change adds it back.
+            attributedPaths.remove(path)
+            return null
+        }
         val runs = stored.runs().map {
             OwnerRun(
                 LineOwner(it.turnId(), it.timestampMs(), it.kind(), it.inferred()),
                 it.startLine(), it.endLine(), it.contentHash()
             )
         }
-        val lines = LineOwnership.splitLines(doc.immutableCharSequence)
-        return LineOwnership.restore(runs, stored.fileHash(), lines)
+        return LineOwnership.restore(runs, stored.fileHash(), LineOwnership.splitLines(text))
+    }
+
+    /**
+     * Restores the stored ownership of [path] against [textBeforeChange] on a pooled thread and makes
+     * it the live model, with the changes that arrived meanwhile replayed on top.
+     */
+    private fun restoreInBackground(path: String, textBeforeChange: CharSequence, pending: DeferredOwnership) {
+        AppExecutorUtil.getAppExecutorService().execute {
+            var restored: LineOwnership? = null
+            try {
+                if (!project.isDisposed) restored = restore(path, textBeforeChange)
+            } catch (e: Exception) {
+                log.warn("Could not restore attribution for $path", e)
+            } finally {
+                val changed = pending.finish(restored) { model ->
+                    // Ours saw every change since the snapshot; a model another thread restored in
+                    // the meantime (ownershipFor) did not, so it is replaced.
+                    // Model first, then the pending entry: a change that no longer finds the entry
+                    // must already find the model. Skipped after reset(), which dropped the entry.
+                    if (pendingRestores[path] === pending) {
+                        if (model != null) models[path] = model
+                        pendingRestores.remove(path, pending)
+                    }
+                }
+                if (changed && models.containsKey(path)) {
+                    attributedPaths.add(path)
+                    markDirty(path)
+                }
+                if (restored != null || changed) fireChanged()
+            }
+        }
     }
 
     private fun markDirty(path: String) {
@@ -233,9 +279,14 @@ class PromptAttributionService(private val project: Project) : Disposable {
         override fun beforeDocumentChange(event: DocumentEvent) {
             if (project.isDisposed) return
             val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
-            // Stored attribution must be loaded against the text *before* the change.
-            if (file.path in attributedPaths && !models.containsKey(file.path)) {
-                restore(file.path, event.document)?.let { models.putIfAbsent(file.path, it) }
+            val path = file.path
+            if (path !in attributedPaths || models.containsKey(path) || pendingRestores.containsKey(path)) return
+            // Stored attribution must be loaded against the text *before* the change. This runs on the
+            // EDT inside the write action, so only the (immutable) text is captured here; the database
+            // query and the hashing happen on a pooled thread. See DeferredOwnership.
+            val pending = DeferredOwnership()
+            if (pendingRestores.putIfAbsent(path, pending) == null) {
+                restoreInBackground(path, event.document.immutableCharSequence, pending)
             }
         }
 
@@ -243,33 +294,37 @@ class PromptAttributionService(private val project: Project) : Disposable {
             if (project.isDisposed) return
             val doc = event.document
             val file = FileDocumentManager.getInstance().getFile(doc) ?: return
+            val path = file.path
             val owner = currentOwner()
+            val pending = pendingRestores[path]
+            // Nothing known about this file and not an agent edit: the common case for a keystroke,
+            // so leave before doing any work.
+            if (pending == null && owner == null && !models.containsKey(path)) return
+            val edit = lineEditOf(doc, event, owner)
 
-            // Line count of the document before this change, derived from the event.
-            val oldLineCount = doc.lineCount - newlines(event.newFragment) + newlines(event.oldFragment)
-            var model = models[file.path]
-            if (model != null && model.lineCount != oldLineCount) {
-                // The model drifted from the document (reload from disk, external change). Starting over is
-                // safer than attributing lines to the wrong prompt.
-                log.debug("Dropping out-of-sync attribution for ${file.path}")
-                models.remove(file.path)
-                model = null
+            // While the stored attribution is still loading, the change is replayed once it arrived.
+            if (pending?.enqueue(edit) == true) return
+
+            val before = models[path]
+            val after = edit.applyTo(before)
+            if (after == null) {
+                // Untracked, or the model drifted from the document and no agent edit restarts it.
+                if (before != null) {
+                    log.debug("Dropping out-of-sync attribution for $path")
+                    models.remove(path)
+                }
+                return
             }
-            if (model == null) {
-                // Nothing known about this file. Only an agent edit can start tracking it.
-                if (owner == null) return
-                model = LineOwnership.empty(oldLineCount).also { models[file.path] = it }
-            }
-            applyChange(model, doc, event, owner)
-            attributedPaths.add(file.path)
-            markDirty(file.path)
+            if (after !== before) models[path] = after
+            attributedPaths.add(path)
+            markDirty(path)
             fireChanged()
         }
-
-        private fun newlines(s: CharSequence): Int = s.count { it == '\n' }
     }
 
-    private fun applyChange(model: LineOwnership, doc: Document, event: DocumentEvent, owner: LineOwner?) {
+    private fun newlines(s: CharSequence): Int = s.count { it == '\n' }
+
+    private fun lineEditOf(doc: Document, event: DocumentEvent, owner: LineOwner?): LineEdit {
         val newText = doc.immutableCharSequence
         val start = event.offset
         val firstLine = doc.getLineNumber(start.coerceAtMost(doc.textLength))
@@ -283,17 +338,20 @@ class PromptAttributionService(private val project: Project) : Disposable {
         val suffix = newText.subSequence(newEnd.coerceAtMost(suffixEnd), suffixEnd).toString()
         val oldRegion = prefix + event.oldFragment + suffix
 
-        model.applyEdit(
+        return LineEdit(
             firstLine,
             LineOwnership.splitLines(oldRegion),
             LineOwnership.splitLines(newRegion),
             owner,
+            // Line count of the document before this change, derived from the event.
+            oldLineCount = doc.lineCount - newlines(event.newFragment) + newlines(event.oldFragment),
         )
     }
 
     override fun dispose() {
         flushDirty()
         models.clear()
+        pendingRestores.clear()
         listeners.clear()
     }
 
