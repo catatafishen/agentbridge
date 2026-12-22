@@ -141,6 +141,11 @@ public abstract class AcpClient extends AbstractClient {
     protected final Project project;
     private final AcpFileSystemHandler fsHandler;
     private final AcpTerminalHandler terminalHandler;
+    /**
+     * Backed by the application pool (holds no thread of its own), limited to one task at a time.
+     */
+    private final java.util.concurrent.Executor fsRequestExecutor =
+        AppExecutorUtil.createBoundedApplicationPoolExecutor("AgentBridge ACP fs requests", 1);
 
     private @Nullable Process agentProcess;
     private @Nullable InitializeResponse capabilities;
@@ -2690,18 +2695,28 @@ public abstract class AcpClient extends AbstractClient {
             ? obj.get(key).getAsString() : "";
     }
 
+    /**
+     * Handles a request from the agent. Called on the transport's single reader thread, so nothing
+     * here may wait: while it does, no {@code session/update}, no response to our own requests and
+     * no further agent request (such as the {@code terminal/kill} for the command being waited on)
+     * is read. Requests that can wait are handed to an executor; the quick ones answer inline, which
+     * also keeps them in the order the agent sent them.
+     */
     protected void handleAgentRequest(JsonElement id, JsonRpcTransport.IncomingRequest request) {
         switch (request.method()) {
             case "session/request_permission" -> dispatchPermissionRequest(id, request.params());
-            case "fs/read_text_file" -> handleFsRequest(id, () -> fsHandler.readTextFile(request.params()));
-            case "fs/write_text_file" -> handleFsRequest(id, () -> {
+            // File requests wait for a read action or, for a write, for the EDT.
+            case "fs/read_text_file" -> fsRequestExecutor().execute(() ->
+                handleFsRequest(id, () -> fsHandler.readTextFile(request.params())));
+            case "fs/write_text_file" -> fsRequestExecutor().execute(() -> handleFsRequest(id, () -> {
                 fsHandler.writeTextFile(request.params());
                 return null;
-            });
+            }));
             case "terminal/create" -> handleTerminalRequest(id, () -> terminalHandler.create(request.params()));
             case "terminal/output" -> handleTerminalRequest(id, () -> terminalHandler.output(request.params()));
-            case "terminal/wait_for_exit" ->
-                handleTerminalRequest(id, () -> terminalHandler.waitForExit(request.params()));
+            // Waits for the command to exit: up to AcpTerminalHandler's 30-minute timeout.
+            case "terminal/wait_for_exit" -> terminalWaitExecutor().execute(() ->
+                handleTerminalRequest(id, () -> terminalHandler.waitForExit(request.params())));
             case "terminal/kill" -> handleTerminalRequest(id, () -> terminalHandler.kill(request.params()));
             case "terminal/release" -> handleTerminalRequest(id, () -> terminalHandler.release(request.params()));
             default -> {
@@ -2724,6 +2739,22 @@ public abstract class AcpClient extends AbstractClient {
      * Executor that runs interactive permission handling off the JSON-RPC reader thread.
      */
     protected java.util.concurrent.Executor permissionRequestExecutor() {
+        return AppExecutorUtil.getAppExecutorService();
+    }
+
+    /**
+     * Executor that runs {@code fs/*} requests off the JSON-RPC reader thread. One at a time, so a
+     * read the agent sends after a write still sees that write.
+     */
+    protected java.util.concurrent.Executor fsRequestExecutor() {
+        return fsRequestExecutor;
+    }
+
+    /**
+     * Executor that runs {@code terminal/wait_for_exit} off the JSON-RPC reader thread. Not
+     * sequential: waits on different terminals are independent and each can last minutes.
+     */
+    protected java.util.concurrent.Executor terminalWaitExecutor() {
         return AppExecutorUtil.getAppExecutorService();
     }
 
