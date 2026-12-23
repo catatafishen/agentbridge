@@ -7,7 +7,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -31,13 +30,11 @@ public final class WebAppRoutes {
     public static final String STATE_EVENT = "state";
 
     static final String APP_PATH = "/app";
+    // S1075 is about locations that differ between deployments; this is a route of this server.
+    @SuppressWarnings("java:S1075")
     private static final String ASSETS_PATH = "/assets/";
     private static final String RESOURCE_ROOT = "/chat/";
     private static final String APP_PAGE = "app.html";
-    private static final String HTML = "text/html; charset=utf-8";
-    private static final String HDR_CONTENT_TYPE = "Content-Type";
-    private static final String HDR_CACHE_CONTROL = "Cache-Control";
-    private static final String NO_CACHE = "no-cache";
 
     /**
      * The only files served under {@code /assets/}, with their content types. An allow-list means
@@ -96,45 +93,34 @@ public final class WebAppRoutes {
         events.publish(STATE_EVENT, stateSnapshot.get());
     }
 
-    /**
-     * A snapshot plus the stream position it corresponds to, so the browser can apply exactly the
-     * events that follow it.
-     */
     private void handleSnapshot(HttpExchange exchange, Supplier<JsonObject> snapshot) throws IOException {
-        if (rejectUnlessGet(exchange)) return;
-        // Position first: a change published while the snapshot is built is then delivered again
-        // as an event, which is harmless, rather than being skipped.
-        long seq = events.lastSeq();
-        JsonObject body = snapshot.get();
-        body.addProperty("seq", seq);
-        sendOk(exchange, "application/json; charset=utf-8", body.toString().getBytes(StandardCharsets.UTF_8));
+        if (WebHttp.rejectUnlessGet(exchange)) return;
+        WebHttp.sendSnapshot(exchange, events, snapshot);
     }
 
     /**
      * Serves the shell for {@code /app} and every client-side route below it.
      */
     private void handleApp(HttpExchange exchange) throws IOException {
-        if (rejectUnlessGet(exchange)) return;
+        if (WebHttp.rejectUnlessGet(exchange)) return;
         if (!isAppRoute(exchange.getRequestURI().getPath())) {
-            exchange.sendResponseHeaders(404, -1);
-            exchange.close();
+            WebHttp.sendStatus(exchange, 404);
             return;
         }
         byte[] html = readResource(APP_PAGE);
         if (html == null) throw new IOException("Missing bundled resource " + RESOURCE_ROOT + APP_PAGE);
-        sendOk(exchange, HTML, html);
+        WebHttp.send(exchange, 200, WebHttp.HTML, html);
     }
 
     private void handleAsset(HttpExchange exchange) throws IOException {
-        if (rejectUnlessGet(exchange)) return;
+        if (WebHttp.rejectUnlessGet(exchange)) return;
         String name = assetName(exchange.getRequestURI().getPath());
         byte[] bytes = name != null ? readResource(name) : null;
         if (bytes == null) {
-            exchange.sendResponseHeaders(404, -1);
-            exchange.close();
+            WebHttp.sendStatus(exchange, 404);
             return;
         }
-        sendOk(exchange, ASSETS.get(name), bytes);
+        WebHttp.send(exchange, 200, ASSETS.get(name), bytes);
     }
 
     /**
@@ -159,23 +145,4 @@ public final class WebAppRoutes {
         }
     }
 
-    private static boolean rejectUnlessGet(HttpExchange exchange) throws IOException {
-        if ("GET".equals(exchange.getRequestMethod())) return false;
-        exchange.sendResponseHeaders(405, -1);
-        exchange.close();
-        return true;
-    }
-
-    private static void sendOk(HttpExchange exchange, String contentType, byte[] body) throws IOException {
-        exchange.getResponseHeaders().set(HDR_CONTENT_TYPE, contentType);
-        exchange.getResponseHeaders().set(HDR_CACHE_CONTROL, NO_CACHE);
-        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-        exchange.getResponseHeaders().set("Referrer-Policy", WebRequestGuard.REFERRER_POLICY);
-        if (HTML.equals(contentType)) {
-            exchange.getResponseHeaders().set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
-        }
-        exchange.sendResponseHeaders(200, body.length);
-        exchange.getResponseBody().write(body);
-        exchange.close();
-    }
 }
