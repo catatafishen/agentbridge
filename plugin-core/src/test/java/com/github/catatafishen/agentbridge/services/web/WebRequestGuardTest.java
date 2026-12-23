@@ -7,7 +7,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WebRequestGuardTest {
@@ -100,13 +102,25 @@ class WebRequestGuardTest {
 
     @Test
     void sessionCookieIsHttpOnlyAndLax() {
-        String cookie = WebRequestGuard.sessionCookie("tok", true, 60);
-        assertEquals("ab_session=tok; Path=/; Max-Age=60; HttpOnly; SameSite=Lax; Secure", cookie);
+        String cookie = WebRequestGuard.sessionCookie(9642, "tok", true, 60);
+        assertEquals("ab_session_9642=tok; Path=/; Max-Age=60; HttpOnly; SameSite=Lax; Secure", cookie);
     }
 
     @Test
     void sessionCookieOmitsSecureOverPlainHttp() {
-        assertFalse(WebRequestGuard.sessionCookie("tok", false, 60).contains("Secure"));
+        assertFalse(WebRequestGuard.sessionCookie(9642, "tok", false, 60).contains("Secure"));
+    }
+
+    @Test
+    void serversOnDifferentPortsUseDifferentCookies() {
+        // Browsers share cookies across the ports of one host.
+        assertNotEquals(WebRequestGuard.sessionCookieName(9642), WebRequestGuard.sessionCookieName(9712));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1})
+    void aCookieNameNeedsARealPort(int port) {
+        assertThrows(IllegalArgumentException.class, () -> WebRequestGuard.sessionCookieName(port));
     }
 
     @ParameterizedTest
