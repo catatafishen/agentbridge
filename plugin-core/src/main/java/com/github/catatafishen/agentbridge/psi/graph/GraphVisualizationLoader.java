@@ -2,7 +2,6 @@ package com.github.catatafishen.agentbridge.psi.graph;
 
 import com.github.catatafishen.agentbridge.session.db.ConversationDatabase;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -17,7 +16,6 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 import static com.github.catatafishen.agentbridge.psi.graph.GraphColumns.COL_DEPENDENT_COUNT;
@@ -71,12 +69,14 @@ final class GraphVisualizationLoader {
      *                    touched files; 1 = +direct dependencies/dependents; 2 = two hops, etc.)
      */
     @NotNull
-    static CodeGraphStore.GraphData load(@NotNull Project project,
+    static CodeGraphStore.GraphData load(@NotNull ConversationDatabase db,
                                          int commitLimit, int promptLimit, int fileDepth) {
-        ConversationDatabase db = ConversationDatabase.getInstance(project);
         try {
-            return Objects.requireNonNull(db.withConnection(conn ->
-                withQueryOnly(conn, () -> buildGraphData(conn, commitLimit, promptLimit, fileDepth))));
+            CodeGraphStore.GraphData data = db.withConnection(conn ->
+                withQueryOnly(conn, () -> buildGraphData(conn, commitLimit, promptLimit, fileDepth)));
+            // null: the database is not initialised yet, which is expected when the tool
+            // window is restored at IDE start. The diagram is empty until the next refresh.
+            return data != null ? data : new CodeGraphStore.GraphData(List.of(), List.of());
         } catch (SQLException e) {
             LOG.warn("Failed to query graph visualization data", e);
             return new CodeGraphStore.GraphData(List.of(), List.of());

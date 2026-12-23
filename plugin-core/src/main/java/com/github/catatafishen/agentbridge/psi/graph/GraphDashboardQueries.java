@@ -2,16 +2,15 @@ package com.github.catatafishen.agentbridge.psi.graph;
 
 import com.github.catatafishen.agentbridge.session.db.ConversationDatabase;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
 
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 import static com.github.catatafishen.agentbridge.psi.graph.GraphColumns.COL_DEPENDENT_COUNT;
 import static com.github.catatafishen.agentbridge.psi.graph.GraphColumns.COL_TIMESTAMP;
@@ -21,6 +20,10 @@ import static com.github.catatafishen.agentbridge.psi.graph.GraphColumns.FILE_PR
  * Read-only queries that power the Knowledge Graph dashboard and explorer panels:
  * stats, hotspots, explorer rows, file detail, and recent activity.
  * Package-private — invoked by {@link CodeGraphStore} which exposes the public API.
+ *
+ * <p>Every query returns an empty result while the database is not initialised. That is a
+ * normal state, not an error: a tool window restored at IDE start builds its panels before
+ * the startup activity has opened the database.
  */
 final class GraphDashboardQueries {
 
@@ -107,39 +110,52 @@ final class GraphDashboardQueries {
     private GraphDashboardQueries() {
     }
 
+    /**
+     * Runs {@code query} and returns {@code empty} when the database is not initialised
+     * ({@link ConversationDatabase#withConnection} returns {@code null}) or the query fails.
+     * A failure is logged; an uninitialised database is not, because it is expected at startup.
+     */
     @NotNull
-    static CodeGraphStore.GraphStats getStats(@NotNull Project project) {
-        ConversationDatabase db = ConversationDatabase.getInstance(project);
+    private static <T> T queryOrEmpty(@NotNull ConversationDatabase db,
+                                      @NotNull ConversationDatabase.ConnectionCallback<T> query,
+                                      @NotNull T empty,
+                                      @NotNull String failureMessage) {
         try {
-            return Objects.requireNonNull(db.withConnection(conn -> {
-                long nodes = countOf(conn, "SELECT COUNT(*) FROM graph_nodes");
-                long edges = countOf(conn, "SELECT COUNT(*) FROM graph_edges");
-                long files;
-                long lastAt;
-                try (Statement st = conn.createStatement();
-                     ResultSet rs = st.executeQuery(
-                         "SELECT COUNT(*), MAX(indexed_at) FROM graph_file_index")) {
-                    if (rs.next()) {
-                        files = rs.getLong(1);
-                        lastAt = rs.getLong(2);
-                    } else {
-                        files = 0L;
-                        lastAt = 0L;
-                    }
-                }
-                long commits = countOf(conn, "SELECT COUNT(*) FROM graph_commits");
-                long prompts = countOf(conn, "SELECT COUNT(*) FROM turns");
-                long toolCalls = countOf(conn, "SELECT COUNT(*) FROM tool_call_events");
-                return new CodeGraphStore.GraphStats(
-                    nodes, edges, files, commits, prompts, toolCalls, lastAt);
-            }));
+            T result = db.withConnection(query);
+            return result != null ? result : empty;
         } catch (SQLException e) {
-            LOG.warn("Failed to read graph stats", e);
-            return new CodeGraphStore.GraphStats(0, 0, 0, 0, 0, 0, 0);
+            LOG.warn(failureMessage, e);
+            return empty;
         }
     }
 
-    private static long countOf(@NotNull java.sql.Connection conn, @NotNull String sql) throws SQLException {
+    @NotNull
+    static CodeGraphStore.GraphStats getStats(@NotNull ConversationDatabase db) {
+        return queryOrEmpty(db, conn -> {
+            long nodes = countOf(conn, "SELECT COUNT(*) FROM graph_nodes");
+            long edges = countOf(conn, "SELECT COUNT(*) FROM graph_edges");
+            long files;
+            long lastAt;
+            try (Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery(
+                     "SELECT COUNT(*), MAX(indexed_at) FROM graph_file_index")) {
+                if (rs.next()) {
+                    files = rs.getLong(1);
+                    lastAt = rs.getLong(2);
+                } else {
+                    files = 0L;
+                    lastAt = 0L;
+                }
+            }
+            long commits = countOf(conn, "SELECT COUNT(*) FROM graph_commits");
+            long prompts = countOf(conn, "SELECT COUNT(*) FROM turns");
+            long toolCalls = countOf(conn, "SELECT COUNT(*) FROM tool_call_events");
+            return new CodeGraphStore.GraphStats(
+                nodes, edges, files, commits, prompts, toolCalls, lastAt);
+        }, new CodeGraphStore.GraphStats(0, 0, 0, 0, 0, 0, 0), "Failed to read graph stats");
+    }
+
+    private static long countOf(@NotNull Connection conn, @NotNull String sql) throws SQLException {
         try (Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery(sql)) {
             return rs.next() ? rs.getLong(1) : 0L;
@@ -147,85 +163,68 @@ final class GraphDashboardQueries {
     }
 
     @NotNull
-    static List<CodeGraphStore.HotspotEntry> getHotspots(@NotNull Project project, int limit) {
-        ConversationDatabase db = ConversationDatabase.getInstance(project);
-        try {
-            return Objects.requireNonNull(db.withConnection(conn -> {
-                List<CodeGraphStore.HotspotEntry> result = new ArrayList<>();
-                try (PreparedStatement ps = conn.prepareStatement(SQL_HOTSPOTS)) {
-                    ps.setInt(1, limit);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        while (rs.next()) {
-                            result.add(new CodeGraphStore.HotspotEntry(
-                                rs.getString("path"),
-                                rs.getInt(COL_DEPENDENT_COUNT)));
-                        }
+    static List<CodeGraphStore.HotspotEntry> getHotspots(@NotNull ConversationDatabase db, int limit) {
+        return queryOrEmpty(db, conn -> {
+            List<CodeGraphStore.HotspotEntry> result = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(SQL_HOTSPOTS)) {
+                ps.setInt(1, limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(new CodeGraphStore.HotspotEntry(
+                            rs.getString("path"),
+                            rs.getInt(COL_DEPENDENT_COUNT)));
                     }
                 }
-                return result;
-            }));
-        } catch (SQLException e) {
-            LOG.warn("Failed to query hotspots", e);
-            return List.of();
-        }
+            }
+            return result;
+        }, List.of(), "Failed to query hotspots");
     }
 
     @NotNull
-    static List<CodeGraphStore.ExplorerRow> getExplorerRows(@NotNull Project project, int limit) {
-        ConversationDatabase db = ConversationDatabase.getInstance(project);
-        try {
-            return Objects.requireNonNull(db.withConnection(conn -> {
-                List<CodeGraphStore.ExplorerRow> result = new ArrayList<>();
-                try (PreparedStatement ps = conn.prepareStatement(SQL_EXPLORER_ROWS)) {
-                    ps.setInt(1, limit);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        while (rs.next()) {
-                            result.add(new CodeGraphStore.ExplorerRow(
-                                rs.getString("path"),
-                                rs.getInt("dep_count"),
-                                rs.getInt(COL_DEPENDENT_COUNT),
-                                rs.getInt("commit_count")));
-                        }
+    static List<CodeGraphStore.ExplorerRow> getExplorerRows(@NotNull ConversationDatabase db, int limit) {
+        return queryOrEmpty(db, conn -> {
+            List<CodeGraphStore.ExplorerRow> result = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(SQL_EXPLORER_ROWS)) {
+                ps.setInt(1, limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(new CodeGraphStore.ExplorerRow(
+                            rs.getString("path"),
+                            rs.getInt("dep_count"),
+                            rs.getInt(COL_DEPENDENT_COUNT),
+                            rs.getInt("commit_count")));
                     }
                 }
-                return result;
-            }));
-        } catch (SQLException e) {
-            LOG.warn("Failed to query explorer data", e);
-            return List.of();
-        }
+            }
+            return result;
+        }, List.of(), "Failed to query explorer data");
     }
 
     @NotNull
-    static CodeGraphStore.FileDetail getFileDetail(@NotNull Project project, @NotNull String path) {
-        ConversationDatabase db = ConversationDatabase.getInstance(project);
-        try {
-            return Objects.requireNonNull(db.withConnection(conn -> {
-                String fileId = FILE_PREFIX + path;
-                List<String> dependencies = collectFileDeps(conn, SQL_FILE_DEPENDENCIES, fileId);
-                List<String> dependents = collectFileDeps(conn, SQL_FILE_DEPENDENTS, fileId);
-                List<CodeGraphStore.CommitSummary> commits = new ArrayList<>();
-                try (PreparedStatement ps = conn.prepareStatement(SQL_FILE_COMMITS)) {
-                    ps.setString(1, path);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        while (rs.next()) {
-                            commits.add(new CodeGraphStore.CommitSummary(
-                                rs.getString("short_hash"),
-                                rs.getString("message"),
-                                rs.getString("author"),
-                                rs.getString(COL_TIMESTAMP)));
-                        }
+    static CodeGraphStore.FileDetail getFileDetail(@NotNull ConversationDatabase db, @NotNull String path) {
+        return queryOrEmpty(db, conn -> {
+            String fileId = FILE_PREFIX + path;
+            List<String> dependencies = collectFileDeps(conn, SQL_FILE_DEPENDENCIES, fileId);
+            List<String> dependents = collectFileDeps(conn, SQL_FILE_DEPENDENTS, fileId);
+            List<CodeGraphStore.CommitSummary> commits = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(SQL_FILE_COMMITS)) {
+                ps.setString(1, path);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        commits.add(new CodeGraphStore.CommitSummary(
+                            rs.getString("short_hash"),
+                            rs.getString("message"),
+                            rs.getString("author"),
+                            rs.getString(COL_TIMESTAMP)));
                     }
                 }
-                return new CodeGraphStore.FileDetail(path, dependencies, dependents, commits);
-            }));
-        } catch (SQLException e) {
-            LOG.warn("Failed to query file detail for " + path, e);
-            return new CodeGraphStore.FileDetail(path, List.of(), List.of(), List.of());
-        }
+            }
+            return new CodeGraphStore.FileDetail(path, dependencies, dependents, commits);
+        }, new CodeGraphStore.FileDetail(path, List.of(), List.of(), List.of()),
+            "Failed to query file detail for " + path);
     }
 
-    private static List<String> collectFileDeps(@NotNull java.sql.Connection conn,
+    private static List<String> collectFileDeps(@NotNull Connection conn,
                                                 @NotNull String sql,
                                                 @NotNull String fileId) throws SQLException {
         List<String> result = new ArrayList<>();
@@ -239,27 +238,21 @@ final class GraphDashboardQueries {
     }
 
     @NotNull
-    static List<CodeGraphStore.ActivityEntry> getRecentActivity(@NotNull Project project, int limit) {
-        ConversationDatabase db = ConversationDatabase.getInstance(project);
-        try {
-            return Objects.requireNonNull(db.withConnection(conn -> {
-                List<CodeGraphStore.ActivityEntry> result = new ArrayList<>();
-                try (PreparedStatement ps = conn.prepareStatement(SQL_RECENT_ACTIVITY)) {
-                    ps.setInt(1, limit);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        while (rs.next()) {
-                            result.add(new CodeGraphStore.ActivityEntry(
-                                rs.getString("type"),
-                                rs.getString("summary"),
-                                rs.getString(COL_TIMESTAMP)));
-                        }
+    static List<CodeGraphStore.ActivityEntry> getRecentActivity(@NotNull ConversationDatabase db, int limit) {
+        return queryOrEmpty(db, conn -> {
+            List<CodeGraphStore.ActivityEntry> result = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(SQL_RECENT_ACTIVITY)) {
+                ps.setInt(1, limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(new CodeGraphStore.ActivityEntry(
+                            rs.getString("type"),
+                            rs.getString("summary"),
+                            rs.getString(COL_TIMESTAMP)));
                     }
                 }
-                return result;
-            }));
-        } catch (SQLException e) {
-            LOG.warn("Failed to query recent activity", e);
-            return List.of();
-        }
+            }
+            return result;
+        }, List.of(), "Failed to query recent activity");
     }
 }

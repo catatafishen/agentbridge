@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.psi.graph;
 
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
+import com.github.catatafishen.agentbridge.session.db.ConversationDatabase;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
@@ -84,31 +85,31 @@ public final class CodeGraphStore {
 
     @NotNull
     public GraphStats getStats() {
-        return GraphDashboardQueries.getStats(project);
+        return GraphDashboardQueries.getStats(db());
     }
 
     /** Top files by incoming edge count (most depended-upon). */
     @NotNull
     public List<HotspotEntry> getHotspots(int limit) {
-        return GraphDashboardQueries.getHotspots(project, limit);
+        return GraphDashboardQueries.getHotspots(db(), limit);
     }
 
     /** File-level rows for the Explorer table. */
     @NotNull
     public List<ExplorerRow> getExplorerRows(int limit) {
-        return GraphDashboardQueries.getExplorerRows(project, limit);
+        return GraphDashboardQueries.getExplorerRows(db(), limit);
     }
 
     /** Dependencies, dependents, and recent commits for one file. */
     @NotNull
     public FileDetail getFileDetail(@NotNull String path) {
-        return GraphDashboardQueries.getFileDetail(project, path);
+        return GraphDashboardQueries.getFileDetail(db(), path);
     }
 
     /** Recent activity feed combining git commits and agent tool calls. */
     @NotNull
     public List<ActivityEntry> getRecentActivity(int limit) {
-        return GraphDashboardQueries.getRecentActivity(project, limit);
+        return GraphDashboardQueries.getRecentActivity(db(), limit);
     }
 
     // ── Graph visualization ──────────────────────────────────────────────────
@@ -125,7 +126,7 @@ public final class CodeGraphStore {
      */
     @NotNull
     public GraphData getGraphData(int commitLimit, int promptLimit, int fileDepth) {
-        return GraphVisualizationLoader.load(project, commitLimit, promptLimit, fileDepth);
+        return GraphVisualizationLoader.load(db(), commitLimit, promptLimit, fileDepth);
     }
 
     // ── Raw query (read-only escape hatch) ───────────────────────────────────
@@ -138,7 +139,12 @@ public final class CodeGraphStore {
     @NotNull
     public List<Map<String, Object>> queryRaw(@NotNull String sql, @NotNull Object... params)
         throws SQLException {
-        return GraphRawQuery.queryRaw(project, sql, params);
+        return GraphRawQuery.queryRaw(db(), sql, params);
+    }
+
+    @NotNull
+    private ConversationDatabase db() {
+        return ConversationDatabase.getInstance(project);
     }
 
     // ── Public DTOs (preserved for caller compatibility) ─────────────────────
