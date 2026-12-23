@@ -4,6 +4,7 @@ import com.github.catatafishen.agentbridge.services.ChatWebServer
 import com.github.catatafishen.agentbridge.services.web.WebPairingCodes
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.project.Project
@@ -16,7 +17,6 @@ import com.intellij.ui.dsl.builder.panel
 import java.awt.BorderLayout
 import java.awt.Cursor
 import java.awt.FlowLayout
-import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import javax.swing.JButton
 import javax.swing.JOptionPane
@@ -34,7 +34,14 @@ class ChatWebServerConfigurable(private val project: Project) :
     private val certQrPanel = QrCodePanel()
     private val certQrRow = buildQrColumn(certQrPanel, "Install CA cert")
     private val appQrRow = buildQrColumn(appQrPanel, "Pair a device")
-    private val pairingCodeLabel = JBLabel("–")
+    /** Selectable, so the code can also be copied by hand. */
+    private val pairingCodeLabel = JBLabel(NO_CODE).apply { setCopyable(true) }
+    private val copyCodeButton = JButton("Copy").also { btn ->
+        btn.addActionListener {
+            val code = pairingCodeLabel.text
+            if (code != NO_CODE) copyToClipboard(code, btn)
+        }
+    }
     private val devicesLabel = JBLabel("…")
     private var startStopButton: JButton? = null
     private val copyUrlButton = JButton("Copy URL").also { btn ->
@@ -83,6 +90,7 @@ class ChatWebServerConfigurable(private val project: Project) :
         }
         row("Pairing code:") {
             cell(pairingCodeLabel)
+            cell(copyCodeButton)
             button("New Code") { issuePairingCode() }
         }.rowComment(
             "A device must be paired before it can use the web UI. Scan the first QR code with the device, " +
@@ -174,13 +182,15 @@ class ChatWebServerConfigurable(private val project: Project) :
         val url = getServerUrl()
         if (url.isEmpty()) {
             urlLabel.text = "<html><i style='color:gray'>Not running</i></html>"
-            pairingCodeLabel.text = "–"
+            pairingCodeLabel.text = NO_CODE
+            copyCodeButton.isEnabled = false
             appQrPanel.setUrl(null); certQrPanel.setUrl(null)
         } else {
             urlLabel.text = "<html><a href='$url'>$url</a></html>"
             val codes = ws.webAuth.codes()
             val code = codes.current() ?: codes.issue()
             pairingCodeLabel.text = WebPairingCodes.format(code)
+            copyCodeButton.isEnabled = true
             appQrPanel.setUrl(WebPairingCodes.pairingUrl(url, code))
             if (isRunningHttps()) {
                 val host = ChatWebServer.getLanIp() ?: "localhost"
@@ -206,9 +216,14 @@ class ChatWebServerConfigurable(private val project: Project) :
     }
 
     private fun copyToClipboard(text: String, feedbackButton: JButton) {
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+        CopyPasteManager.getInstance().setContents(StringSelection(text))
         val orig = feedbackButton.text
         feedbackButton.text = "Copied!"
         Timer(2000) { feedbackButton.text = orig }.apply { isRepeats = false }.start()
+    }
+
+    private companion object {
+        /** Shown in place of the code while the server is not running. */
+        const val NO_CODE = "–"
     }
 }
