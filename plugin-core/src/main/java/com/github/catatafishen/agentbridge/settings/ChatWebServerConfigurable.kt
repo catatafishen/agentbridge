@@ -1,7 +1,9 @@
 package com.github.catatafishen.agentbridge.settings
 
 import com.github.catatafishen.agentbridge.services.ChatWebServer
+import com.github.catatafishen.agentbridge.services.web.WebPairingCodes
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.project.Project
@@ -31,7 +33,9 @@ class ChatWebServerConfigurable(private val project: Project) :
     private val appQrPanel = QrCodePanel()
     private val certQrPanel = QrCodePanel()
     private val certQrRow = buildQrColumn(certQrPanel, "Install CA cert")
-    private val appQrRow = buildQrColumn(appQrPanel, "Open on phone")
+    private val appQrRow = buildQrColumn(appQrPanel, "Pair a device")
+    private val pairingCodeLabel = JBLabel("–")
+    private val devicesLabel = JBLabel("…")
     private var startStopButton: JButton? = null
     private val copyUrlButton = JButton("Copy URL").also { btn ->
         btn.addActionListener {
@@ -43,8 +47,9 @@ class ChatWebServerConfigurable(private val project: Project) :
     override fun createPanel() = panel {
         row {
             comment(
-                "Serve the chat panel as a local web app accessible from any device on the same network " +
-                    "(phone, tablet, etc.). Supports prompt sending, nudging, quick replies, and PWA push notifications."
+                "Serve the chat panel as a local web app for devices on the same network (phone, tablet, etc.) " +
+                    "that you have paired below. Supports prompt sending, nudging, quick replies, and PWA push " +
+                    "notifications."
             )
         }
         separator()
@@ -76,11 +81,47 @@ class ChatWebServerConfigurable(private val project: Project) :
             cell(urlLabel).align(AlignX.FILL)
             cell(copyUrlButton)
         }
+        row("Pairing code:") {
+            cell(pairingCodeLabel)
+            button("New Code") { issuePairingCode() }
+        }.rowComment(
+            "A device must be paired before it can use the web UI. Scan the first QR code with the device, " +
+                "or open the URL there and type the code. A code works once and expires after " +
+                "${WebPairingCodes.TTL.toMinutes()} minutes."
+        )
         row {
             cell(appQrRow)
             cell(certQrRow)
         }
-        onReset { updateUrlAndQr(); startStopButton?.text = getStartStopLabel() }
+        row("Paired devices:") {
+            cell(devicesLabel)
+            button("Revoke All") { revokeAllDevices() }
+        }
+        onReset { updateUrlAndQr(); refreshDevices(); startStopButton?.text = getStartStopLabel() }
+    }
+
+    private fun issuePairingCode() {
+        ChatWebServer.getInstance(project).webAuth.codes().issue()
+        updateUrlAndQr()
+    }
+
+    /** The credential store may block on the OS keychain, so the device list is read off the UI thread. */
+    private fun refreshDevices() {
+        val sessions = ChatWebServer.getInstance(project).webAuth.sessions()
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val labels = sessions.list().map { it.label() }
+            ApplicationManager.getApplication().invokeLater({
+                devicesLabel.text = if (labels.isEmpty()) "None" else "${labels.size}: ${labels.joinToString(", ")}"
+            }, ModalityState.any())
+        }
+    }
+
+    private fun revokeAllDevices() {
+        val sessions = ChatWebServer.getInstance(project).webAuth.sessions()
+        ApplicationManager.getApplication().executeOnPooledThread {
+            sessions.revokeAll()
+            refreshDevices()
+        }
     }
 
     private fun buildQrColumn(qr: QrCodePanel, label: String): JBPanel<*> {
@@ -133,10 +174,14 @@ class ChatWebServerConfigurable(private val project: Project) :
         val url = getServerUrl()
         if (url.isEmpty()) {
             urlLabel.text = "<html><i style='color:gray'>Not running</i></html>"
+            pairingCodeLabel.text = "–"
             appQrPanel.setUrl(null); certQrPanel.setUrl(null)
         } else {
             urlLabel.text = "<html><a href='$url'>$url</a></html>"
-            appQrPanel.setUrl(url)
+            val codes = ws.webAuth.codes()
+            val code = codes.current() ?: codes.issue()
+            pairingCodeLabel.text = WebPairingCodes.format(code)
+            appQrPanel.setUrl(WebPairingCodes.pairingUrl(url, code))
             if (isRunningHttps()) {
                 val host = ChatWebServer.getLanIp() ?: "localhost"
                 certQrPanel.setUrl("http://$host:${ws.httpCertPort}/cert.crt")
