@@ -127,12 +127,66 @@ const diffs = {
 
 const review = items => ({items, gateActive: false, seq: 1});
 
+const at = seconds => Date.UTC(2026, 0, 5, 9, 0, seconds);
+/** Recent tool calls by id, with their input and output, as `GET /api/v1/activity/tool` sends them. */
+const toolCalls = [
+    {
+        id: 1, title: 'Read file', tool: 'read_file', kind: 'read', status: 'complete', started: at(8),
+        durationMs: 42, hooks: 0, input: '{"path": "src/test/java/demo/LoginTest.java"}', originalInput: null,
+        output: '@Test\nvoid sessionExpiresAtMidnight() {\n    assertEquals(expected, session.expiry());\n}',
+        hookStages: [],
+    },
+    {
+        id: 2, title: 'Run tests', tool: 'run_tests', kind: 'execute', status: 'failed', started: at(12),
+        durationMs: 8300, hooks: 1, input: '{"target": "LoginTest"}', originalInput: null,
+        output: '1 test, 0 passed, 1 failed',
+        hookStages: [{trigger: 'pre', script: 'check-tests.js', outcome: 'allowed', durationMs: 12}],
+    },
+];
+const runningCall = {
+    id: 3, title: 'Edit file', tool: 'edit_text', kind: 'edit', status: 'running', started: at(54), hooks: 0,
+    input: '{"path": "src/main/java/demo/SessionService.java"}', originalInput: null, output: '', hookStages: [],
+};
+/** A call as the list sends it: without its input, output and hook stages. */
+const summary = call => ({
+    id: call.id, title: call.title, tool: call.tool, kind: call.kind, status: call.status, started: call.started,
+    durationMs: call.durationMs, hooks: call.hooks,
+});
+
+/** The agent's session directory while it fixes the login test. */
+const session = {
+    available: true,
+    plan: {
+        markdown: '# Fix the login test\n\n- [x] Find why it depends on the time zone\n'
+            + '- [ ] Inject a `Clock` into `SessionService`\n- [ ] Fix the clock in the test',
+        truncated: false, done: 1, total: 3,
+    },
+    todos: [
+        {id: 'clock', title: 'Inject a Clock', description: 'SessionService only', status: 'in_progress'},
+        {id: 'test', title: 'Fix the clock in LoginTest', status: 'pending'},
+        {id: 'cause', title: 'Find the cause', status: 'done'},
+    ],
+    files: [
+        {path: 'plan.md', size: 214, modified: at(20)},
+        {path: 'files/clock-calls.txt', size: 3400, modified: at(18)},
+    ],
+    filesTruncated: false,
+};
+const noSession = {available: false, todos: [], files: [], filesTruncated: false};
+
+const activity = (calls, sessionContent) => ({
+    tools: {tools: calls.map(summary), seq: 1},
+    calls,
+    session: sessionContent
+});
+
 export const FIXTURES = {
     default: {
         state: {...baseState, connected: true, running: false},
         chat: {...emptyChat, entries: transcript},
         review: review(changedFiles),
         diffs,
+        activity: activity(toolCalls, session),
     },
     running: {
         state: {...baseState, connected: true, running: true},
@@ -140,20 +194,28 @@ export const FIXTURES = {
         // A commit of the agent waits until the changes are reviewed.
         review: {...review(changedFiles), gateActive: true},
         diffs,
+        activity: activity([...toolCalls, runningCall], session),
     },
     empty: {
         state: {...baseState, connected: true, running: false},
         chat: emptyChat,
         review: review([]),
         diffs: {},
+        activity: activity([], {...session, plan: undefined, todos: [], files: []}),
     },
     disconnected: {
         state: {...baseState, connected: false, running: false, model: '', models: []},
         chat: emptyChat,
         review: review([]),
         diffs: {},
+        activity: activity([], noSession),
     },
 };
+
+/** One recent call of a fixture with its input and output, or null when it has none by that id. */
+export function fixtureToolCall(fixture, id) {
+    return fixture.activity.calls.find(call => String(call.id) === id) ?? null;
+}
 
 /** The diff of one changed file of a fixture, or null when it has none. */
 export function fixtureDiff(fixture, path) {
