@@ -224,7 +224,7 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
         LOG.info("Invalidating review session due to: " + operation);
         AgentEditHighlighter.getInstance(project).clearAll();
         wipeAllTrackedState();
-        completeGate();
+        if (completeGate()) fireReviewStateChanged();
     }
 
     // ── Capture / register ──────────────────────────────────────────────────
@@ -435,8 +435,8 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
         if (vf != null) {
             com.intellij.ui.EditorNotifications.getInstance(project).updateNotifications(vf);
         }
-        fireReviewStateChanged();
         completeGateIfNoPending();
+        fireReviewStateChanged();
     }
 
     /**
@@ -465,8 +465,8 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
         }
         if (changed) {
             com.intellij.ui.EditorNotifications.getInstance(project).updateAllNotifications();
-            fireReviewStateChanged();
             completeGateIfNoPending();
+            fireReviewStateChanged();
         }
     }
 
@@ -635,8 +635,8 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
         }
 
         clearTrackedPath(path);
-        fireReviewStateChanged();
         completeGateIfNoPending();
+        fireReviewStateChanged();
     }
 
     /**
@@ -750,6 +750,16 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
 
     private static @NotNull String formatRanges(@NotNull List<ChangeRange> ranges) {
         return ReviewTextFormatter.formatRanges(ranges);
+    }
+
+    /**
+     * The current text of a tracked file, from its open document if there is one, else from disk;
+     * {@code null} if the file is gone or unreadable. The "after" side of the file's diff.
+     *
+     * @param path absolute VFS path, as in {@link ReviewItem#path()}
+     */
+    public @Nullable String currentContent(@NotNull String path) {
+        return readCurrentContent(path);
     }
 
     private @Nullable String readCurrentContent(@NotNull String path) {
@@ -1039,12 +1049,11 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
                 changed = true;
             }
         }
-        if (changed) {
-            com.intellij.ui.EditorNotifications.getInstance(project).updateAllNotifications();
-            fireReviewStateChanged();
-        }
-        completeGateIfNoPending();
-        completeGate();
+        if (changed) com.intellij.ui.EditorNotifications.getInstance(project).updateAllNotifications();
+        boolean released = completeGateIfNoPending();
+        // Wakes every gate even with files still pending; each re-checks its own scope.
+        released |= completeGate();
+        if (changed || released) fireReviewStateChanged();
     }
 
     private int countPending() {
@@ -1083,26 +1092,38 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
         return n;
     }
 
-    private synchronized java.util.concurrent.CompletableFuture<Void> getOrCreateReviewCompletionFuture() {
-        java.util.concurrent.CompletableFuture<Void> f = reviewCompletionFuture;
-        if (f == null || f.isDone()) {
-            f = new java.util.concurrent.CompletableFuture<>();
-            reviewCompletionFuture = f;
+    private java.util.concurrent.CompletableFuture<Void> getOrCreateReviewCompletionFuture() {
+        java.util.concurrent.CompletableFuture<Void> f;
+        boolean opened = false;
+        synchronized (this) {
+            f = reviewCompletionFuture;
+            if (f == null || f.isDone()) {
+                f = new java.util.concurrent.CompletableFuture<>();
+                reviewCompletionFuture = f;
+                opened = true;
+            }
         }
+        // isGateActive() changed; announced outside the lock because listeners query the session.
+        if (opened) fireReviewStateChanged();
         return f;
     }
 
-    private void completeGate() {
+    /**
+     * Releases the waiting gate, if any. Does not publish: {@link #isGateActive()} changes, so the caller
+     * publishes once after its own state change, and a batch of approvals stays one event.
+     *
+     * @return whether a gate was released
+     */
+    private boolean completeGate() {
         java.util.concurrent.CompletableFuture<Void> f = reviewCompletionFuture;
-        if (f != null && !f.isDone()) {
-            f.complete(null);
-        }
+        return f != null && f.complete(null);
     }
 
-    private void completeGateIfNoPending() {
-        if (hasPendingChanges()) return;
+    /** @return whether a gate was released */
+    private boolean completeGateIfNoPending() {
+        if (hasPendingChanges()) return false;
         reviewNotificationFired = false;
-        completeGate();
+        return completeGate();
     }
 
     private void flushBufferedRevertsToPendingNudge() {
