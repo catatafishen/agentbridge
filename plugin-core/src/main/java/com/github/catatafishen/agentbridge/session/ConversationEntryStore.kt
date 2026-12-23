@@ -119,16 +119,30 @@ class ConversationEntryStore {
      * creates one and adds it to the entries list.
      *
      * **Does not fire change listeners** — streaming calls arrive at high frequency
-     * (hundreds per second). Observers are notified when [finalizeStreaming] is called
-     * at the end of the turn, or when [addEntry] adds a discrete entry.
+     * (hundreds per second). Observers are notified when [finishResponse] is called
+     * at the end of the turn, or when a discrete entry is added.
+     *
+     * @return the entry the text was appended to
      */
-    fun appendText(text: String) = synchronized(lock) {
+    fun appendText(text: String): EntryData.Text = synchronized(lock) {
         val current = _currentText
         if (current == null) {
-            _currentText = EntryData.Text(text, timestamp(), _currentAgent).also { _entries.add(it) }
+            EntryData.Text(text, timestamp(), _currentAgent).also {
+                _currentText = it
+                _entries.add(it)
+            }
         } else {
             current.raw += text
+            current
         }
+    }
+
+    /**
+     * The entry with this id, or null. Tool calls and sub-agents are found through their indexes;
+     * anything else is searched from the newest entry, since lookups are for recent entries.
+     */
+    fun findEntry(entryId: String): EntryData? = synchronized(lock) {
+        _toolCallEntries[entryId] ?: _subAgentEntries[entryId] ?: _entries.lastOrNull { it.entryId == entryId }
     }
 
     /**
@@ -137,12 +151,16 @@ class ConversationEntryStore {
      *
      * **Does not fire change listeners** — same rationale as [appendText].
      */
-    fun appendThinkingText(text: String) = synchronized(lock) {
+    fun appendThinkingText(text: String): EntryData.Thinking = synchronized(lock) {
         val current = _currentThinking
         if (current == null) {
-            _currentThinking = EntryData.Thinking(text, timestamp(), _currentAgent).also { _entries.add(it) }
+            EntryData.Thinking(text, timestamp(), _currentAgent).also {
+                _currentThinking = it
+                _entries.add(it)
+            }
         } else {
             current.raw += text
+            current
         }
     }
 
@@ -278,10 +296,8 @@ class ConversationEntryStore {
         children
     }
 
-    fun addNudgeEntry(id: String, text: String, source: NudgeSource) {
-        synchronized(lock) {
-            _entries.add(EntryData.Nudge(text, id = id, sent = true, timestamp = timestamp(), source = source))
-        }
+    fun addNudgeEntry(id: String, text: String, source: NudgeSource): EntryData.Nudge = synchronized(lock) {
+        EntryData.Nudge(text, id = id, sent = true, timestamp = timestamp(), source = source).also { _entries.add(it) }
     }
 
     /**
@@ -345,8 +361,8 @@ class ConversationEntryStore {
         return entry
     }
 
-    fun addSessionSeparator(timestamp: String, agent: String) = synchronized(lock) {
-        _entries.add(EntryData.SessionSeparator(timestamp, agent))
+    fun addSessionSeparator(timestamp: String, agent: String): EntryData.SessionSeparator = synchronized(lock) {
+        EntryData.SessionSeparator(timestamp, agent).also { _entries.add(it) }
     }
 
     /**

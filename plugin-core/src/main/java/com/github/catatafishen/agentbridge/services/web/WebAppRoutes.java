@@ -60,23 +60,29 @@ public final class WebAppRoutes {
     private final WebEventBus events;
     private final WebEventStream eventStream;
     private final Supplier<JsonObject> stateSnapshot;
+    private final Supplier<JsonObject> chatSnapshot;
 
     /**
      * @param stateSnapshot the current app state (project, connection, running turn), as served by
      *                      {@code GET /api/v1/state} and published as {@value #STATE_EVENT} events
+     * @param chatSnapshot  the transcript and what waits for the user, as served by
+     *                      {@code GET /api/v1/chat}
      */
     public WebAppRoutes(@NotNull WebAuth auth, @NotNull WebEventBus events,
-                        @NotNull BooleanSupplier serverRunning, @NotNull Supplier<JsonObject> stateSnapshot) {
+                        @NotNull BooleanSupplier serverRunning, @NotNull Supplier<JsonObject> stateSnapshot,
+                        @NotNull Supplier<JsonObject> chatSnapshot) {
         this.auth = auth;
         this.events = events;
         this.eventStream = new WebEventStream(events, serverRunning);
         this.stateSnapshot = stateSnapshot;
+        this.chatSnapshot = chatSnapshot;
     }
 
     public void register(@NotNull Registrar registrar) {
         registrar.route(WebAuth.PAIR_PATH, auth::handlePair);
         registrar.route("/api/v1/auth/logout", auth::handleLogout);
-        registrar.route("/api/v1/state", this::handleState);
+        registrar.route("/api/v1/state", exchange -> handleSnapshot(exchange, stateSnapshot));
+        registrar.route("/api/v1/chat", exchange -> handleSnapshot(exchange, chatSnapshot));
         registrar.route("/api/v1/events", eventStream::handle);
         registrar.route(APP_PATH, this::handleApp);
         registrar.route(ASSETS_PATH, this::handleAsset);
@@ -91,15 +97,15 @@ public final class WebAppRoutes {
     }
 
     /**
-     * The snapshot plus the stream position it corresponds to, so the browser can subscribe to
-     * exactly the events that follow it.
+     * A snapshot plus the stream position it corresponds to, so the browser can apply exactly the
+     * events that follow it.
      */
-    private void handleState(HttpExchange exchange) throws IOException {
+    private void handleSnapshot(HttpExchange exchange, Supplier<JsonObject> snapshot) throws IOException {
         if (rejectUnlessGet(exchange)) return;
         // Position first: a change published while the snapshot is built is then delivered again
         // as an event, which is harmless, rather than being skipped.
         long seq = events.lastSeq();
-        JsonObject body = stateSnapshot.get();
+        JsonObject body = snapshot.get();
         body.addProperty("seq", seq);
         sendOk(exchange, "application/json; charset=utf-8", body.toString().getBytes(StandardCharsets.UTF_8));
     }
