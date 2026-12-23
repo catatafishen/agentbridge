@@ -38,8 +38,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.anyInt;
+import static org.mockito.Mockito.contains;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -990,7 +993,7 @@ class AcpClientProtocolTest {
 
                 assertTrue(promptShown.await(1, TimeUnit.SECONDS));
                 client.cancelSession("s1");
-                verify(mockTransport, org.mockito.Mockito.timeout(1000)).sendResponse(eq(requestId), any());
+                verify(mockTransport, timeout(1000)).sendResponse(eq(requestId), any());
             } finally {
                 worker.shutdownNow();
             }
@@ -1091,13 +1094,13 @@ class AcpClientProtocolTest {
             request(id, method, "{\"terminalId\": \"term_unknown\"}");
 
             assertEquals(1, handlerClient.handedOffCount());
-            verify(mockTransport, org.mockito.Mockito.never())
-                .sendError(any(), org.mockito.Mockito.anyInt(), any());
-            verify(mockTransport, org.mockito.Mockito.never()).sendResponse(any(), any());
+            verify(mockTransport, never())
+                .sendError(any(), anyInt(), any());
+            verify(mockTransport, never()).sendResponse(any(), any());
 
             handlerClient.runHandedOffTasks();
 
-            verify(mockTransport).sendError(eq(id), org.mockito.Mockito.anyInt(), any());
+            verify(mockTransport).sendError(eq(id), anyInt(), any());
         }
 
         @org.junit.jupiter.params.ParameterizedTest
@@ -1110,8 +1113,8 @@ class AcpClientProtocolTest {
             request(id, method, "{\"terminalId\": \"term_unknown\"}");
 
             assertEquals(0, handlerClient.handedOffCount());
-            verify(mockTransport).sendError(eq(id), org.mockito.Mockito.anyInt(),
-                org.mockito.Mockito.contains("Unknown terminal"));
+            verify(mockTransport).sendError(eq(id), anyInt(),
+                contains("Unknown terminal"));
         }
     }
 
