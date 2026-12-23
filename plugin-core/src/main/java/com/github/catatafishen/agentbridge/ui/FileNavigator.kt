@@ -36,6 +36,12 @@ class FileNavigator(private val project: Project) {
     private val pendingChecks: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val pendingFileLookups: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** Path → existing absolute path (or not found), as last seen on disk. */
+    private val pathLookups = ExpiringLookupCache<String, String>(LOOKUP_TTL_MS, MAX_LOOKUPS)
+
+    /** File name → the single project file of that name (or none), as last seen in the index. */
+    private val fileNameLookups = ExpiringLookupCache<String, String>(LOOKUP_TTL_MS, MAX_LOOKUPS)
+
     fun handleFileLink(href: String) {
         if (href.startsWith("http://") || href.startsWith("https://")) {
             BrowserUtil.browse(href)
@@ -75,6 +81,15 @@ class FileNavigator(private val project: Project) {
         MarkdownRenderer.markdownToHtml(text, ::resolveFileReference, ::resolveFilePath, ::isGitCommit)
 
     companion object {
+        /**
+         * How long a path or file-name lookup is reused. Long enough to cover the many renders of a
+         * streaming message, short enough that a file created during the turn links soon after.
+         */
+        private const val LOOKUP_TTL_MS = 2_000L
+
+        /** Bound on remembered lookups; a long session mentions many distinct paths. */
+        private const val MAX_LOOKUPS = 2_000
+
         /**
          * Parses `path[:lineNumber]` into its two components.
          * Returns the path and line number (0 if absent).
@@ -233,12 +248,28 @@ class FileNavigator(private val project: Project) {
         return if (path != null) Pair(path, lineNum) else null
     }
 
-    private fun resolveFilePath(path: String): String? {
+    /**
+     * Called on the EDT for every path-like token of a message on every render, so the file system
+     * is asked at most once per [LOOKUP_TTL_MS] per path; see [ExpiringLookupCache].
+     */
+    private fun resolveFilePath(path: String): String? = pathLookups.get(path) { existingAbsolutePath(it) }
+
+    private fun existingAbsolutePath(path: String): String? {
         val f = File(path)
         if (f.isAbsolute) return if (f.exists()) f.absolutePath else null
         val base = project.basePath ?: return null
         val rel = File(base, path)
         return if (rel.exists()) rel.absolutePath else null
+    }
+
+    /** The path of the only project file called [name], or null when there is none or several. */
+    private fun uniqueProjectFile(name: String): String? {
+        var resolved: String? = null
+        ApplicationManager.getApplication().runReadAction {
+            val files = FilenameIndex.getVirtualFilesByName(name, GlobalSearchScope.projectScope(project)).toList()
+            if (files.size == 1) resolved = files.first().path
+        }
+        return resolved
     }
 
     private fun findProjectFileByName(name: String): String? {
@@ -247,17 +278,12 @@ class FileNavigator(private val project: Project) {
 
         // Synchronous attempt: use a ReadAction to query the index immediately.
         // This ensures filename-only references (e.g. "Foo.java:12") resolve on the first render.
+        // A miss is remembered briefly: inline code such as `foo.bar()` or `e.g.` looks like a file
+        // name, never resolves, and would otherwise query the index on the EDT on every render.
         try {
-            var resolved: String? = null
-            ApplicationManager.getApplication().runReadAction {
-                val files = FilenameIndex.getVirtualFilesByName(name, GlobalSearchScope.projectScope(project)).toList()
-                if (files.size == 1) resolved = files.first().path
-            }
-            if (resolved != null) {
-                fileNameCache[name] = resolved
-                return resolved
-            }
-            return null
+            val resolved = fileNameLookups.get(name) { uniqueProjectFile(it) }
+            if (resolved != null) fileNameCache[name] = resolved
+            return resolved
         } catch (_: Exception) {
             // Index not ready (e.g., during startup indexing) — fall through to background task
         }
@@ -268,14 +294,7 @@ class FileNavigator(private val project: Project) {
                 try {
                     if (!project.isDisposed) {
                         val result = try {
-                            var resolved: String? = null
-                            ApplicationManager.getApplication().runReadAction {
-                                val files =
-                                    FilenameIndex.getVirtualFilesByName(name, GlobalSearchScope.projectScope(project))
-                                        .toList()
-                                if (files.size == 1) resolved = files.first().path
-                            }
-                            resolved
+                            uniqueProjectFile(name)
                         } catch (_: Exception) {
                             null
                         }
