@@ -27,9 +27,11 @@ import com.intellij.openapi.project.Project;
 import com.github.catatafishen.agentbridge.services.web.PasswordSafeSessionPersistence;
 import com.github.catatafishen.agentbridge.services.web.WebAppRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebAuth;
+import com.github.catatafishen.agentbridge.services.web.WebChatFeed;
 import com.github.catatafishen.agentbridge.services.web.WebEventBus;
 import com.github.catatafishen.agentbridge.services.web.WebPairingCodes;
 import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -165,6 +167,7 @@ public final class ChatWebServer implements Disposable {
 
     private final WebAuth webAuth;
     private final WebAppRoutes webApp;
+    private final WebChatFeed chatFeed;
 
     public ChatWebServer(@NotNull Project project) {
         this.project = project;
@@ -173,7 +176,29 @@ public final class ChatWebServer implements Disposable {
             new WebSessionStore(new PasswordSafeSessionPersistence(project.getLocationHash())),
             new WebPairingCodes(),
             this::isHttps);
-        webApp = new WebAppRoutes(webAuth, new WebEventBus(), this::isRunning, this::buildWebState);
+        WebEventBus events = new WebEventBus();
+        chatFeed = new WebChatFeed(
+            events,
+            this::isRunning,
+            (task, delayMillis) -> AppExecutorUtil.getAppScheduledExecutorService()
+                .schedule(task, delayMillis, TimeUnit.MILLISECONDS),
+            System::currentTimeMillis);
+        webApp = new WebAppRoutes(webAuth, events, this::isRunning, this::buildWebState, chatFeed::snapshot);
+    }
+
+    /**
+     * Where the chat panel reports the conversation for the redesigned web UI.
+     */
+    public @NotNull WebChatFeed getChatFeed() {
+        return chatFeed;
+    }
+
+    /**
+     * The model the agent runs, shown in the web UI.
+     */
+    public void setCurrentModel(@NotNull String modelId) {
+        currentModel = modelId;
+        webApp.publishState();
     }
 
     /**
@@ -246,15 +271,21 @@ public final class ChatWebServer implements Disposable {
         state.addProperty("version", BuildInfo.getVersion());
         state.addProperty("connected", connected);
         state.addProperty("running", agentRunning);
+        state.addProperty("model", currentModel);
+        // Lists of {id, name}: the models the connected agent offers, and the agents to connect to.
+        state.add("models", com.google.gson.JsonParser.parseString(modelsJson));
+        state.add("profiles", com.google.gson.JsonParser.parseString(profilesJson));
         return state;
     }
 
     public void setModelsJson(String json) {
         this.modelsJson = json != null ? json : "[]";
+        webApp.publishState();
     }
 
     public void setProfilesJson(String json) {
         this.profilesJson = json != null ? json : "[]";
+        webApp.publishState();
     }
 
     /**

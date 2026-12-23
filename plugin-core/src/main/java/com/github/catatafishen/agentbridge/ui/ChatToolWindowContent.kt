@@ -3003,7 +3003,8 @@ class ChatToolWindowContent(
         }
         ws.setOnNudge { text ->
             ApplicationManager.getApplication().invokeLater {
-                if (isSending) submitNudge(text)
+                // As in the IDE's own input: text typed while a question is open answers it.
+                if (!consolePanel.resolvePendingAskUser(text) && isSending) submitNudge(text)
             }
         }
         ws.setOnStop {
