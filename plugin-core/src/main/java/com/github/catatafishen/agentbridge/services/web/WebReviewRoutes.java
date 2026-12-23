@@ -8,8 +8,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -110,7 +108,7 @@ public final class WebReviewRoutes {
 
     private void handleDiff(HttpExchange exchange) throws IOException {
         if (WebHttp.rejectUnlessGet(exchange)) return;
-        ReviewItem item = find(queryParameter(exchange.getRequestURI().getRawQuery(), FIELD_PATH));
+        ReviewItem item = find(WebHttp.queryParameter(exchange, FIELD_PATH));
         if (item == null) {
             sendNotTracked(exchange);
             return;
@@ -181,23 +179,5 @@ public final class WebReviewRoutes {
 
     private static void sendNotTracked(HttpExchange exchange) throws IOException {
         WebHttp.sendError(exchange, 404, "not a file the agent changed");
-    }
-
-    /** One decoded query parameter, or {@code null}. */
-    static @Nullable String queryParameter(@Nullable String rawQuery, @NotNull String name) {
-        if (rawQuery == null) return null;
-        for (String pair : rawQuery.split("&")) {
-            int eq = pair.indexOf('=');
-            String key = eq < 0 ? pair : pair.substring(0, eq);
-            if (!key.equals(name)) continue;
-            String value = eq < 0 ? "" : pair.substring(eq + 1);
-            try {
-                return URLDecoder.decode(value, StandardCharsets.UTF_8);
-            } catch (IllegalArgumentException e) {
-                // Malformed percent-encoding; no tracked file has such a name.
-                return null;
-            }
-        }
-        return null;
     }
 }

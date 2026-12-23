@@ -9,6 +9,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Supplier;
 
@@ -100,6 +101,29 @@ final class WebHttp {
         } catch (JsonParseException e) {
             return null;
         }
+    }
+
+    /** One decoded query parameter of the request, or {@code null}. */
+    static @Nullable String queryParameter(@NotNull HttpExchange exchange, @NotNull String name) {
+        return queryParameter(exchange.getRequestURI().getRawQuery(), name);
+    }
+
+    /** One decoded query parameter, or {@code null}; also {@code null} if it is malformed. */
+    static @Nullable String queryParameter(@Nullable String rawQuery, @NotNull String name) {
+        if (rawQuery == null) return null;
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            String key = eq < 0 ? pair : pair.substring(0, eq);
+            if (!key.equals(name)) continue;
+            String value = eq < 0 ? "" : pair.substring(eq + 1);
+            try {
+                return URLDecoder.decode(value, StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException e) {
+                // Malformed percent-encoding: treated as absent, which every caller refuses.
+                return null;
+            }
+        }
+        return null;
     }
 
     /** A string field of a request body, or {@code null} if it is missing or not a string. */
