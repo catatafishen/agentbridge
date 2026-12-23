@@ -13,6 +13,7 @@ import com.github.catatafishen.agentbridge.settings.McpServerSettings;
 import com.intellij.codeInsight.actions.AbstractLayoutCodeProcessor;
 import com.intellij.codeInsight.actions.OptimizeImportsProcessor;
 import com.intellij.codeInsight.actions.ReformatCodeProcessor;
+import com.intellij.codeInsight.hint.HintManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
@@ -690,6 +691,7 @@ public abstract class FileTool extends Tool {
      * @param doc     the document (used to read current content); may be null
      */
     public static void notifyBeforeEdit(Project project, VirtualFile vf, Document doc) {
+        hideHintsTiedToTheText();
         AgentEditSession.markAgentEditStart();
         PromptAttributionService.agentEditStarted(project);
         AgentEditSession session = AgentEditSession.getInstance(project);
@@ -697,6 +699,22 @@ public abstract class FileTool extends Tool {
         if (vf != null && doc != null) {
             session.captureBeforeContent(vf, doc.getText());
         }
+    }
+
+    /**
+     * Hides editor hints that a text change dismisses anyway (for example "Import class? Alt+Enter").
+     *
+     * <p>Such a hint remembers the offsets it highlights. When an edit shrinks the document, the editor
+     * resizes and repositions the hint <em>before</em> the hint manager's own document listener hides it,
+     * and re-showing it adds a highlighter at the remembered offsets, which now lie past the end of the
+     * document: {@code IllegalArgumentException: Invalid offsets} out of {@code LocalHintManager}, thrown
+     * through our write command. Typing never hits this because a key press hides the hint first.
+     *
+     * <p>Hints are a Swing concern, so this is a no-op off the EDT.
+     */
+    private static void hideHintsTiedToTheText() {
+        if (!ApplicationManager.getApplication().isDispatchThread()) return;
+        HintManager.getInstance().hideHints(HintManager.HIDE_BY_TEXT_CHANGE, false, false);
     }
 
     /**
