@@ -24,7 +24,14 @@ import com.github.catatafishen.agentbridge.psi.review.EditApprovalDiffTabs;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.github.catatafishen.agentbridge.services.web.PasswordSafeSessionPersistence;
+import com.github.catatafishen.agentbridge.services.web.WebAppRoutes;
+import com.github.catatafishen.agentbridge.services.web.WebAuth;
+import com.github.catatafishen.agentbridge.services.web.WebEventBus;
+import com.github.catatafishen.agentbridge.services.web.WebPairingCodes;
+import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
@@ -65,6 +72,10 @@ import java.util.function.Consumer;
 /**
  * Optional HTTP server that streams the chat panel to a local web browser (e.g. phone on LAN).
  *
+ * <p>Every route is behind {@link WebAuth}: a browser must be paired with the code shown on the
+ * Web Access settings page before it can read or do anything. The redesigned web UI and its
+ * versioned API are registered by {@link WebAppRoutes}; the routes below belong to the existing UI.</p>
+ *
  * <ul>
  *   <li>Serves {@code GET /} — PWA web app (reuses the same HTML/CSS/JS as the IDE panel)</li>
  *   <li>Serves {@code GET /events} — SSE stream of chat events</li>
@@ -93,7 +104,6 @@ public final class ChatWebServer implements Disposable {
     private static final String SEQ_PREFIX = "{\"seq\":";
     private static final String HDR_CONTENT_TYPE = "Content-Type";
     private static final String HDR_CACHE_CONTROL = "Cache-Control";
-    private static final String HDR_ACCESS_CONTROL_ORIGIN = "Access-Control-Allow-Origin";
     private static final String CACHE_NO_CACHE = "no-cache";
     private static final String CACHE_PUBLIC = "public, max-age=86400";
     private static final String BIND_ALL_INTERFACES = "0.0.0.0";
@@ -132,7 +142,7 @@ public final class ChatWebServer implements Disposable {
 
     // ── Current state (for /info) ─────────────────────────────────────────────
     private volatile String currentModel = "";
-    private volatile String projectName = "";
+    private final String projectName;
     private volatile boolean agentRunning = false;
     private volatile boolean connected = false;
     private volatile String modelsJson = "[]";
@@ -153,9 +163,24 @@ public final class ChatWebServer implements Disposable {
     private volatile Consumer<String> onSelectModel;
     private volatile Runnable onLoadMore;
 
+    private final WebAuth webAuth;
+    private final WebAppRoutes webApp;
+
     public ChatWebServer(@NotNull Project project) {
         this.project = project;
         projectName = project.getName();
+        webAuth = new WebAuth(
+            new WebSessionStore(new PasswordSafeSessionPersistence(project.getLocationHash())),
+            new WebPairingCodes(),
+            this::isHttps);
+        webApp = new WebAppRoutes(webAuth, new WebEventBus(), this::isRunning, this::buildWebState);
+    }
+
+    /**
+     * Pairing codes and paired devices, for the Web Access settings page.
+     */
+    public @NotNull WebAuth getWebAuth() {
+        return webAuth;
     }
 
     public static ChatWebServer getInstance(@NotNull Project project) {
@@ -208,6 +233,20 @@ public final class ChatWebServer implements Disposable {
 
     public void setConnected(boolean value) {
         this.connected = value;
+        webApp.publishState();
+    }
+
+    /**
+     * What the redesigned web UI needs to draw its shell: which project this is and whether an
+     * agent is connected and working.
+     */
+    private JsonObject buildWebState() {
+        JsonObject state = new JsonObject();
+        state.addProperty("project", projectName);
+        state.addProperty("version", BuildInfo.getVersion());
+        state.addProperty("connected", connected);
+        state.addProperty("running", agentRunning);
+        return state;
     }
 
     public void setModelsJson(String json) {
@@ -415,43 +454,52 @@ public final class ChatWebServer implements Disposable {
         }
     }
 
+    /**
+     * Registers a route behind the authentication filter. Every route goes through here so that
+     * none can be added without it; the filter itself lets the public paths through.
+     */
+    private void route(HttpServer server, String path, HttpHandler handler) {
+        server.createContext(path, handler).getFilters().add(webAuth.filter());
+    }
+
     private void registerContexts(HttpServer server) {
-        server.createContext("/", this::handleRoot);
-        server.createContext("/chat.css", ex -> serveClasspath(ex, "/chat/chat.css", "text/css; charset=utf-8"));
-        server.createContext("/chat.bundle.js", ex -> serveClasspath(ex, "/chat/chat-components.js", JS_CONTENT_TYPE));
-        server.createContext("/web-app.js", ex -> serveClasspath(ex, "/chat/web-app.js", JS_CONTENT_TYPE));
-        server.createContext("/web-app.css", ex -> serveClasspath(ex, "/chat/web-app.css", "text/css; charset=utf-8"));
-        server.createContext("/icon.svg", this::handleIconSvg);
-        server.createContext("/icon-192.png", ex -> handleIconPng(ex, 192));
-        server.createContext("/icon-512.png", ex -> handleIconPng(ex, 512));
-        server.createContext("/badge-96.png", this::handleBadgePng);
-        server.createContext("/manifest.json", ex -> serveClasspath(ex, "/chat/manifest.json", JSON_CONTENT_TYPE));
-        server.createContext("/sw.js", ex -> serveClasspath(ex, "/chat/sw.js", JS_CONTENT_TYPE));
-        server.createContext("/cert.crt", this::handleCert);
-        server.createContext("/events", this::handleSse);
-        server.createContext("/state", this::handleState);
-        server.createContext("/catch-up", this::handleCatchUp);
-        server.createContext("/info", this::handleInfo);
-        server.createContext("/prompt", ex -> handleAction(ex, body -> {
+        webApp.register((path, handler) -> route(server, path, handler));
+        route(server, "/", this::handleRoot);
+        route(server, "/chat.css", ex -> serveClasspath(ex, "/chat/chat.css", "text/css; charset=utf-8"));
+        route(server, "/chat.bundle.js", ex -> serveClasspath(ex, "/chat/chat-components.js", JS_CONTENT_TYPE));
+        route(server, "/web-app.js", ex -> serveClasspath(ex, "/chat/web-app.js", JS_CONTENT_TYPE));
+        route(server, "/web-app.css", ex -> serveClasspath(ex, "/chat/web-app.css", "text/css; charset=utf-8"));
+        route(server, "/icon.svg", this::handleIconSvg);
+        route(server, "/icon-192.png", ex -> handleIconPng(ex, 192));
+        route(server, "/icon-512.png", ex -> handleIconPng(ex, 512));
+        route(server, "/badge-96.png", this::handleBadgePng);
+        route(server, "/manifest.json", ex -> serveClasspath(ex, "/chat/manifest.json", JSON_CONTENT_TYPE));
+        route(server, "/sw.js", ex -> serveClasspath(ex, "/chat/sw.js", JS_CONTENT_TYPE));
+        route(server, "/cert.crt", this::handleCert);
+        route(server, "/events", this::handleSse);
+        route(server, "/state", this::handleState);
+        route(server, "/catch-up", this::handleCatchUp);
+        route(server, "/info", this::handleInfo);
+        route(server, "/prompt", ex -> handleAction(ex, body -> {
             String text = jsonString(body, "text");
             if (text != null && !text.isEmpty() && onSendPrompt != null) onSendPrompt.accept(text);
         }));
-        server.createContext("/reply", ex -> handleAction(ex, body -> {
+        route(server, "/reply", ex -> handleAction(ex, body -> {
             String text = jsonString(body, "text");
             if (text != null && !text.isEmpty() && onQuickReply != null) onQuickReply.accept(text);
         }));
-        server.createContext("/nudge", ex -> handleAction(ex, body -> {
+        route(server, "/nudge", ex -> handleAction(ex, body -> {
             String text = jsonString(body, "text");
             if (text != null && !text.isEmpty() && onNudge != null) onNudge.accept(text);
         }));
-        server.createContext("/stop", ex -> handleAction(ex, body -> {
+        route(server, "/stop", ex -> handleAction(ex, body -> {
             if (onStop != null) onStop.run();
         }));
-        server.createContext("/cancel-nudge", ex -> handleAction(ex, body -> {
+        route(server, "/cancel-nudge", ex -> handleAction(ex, body -> {
             String id = jsonString(body, "id");
             if (id != null && onCancelNudge != null) onCancelNudge.accept(id);
         }));
-        server.createContext("/permission", ex -> handleAction(ex, body -> {
+        route(server, "/permission", ex -> handleAction(ex, body -> {
             String reqId = jsonString(body, "reqId");
             String response = jsonString(body, "response");
             if (reqId != null && response != null && onPermissionResponse != null) {
@@ -461,7 +509,7 @@ public final class ChatWebServer implements Disposable {
                 onPermissionResponse.accept(reqId + ":" + response);
             }
         }));
-        server.createContext("/permission-diff", ex -> handleAction(ex, body -> {
+        route(server, "/permission-diff", ex -> handleAction(ex, body -> {
             String reqId = jsonString(body, "reqId");
             String path = jsonString(body, "path");
             final String oldText = orEmpty(jsonString(body, "oldText"));
@@ -474,45 +522,45 @@ public final class ChatWebServer implements Disposable {
                 EditApprovalDiffTabs.getInstance(project).open(project, reqId, path, oldText, newText);
             }, ModalityState.any());
         }));
-        server.createContext("/push-subscribe", ex -> handleAction(ex, body -> {
+        route(server, "/push-subscribe", ex -> handleAction(ex, body -> {
             WebPushSender wp = getOrCreateWebPush();
             if (wp == null) return;
             WebPushSender.PushSubscription sub = parseSubscription(body);
             if (sub != null) wp.addSubscription(sub);
         }));
-        server.createContext("/push-unsubscribe", ex -> handleAction(ex, body -> {
+        route(server, "/push-unsubscribe", ex -> handleAction(ex, body -> {
             String endpoint = jsonString(body, "endpoint");
             WebPushSender wp = webPush;
             if (endpoint != null && wp != null) wp.removeSubscription(endpoint);
         }));
-        server.createContext("/disconnect", ex -> handleAction(ex, body -> {
+        route(server, "/disconnect", ex -> handleAction(ex, body -> {
             if (onDisconnect != null) onDisconnect.run();
         }));
-        server.createContext("/connect", ex -> handleAction(ex, body -> {
+        route(server, "/connect", ex -> handleAction(ex, body -> {
             String profileId = jsonString(body, "profileId");
             if (profileId != null && !profileId.isEmpty() && onConnect != null) onConnect.accept(profileId);
         }));
-        server.createContext("/set-model", ex -> handleAction(ex, body -> {
+        route(server, "/set-model", ex -> handleAction(ex, body -> {
             String modelId = jsonString(body, "modelId");
             if (modelId != null && !modelId.isEmpty() && onSelectModel != null) onSelectModel.accept(modelId);
         }));
-        server.createContext("/load-more", ex -> handleAction(ex, body -> {
+        route(server, "/load-more", ex -> handleAction(ex, body -> {
             if (onLoadMore != null) onLoadMore.run();
         }));
-        server.createContext("/file", this::handleFileRead);
-        server.createContext("/list-files", this::handleListFiles);
-        server.createContext("/plan", this::handlePlan);
-        server.createContext("/todos", this::handleTodos);
-        server.createContext("/prompts", this::handlePrompts);
-        server.createContext("/tool-calls", this::handleToolCalls);
-        server.createContext("/session-stats", this::handleSessionStats);
-        server.createContext("/review-items", this::handleReviewItems);
-        server.createContext("/themes", this::handleThemeList);
-        server.createContext("/set-theme", this::handleSetTheme);
+        route(server, "/file", this::handleFileRead);
+        route(server, "/list-files", this::handleListFiles);
+        route(server, "/plan", this::handlePlan);
+        route(server, "/todos", this::handleTodos);
+        route(server, "/prompts", this::handlePrompts);
+        route(server, "/tool-calls", this::handleToolCalls);
+        route(server, "/session-stats", this::handleSessionStats);
+        route(server, "/review-items", this::handleReviewItems);
+        route(server, "/themes", this::handleThemeList);
+        route(server, "/set-theme", this::handleSetTheme);
     }
 
     private void registerCertOnlyContext(HttpServer server) {
-        server.createContext("/cert.crt", this::handleCert);
+        route(server, "/cert.crt", this::handleCert);
     }
 
     public synchronized void stop() {
@@ -657,6 +705,7 @@ public final class ChatWebServer implements Disposable {
 
     public void setAgentRunning(boolean running) {
         agentRunning = running;
+        webApp.publishState();
     }
 
     // ── TLS ───────────────────────────────────────────────────────────────────
@@ -1461,7 +1510,6 @@ public final class ChatWebServer implements Disposable {
         exchange.getResponseHeaders().set(HDR_CONTENT_TYPE, "text/event-stream; charset=utf-8");
         exchange.getResponseHeaders().set(HDR_CACHE_CONTROL, CACHE_NO_CACHE);
         exchange.getResponseHeaders().set("Connection", "keep-alive");
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         exchange.sendResponseHeaders(200, 0);
 
         SseClient client = new SseClient();
@@ -1560,15 +1608,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void handleAction(HttpExchange exchange, Consumer<String> handler) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "POST, OPTIONS");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", HDR_CONTENT_TYPE);
-
-        if ("OPTIONS".equals(exchange.getRequestMethod())) {
-            exchange.sendResponseHeaders(204, -1);
-            exchange.close();
-            return;
-        }
         if (!"POST".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             exchange.close();
@@ -1588,7 +1627,6 @@ public final class ChatWebServer implements Disposable {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private void handleFileRead(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         if (!"GET".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             exchange.close();
@@ -1640,7 +1678,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void handleListFiles(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         if (!"GET".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             exchange.close();
@@ -1742,7 +1779,6 @@ public final class ChatWebServer implements Disposable {
         json.addProperty("error", message);
         byte[] bytes = GSON.toJson(json).getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set(HDR_CONTENT_TYPE, JSON_CONTENT_TYPE);
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         exchange.sendResponseHeaders(status, bytes.length);
         exchange.getResponseBody().write(bytes);
         exchange.close();
@@ -1768,7 +1804,6 @@ public final class ChatWebServer implements Disposable {
     private static final String NULL_CONTENT_JSON = "{\"content\":null}";
 
     private void handlePlan(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         if (!"GET".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             exchange.close();
@@ -1797,7 +1832,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void handleTodos(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         String method = exchange.getRequestMethod();
         switch (method) {
             case "GET" -> handleTodosGet(exchange);
@@ -1893,7 +1927,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void handlePrompts(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         if (!"GET".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             exchange.close();
@@ -1920,7 +1953,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void handleToolCalls(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         if (!"GET".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             exchange.close();
@@ -2017,7 +2049,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void handleSessionStats(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         if (!"GET".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             exchange.close();
@@ -2031,7 +2062,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void handleReviewItems(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         if (!"GET".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             exchange.close();
@@ -2061,7 +2091,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void handleThemeList(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         if (!"GET".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             return;
@@ -2083,7 +2112,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void handleSetTheme(HttpExchange exchange) throws IOException {
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         if (!"POST".equals(exchange.getRequestMethod())) {
             exchange.sendResponseHeaders(405, -1);
             return;
@@ -2170,7 +2198,6 @@ public final class ChatWebServer implements Disposable {
     private void sendJson(HttpExchange exchange, String json) throws IOException {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set(HDR_CONTENT_TYPE, JSON_CONTENT_TYPE);
-        exchange.getResponseHeaders().set(HDR_ACCESS_CONTROL_ORIGIN, "*");
         exchange.sendResponseHeaders(200, bytes.length);
         exchange.getResponseBody().write(bytes);
         exchange.close();
