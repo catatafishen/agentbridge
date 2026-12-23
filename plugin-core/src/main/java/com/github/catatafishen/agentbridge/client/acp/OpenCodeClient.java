@@ -385,8 +385,9 @@ public final class OpenCodeClient extends AcpClient {
     }
 
     /**
-     * The {@code mcp} config object registering the AgentBridge loopback endpoint as a
-     * remote server with OAuth disabled (it has no credentials to exchange).
+     * The {@code mcp} config object registering the AgentBridge endpoint at {@code mcpUrl} (loopback,
+     * or the host as seen from the launch environment) as a remote server with OAuth disabled (it has
+     * no credentials to exchange).
      */
     private static JsonObject mcpServersConfig(String mcpUrl, boolean mcpCodeMode) {
         JsonObject agentbridge = new JsonObject();
