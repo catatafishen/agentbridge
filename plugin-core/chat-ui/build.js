@@ -1,4 +1,5 @@
 import * as esbuild from 'esbuild';
+import {copyFile} from 'node:fs/promises';
 
 const banner = `/*
  * ⚠️  AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY!
@@ -54,7 +55,36 @@ async function build() {
         banner: jsBanner,
     });
 
-    console.log('✓ Built: chat-components.js, web-app.js, sw.js');
+    // 4. Redesigned web UI (src/app) — app shell, pre-paint theme script and stylesheet.
+    //    Minified: this is what the browser downloads and what Lighthouse measures.
+    await esbuild.build({
+        entryPoints: {
+            'app': 'src/app/main.ts',
+            'theme-init': 'src/app/theme-init.ts',
+        },
+        bundle: true,
+        format: 'iife',
+        outdir: 'dist',
+        target: 'es2022',
+        minify: !sourcemaps,
+        sourcemap: sourcemaps ? 'inline' : false,
+        banner: jsBanner,
+    });
+    await esbuild.build({
+        entryPoints: ['src/app/app.css'],
+        bundle: true,
+        outfile: 'dist/app.css',
+        minify: true,
+    });
+    for (const page of ['app.html', 'pair.html']) {
+        await copyFile(`src/app/${page}`, `dist/${page}`);
+    }
+
+    console.log('✓ Built: chat-components.js, web-app.js, sw.js, app.js, theme-init.js, app.css, app.html, pair.html');
 }
 
-build().catch(() => process.exit(1));
+build().catch(error => {
+    // esbuild prints its own diagnostics; this covers everything else (e.g. a missing page).
+    console.error(error);
+    process.exit(1);
+});

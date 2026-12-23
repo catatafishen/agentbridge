@@ -1,0 +1,87 @@
+/*
+ * Design tokens for the web UI's own theme. Light is the default; dark applies when the device
+ * prefers it, and [data-theme] on <html> overrides either way (set by theme.ts).
+ *
+ * Text colours meet WCAG AA (4.5:1) on every surface they are used on; check with a contrast
+ * tool before changing a pair.
+ */
+:root {
+    color-scheme: light;
+
+    --bg: #ffffff;
+    --surface: #f5f6f8;
+    --surface-raised: #ffffff;
+    --border: #d3d8e0;
+    --text: #1a1d23;
+    --text-muted: #545b69;
+    --accent: #2a57c8;
+    --accent-contrast: #ffffff;
+    --accent-soft: #e6edfc;
+    --success: #17734a;
+    --warning: #7d5200;
+    --danger: #b3261e;
+    --danger-contrast: #ffffff;
+    --focus-ring: #2a57c8;
+
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+    --text-sm: 0.875rem;
+    --text-md: 1rem;
+    --text-lg: 1.25rem;
+    --text-xl: 1.625rem;
+
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-6: 1.5rem;
+    --space-8: 2rem;
+
+    --radius: 0.625rem;
+    --radius-pill: 999px;
+    /* Minimum size of anything tappable. */
+    --target: 3rem;
+    --content-width: 46rem;
+    --nav-height: 3.75rem;
+    --rail-width: 5rem;
+    --rail-width-wide: 13rem;
+}
+
+/* Keep the two dark blocks below identical. */
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #111318;
+        --surface: #1a1d24;
+        --surface-raised: #22262f;
+        --border: #3a4050;
+        --text: #e8eaef;
+        --text-muted: #a6adbb;
+        --accent: #8fb2ff;
+        --accent-contrast: #0b1220;
+        --accent-soft: #1d2a47;
+        --success: #63d39c;
+        --warning: #f0bb62;
+        --danger: #ff8f85;
+        --danger-contrast: #2a0906;
+        --focus-ring: #8fb2ff;
+    }
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111318;
+    --surface: #1a1d24;
+    --surface-raised: #22262f;
+    --border: #3a4050;
+    --text: #e8eaef;
+    --text-muted: #a6adbb;
+    --accent: #8fb2ff;
+    --accent-contrast: #0b1220;
+    --accent-soft: #1d2a47;
+    --success: #63d39c;
+    --warning: #f0bb62;
+    --danger: #ff8f85;
+    --danger-contrast: #2a0906;
+    --focus-ring: #8fb2ff;
+}

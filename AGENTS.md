@@ -66,6 +66,28 @@ or `get_problems`) and fix it before committing. The IDE's own hints are not a s
 enforces, such as `Thread.sleep` in tests and unused `throws`. Do not silence a finding with `// NOSONAR` or
 `@SuppressWarnings`; suppress only when the rule is demonstrably wrong for that code, with a comment saying why.
 
+### Web UI changes: run Lighthouse on the views you changed
+
+The redesigned web UI (`plugin-core/chat-ui/src/app`) is measured view by view, on mobile and desktop, against the
+production bundle served by a fixture server. After changing it:
+
+```
+cd plugin-core/chat-ui && npm run build
+cd ../lighthouse && npm ci && npm run lighthouse -- <view> [<view> ...]   # no names = every view
+```
+
+- Accessibility and best practices must stay at 100; performance at 90 or more on mobile and 95 on desktop. SEO is not
+  measured: the UI is private and deliberately `noindex`. Thresholds live in `plugin-core/lighthouse/run.mjs`; do not
+  lower one to get a change through.
+- A new view or a new state of a view (an open dialog's route, a pending permission) gets an entry in
+  `plugin-core/lighthouse/views.json`, and a fixture in `fixtures.mjs` if it needs server state the existing ones lack.
+  A test fails when a navigation destination has no entry.
+- Set `CHROME_PATH` if Chrome is not installed where `chrome-launcher` looks (for example `/usr/bin/chromium`).
+- CI runs every view (`Web UI Lighthouse` job) and fails the PR on a regression. Put the scores of the views you
+  changed in the PR description.
+- `npm run serve` in `plugin-core/lighthouse` serves the same fixtures at `http://localhost:9750/app/chat` for looking
+  at a view by hand without an IDE.
+
 ### CI
 
 CI takes 3-5 minutes. Do not wait on it; If it fails, use `gh run view <run-id> --log-failed`.

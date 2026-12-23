@@ -1,0 +1,91 @@
+/**
+ * Serves the built web UI (plugin-core/chat-ui/dist) with canned API responses, standing in for
+ * the IDE's web server. Used by the Lighthouse run and for looking at a view by hand:
+ *
+ *   npm run serve            # http://localhost:9750, fixture "default"
+ *   FIXTURE=running npm run serve
+ *
+ * It mirrors the routes and response headers of WebAppRoutes.java and WebAuth.java; keep the two
+ * in step, or Lighthouse measures something production does not serve.
+ */
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import {FIXTURES} from './fixtures.mjs';
+
+const DIST = fileURLToPath(new URL('../chat-ui/dist/', import.meta.url));
+
+const ASSETS = {
+    'app.js': 'text/javascript; charset=utf-8',
+    'app.css': 'text/css; charset=utf-8',
+    'theme-init.js': 'text/javascript; charset=utf-8',
+};
+const HTML = 'text/html; charset=utf-8';
+const CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; "
+    + "form-action 'self'; frame-ancestors 'none'";
+const PAIR_MESSAGE_MARKER = '<!--PAIR_MESSAGE-->';
+const PAIR_ERROR = '<p class="pair-error" role="alert">That code is not valid or has expired. '
+    + 'Open the Web Access settings in the IDE to get a new one.</p>';
+const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#2a57c8"/></svg>';
+
+function send(res, status, contentType, body) {
+    const headers = {
+        'Content-Type': contentType,
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+    };
+    if (contentType === HTML) headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY;
+    res.writeHead(status, headers);
+    res.end(body);
+}
+
+/**
+ * @param {{fixture?: string}} options
+ * @returns {{server: import('node:http').Server, setFixture: (name: string) => void}}
+ */
+export function createFixtureServer(options = {}) {
+    let fixture = options.fixture ?? 'default';
+    const setFixture = name => {
+        if (!(name in FIXTURES)) throw new Error(`Unknown fixture "${name}". Known: ${Object.keys(FIXTURES).join(', ')}`);
+        fixture = name;
+    };
+    setFixture(fixture);
+
+    const server = createServer(async (req, res) => {
+        const url = new URL(req.url, 'http://localhost');
+        try {
+            if (url.pathname === '/pair') {
+                const template = await readFile(path.join(DIST, 'pair.html'), 'utf8');
+                const message = url.searchParams.has('error') ? PAIR_ERROR : '';
+                send(res, 200, HTML, template.replace(PAIR_MESSAGE_MARKER, message));
+            } else if (url.pathname === '/app' || url.pathname.startsWith('/app/')) {
+                send(res, 200, HTML, await readFile(path.join(DIST, 'app.html')));
+            } else if (url.pathname.startsWith('/assets/') && url.pathname.slice('/assets/'.length) in ASSETS) {
+                const name = url.pathname.slice('/assets/'.length);
+                send(res, 200, ASSETS[name], await readFile(path.join(DIST, name)));
+            } else if (url.pathname === '/icon.svg') {
+                send(res, 200, 'image/svg+xml', ICON);
+            } else if (url.pathname === '/api/v1/state') {
+                send(res, 200, 'application/json; charset=utf-8', JSON.stringify(FIXTURES[fixture]));
+            } else if (url.pathname === '/api/v1/events') {
+                // An open stream with no events: the page shows the state from the snapshot.
+                res.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store'});
+                res.write(': connected\n\n');
+            } else {
+                send(res, 404, 'text/plain; charset=utf-8', 'Not found');
+            }
+        } catch (error) {
+            console.error(error);
+            send(res, 500, 'text/plain; charset=utf-8', 'Fixture server error. Is plugin-core/chat-ui built (npm run build)?');
+        }
+    });
+    return {server, setFixture};
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+    const port = Number(process.env.PORT ?? 9750);
+    const {server} = createFixtureServer({fixture: process.env.FIXTURE});
+    server.listen(port, '127.0.0.1', () => console.log(`Fixture server: http://localhost:${port}/app/chat`));
+}

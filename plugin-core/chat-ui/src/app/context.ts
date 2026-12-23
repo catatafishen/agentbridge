@@ -1,0 +1,39 @@
+/**
+ * The services every view shares, created once in `main.ts`. Views read them from here instead of
+ * reaching for globals, and tests replace them with fakes via {@link setAppContext}.
+ */
+import type {IconName} from './icons';
+import {type RouteDefinition, Router} from './router';
+import type {AppStore} from './store';
+
+export const APP_BASE = '/app';
+export const DEFAULT_PATH = '/chat';
+
+export interface NavRoute extends RouteDefinition {
+    readonly icon: IconName;
+}
+
+/** The five destinations, in navigation order. They are the same at every screen size. */
+export const ROUTES: readonly NavRoute[] = [
+    {path: '/chat', title: 'Chat', view: 'ab-chat-view', icon: 'chat'},
+    {path: '/changes', title: 'Changes', view: 'ab-changes-view', icon: 'changes'},
+    {path: '/activity', title: 'Activity', view: 'ab-activity-view', icon: 'activity'},
+    {path: '/history', title: 'History', view: 'ab-history-view', icon: 'history'},
+    {path: '/more', title: 'More', view: 'ab-more-view', icon: 'more'},
+];
+
+export interface AppContext {
+    readonly router: Router;
+    readonly store: AppStore;
+}
+
+let context: AppContext | null = null;
+
+export function setAppContext(value: AppContext): void {
+    context = value;
+}
+
+export function appContext(): AppContext {
+    if (!context) throw new Error('App context used before main.ts initialised it');
+    return context;
+}
