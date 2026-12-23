@@ -12,7 +12,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {FIXTURES} from './fixtures.mjs';
+import {fixtureDiff, FIXTURES} from './fixtures.mjs';
 
 const DIST = fileURLToPath(new URL('../chat-ui/dist/', import.meta.url));
 
@@ -23,8 +23,9 @@ const ASSETS = {
 };
 const HTML = 'text/html; charset=utf-8';
 const JSON_TYPE = 'application/json; charset=utf-8';
-/** The action endpoints of ChatWebServer.java that the web UI posts to. */
-const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-nudge', '/connect', '/set-model']);
+/** The action endpoints of ChatWebServer.java and WebReviewRoutes.java that the web UI posts to. */
+const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-nudge', '/connect', '/set-model',
+    '/api/v1/review/approve', '/api/v1/review/unapprove', '/api/v1/review/approve-all', '/api/v1/review/revert']);
 const CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; "
     + "form-action 'self'; frame-ancestors 'none'";
 const PAIR_MESSAGE_MARKER = '<!--PAIR_MESSAGE-->';
@@ -74,6 +75,12 @@ export function createFixtureServer(options = {}) {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].state));
             } else if (url.pathname === '/api/v1/chat') {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].chat));
+            } else if (url.pathname === '/api/v1/review' && req.method === 'GET') {
+                send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].review));
+            } else if (url.pathname === '/api/v1/review/diff' && req.method === 'GET') {
+                const diff = fixtureDiff(FIXTURES[fixture], url.searchParams.get('path'));
+                if (diff) send(res, 200, JSON_TYPE, JSON.stringify(diff));
+                else send(res, 404, JSON_TYPE, JSON.stringify({error: 'Not a changed file'}));
             } else if (req.method === 'POST' && ACTIONS.has(url.pathname)) {
                 // Accepted and ignored: nothing here changes state, so a click has no effect.
                 res.writeHead(204);

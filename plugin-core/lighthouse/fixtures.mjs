@@ -84,21 +84,80 @@ const waitingForUser = {
     nudges: [{id: 'nudge-1', text: 'Use a fixed clock, not an offset one.'}],
 };
 
+/** The files the agent changed while fixing the login test. */
+const changedFiles = [
+    {
+        path: 'src/main/java/demo/SessionService.java', status: 'modified', approved: false,
+        linesAdded: 6, linesRemoved: 2, lastEdited: Date.UTC(2026, 0, 5, 9, 5, 10),
+    },
+    {
+        path: 'src/test/java/demo/LoginTest.java', status: 'modified', approved: true,
+        linesAdded: 4, linesRemoved: 1, lastEdited: Date.UTC(2026, 0, 5, 9, 5, 20),
+    },
+    {
+        path: 'src/test/java/demo/FixedClocks.java', status: 'added', approved: false,
+        linesAdded: 12, linesRemoved: 0, lastEdited: Date.UTC(2026, 0, 5, 9, 5, 30),
+    },
+    {
+        path: 'docs/clock-notes.md', status: 'deleted', approved: false,
+        linesAdded: 0, linesRemoved: 9, lastEdited: Date.UTC(2026, 0, 5, 9, 5, 40),
+    },
+];
+
+/** Diff hunks by path, as `GET /api/v1/review/diff` sends them. Files without one have no diff. */
+const diffs = {
+    'src/main/java/demo/SessionService.java': [{
+        oldStart: 12, newStart: 12, lines: [
+            ' public final class SessionService {',
+            '-    private final Instant now = Instant.now();',
+            '+    private final Clock clock;',
+            '+',
+            '+    public SessionService(Clock clock) {',
+            '+        this.clock = clock;',
+            '+    }',
+            ' ',
+            '     public Instant expiry() {',
+            '-        return now.truncatedTo(ChronoUnit.DAYS).plus(1, ChronoUnit.DAYS);',
+            '+        return LocalDate.now(clock).plusDays(1).atStartOfDay(clock.getZone()).toInstant();',
+            '     }',
+            ' }',
+        ],
+    }],
+};
+
+const review = items => ({items, gateActive: false, seq: 1});
+
 export const FIXTURES = {
     default: {
         state: {...baseState, connected: true, running: false},
         chat: {...emptyChat, entries: transcript},
+        review: review(changedFiles),
+        diffs,
     },
     running: {
         state: {...baseState, connected: true, running: true},
         chat: {...emptyChat, entries: midTurn, pending: waitingForUser},
+        // A commit of the agent waits until the changes are reviewed.
+        review: {...review(changedFiles), gateActive: true},
+        diffs,
     },
     empty: {
         state: {...baseState, connected: true, running: false},
         chat: emptyChat,
+        review: review([]),
+        diffs: {},
     },
     disconnected: {
         state: {...baseState, connected: false, running: false, model: '', models: []},
         chat: emptyChat,
+        review: review([]),
+        diffs: {},
     },
 };
+
+/** The diff of one changed file of a fixture, or null when it has none. */
+export function fixtureDiff(fixture, path) {
+    const file = fixture.review.items.find(item => item.path === path);
+    if (!file) return null;
+    return {...file, hunks: fixture.diffs[path] ?? [], truncated: false, tooLarge: false};
+}

@@ -30,13 +30,6 @@ function placeholderView(config: Placeholder): CustomElementConstructor {
     };
 }
 
-export const ChangesView = placeholderView({
-    title: 'Changes',
-    summary: 'Review the files the agent has edited: read each diff, then approve it or revert it '
-        + 'with a reason.',
-    classicHint: 'The classic web UI lists the changed files in its Diff tab.',
-});
-
 export const ActivityView = placeholderView({
     title: 'Activity',
     summary: 'See what the agent is doing right now: its plan and todos, live tool calls, '

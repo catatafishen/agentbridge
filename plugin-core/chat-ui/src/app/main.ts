@@ -5,11 +5,13 @@
 import {ChatStore} from './chat/ChatStore';
 import {AppShell} from './components/AppShell';
 import {APP_BASE, DEFAULT_PATH, ROUTES, setAppContext} from './context';
+import {ReviewStore} from './review/ReviewStore';
 import {Router} from './router';
 import {AppStore} from './store';
+import {ChangesView} from './views/ChangesView';
 import {ChatView} from './views/ChatView';
 import {MoreView} from './views/MoreView';
-import {ActivityView, ChangesView, HistoryView, NotFoundView} from './views/PlaceholderViews';
+import {ActivityView, HistoryView, NotFoundView} from './views/PlaceholderViews';
 
 const onUnauthorized = () => location.assign('/pair');
 const router = new Router(APP_BASE, ROUTES, DEFAULT_PATH);
@@ -18,9 +20,10 @@ const store = new AppStore({
     openEvents: url => new EventSource(url),
     onUnauthorized,
 });
-// Created before the store connects, so it loads the conversation with the first snapshot.
+// Created before the store connects, so they load their snapshots with the first one.
 const chat = new ChatStore({fetch: url => fetch(url), events: store, onUnauthorized});
-setAppContext({router, store, chat});
+const review = new ReviewStore({fetch: url => fetch(url), events: store, onUnauthorized});
+setAppContext({router, store, chat, review});
 
 customElements.define('ab-chat-view', ChatView);
 customElements.define('ab-changes-view', ChangesView);

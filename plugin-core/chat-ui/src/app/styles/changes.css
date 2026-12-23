@@ -1,0 +1,203 @@
+/* The Changes view: the list of changed files, and one file's diff. */
+.changes-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.gate-notice {
+    border-style: solid;
+    border-color: var(--warning);
+}
+
+.form-error:empty {
+    display: none;
+}
+
+.change-list {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.change-link {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    min-height: var(--target);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.change-link:hover .change-name {
+    text-decoration: underline;
+}
+
+.change-file {
+    display: grid;
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.change-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.change-folder {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}
+
+.change-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+/* In a row of their own, badges sit next to each other rather than pushed to the end. */
+.change-meta .badge {
+    margin-left: 0;
+}
+
+.badge[data-status="added"],
+.badge[data-status="approved"] {
+    color: var(--success);
+}
+
+.badge[data-status="modified"] {
+    color: var(--accent);
+}
+
+.badge[data-status="deleted"] {
+    color: var(--danger);
+}
+
+.line-counts {
+    display: inline-flex;
+    gap: var(--space-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+}
+
+.count-added {
+    color: var(--success);
+}
+
+.count-removed {
+    color: var(--danger);
+}
+
+/* Code lines are long: a diff gets more room than running text. */
+.view.file-review {
+    max-width: 72rem;
+}
+
+.back-link {
+    display: inline-flex;
+    align-items: center;
+    justify-self: start;
+    min-height: var(--target);
+}
+
+.file-title {
+    overflow-wrap: anywhere;
+}
+
+.file-details {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+.file-actions .button {
+    flex: 0 1 auto;
+}
+
+.revert-form h2 {
+    font-size: var(--text-md);
+}
+
+.revert-form label {
+    font-weight: 600;
+}
+
+.revert-reason {
+    min-height: 6rem;
+    padding-block: var(--space-2);
+    resize: vertical;
+}
+
+.diff-wrap {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.diff {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: 1.45;
+}
+
+.diff:focus-visible {
+    outline-offset: -2px;
+}
+
+/* As wide as the longest line, so the line backgrounds run the whole way when scrolled. */
+.diff-body {
+    width: max-content;
+    min-width: 100%;
+}
+
+.diff-hunk {
+    padding: var(--space-1) var(--space-3);
+    background: var(--surface);
+    color: var(--text-muted);
+}
+
+.diff-hunk:not(:first-child) {
+    border-top: 1px solid var(--border);
+}
+
+.diff-line {
+    display: flex;
+}
+
+.diff-line[data-kind="added"] {
+    background: var(--diff-added);
+}
+
+.diff-line[data-kind="removed"] {
+    background: var(--diff-removed);
+}
+
+.diff-num {
+    flex: none;
+    width: 4.5ch;
+    padding-right: 1ch;
+    color: var(--text-muted);
+    text-align: right;
+    user-select: none;
+}
+
+.diff-text {
+    padding: 0 var(--space-3) 0 var(--space-1);
+    white-space: pre;
+}

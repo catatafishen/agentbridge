@@ -35,6 +35,21 @@
     "fixture": "default"
   },
   {
+    "name": "changes-gate",
+    "path": "/app/changes",
+    "fixture": "running"
+  },
+  {
+    "name": "changes-empty",
+    "path": "/app/changes",
+    "fixture": "empty"
+  },
+  {
+    "name": "changes-file",
+    "path": "/app/changes/src/main/java/demo/SessionService.java",
+    "fixture": "default"
+  },
+  {
     "name": "activity",
     "path": "/app/activity",
     "fixture": "default"

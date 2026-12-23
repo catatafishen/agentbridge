@@ -4,6 +4,7 @@
  */
 import type {ChatStore} from './chat/ChatStore';
 import type {IconName} from './icons';
+import type {ReviewStore} from './review/ReviewStore';
 import {type RouteDefinition, Router} from './router';
 import type {AppStore} from './store';
 
@@ -27,6 +28,7 @@ export interface AppContext {
     readonly router: Router;
     readonly store: AppStore;
     readonly chat: ChatStore;
+    readonly review: ReviewStore;
 }
 
 let context: AppContext | null = null;
