@@ -1,0 +1,13 @@
+{
+  "name": "web-ui-lighthouse",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "serve": "node fixture-server.mjs",
+    "lighthouse": "node run.mjs"
+  },
+  "devDependencies": {
+    "chrome-launcher": "1.2.3",
+    "lighthouse": "13.9.1"
+  }
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "name": "pair",
+    "path": "/pair",
+    "fixture": "default"
+  },
+  {
+    "name": "pair-error",
+    "path": "/pair?error=invalid",
+    "fixture": "default"
+  },
+  {
+    "name": "chat",
+    "path": "/app/chat",
+    "fixture": "default"
+  },
+  {
+    "name": "changes",
+    "path": "/app/changes",
+    "fixture": "default"
+  },
+  {
+    "name": "activity",
+    "path": "/app/activity",
+    "fixture": "default"
+  },
+  {
+    "name": "history",
+    "path": "/app/history",
+    "fixture": "default"
+  },
+  {
+    "name": "more",
+    "path": "/app/more",
+    "fixture": "running"
+  },
+  {
+    "name": "not-found",
+    "path": "/app/nowhere",
+    "fixture": "disconnected"
+  }
+]

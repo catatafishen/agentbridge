@@ -1,0 +1,35 @@
+/**
+ * The app's icons as inline SVG, drawn on a 24px grid with the current text colour. Inline so
+ * they need no extra requests and follow the theme.
+ */
+
+const PATHS = {
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    changes: '<path d="M6 3v12"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9c0 5-6 4-9 7"/>',
+    activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+    history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+    more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** Builds a decorative icon; the element next to it carries the accessible name. */
+export function icon(name: IconName): SVGSVGElement {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '24');
+    svg.setAttribute('height', '24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.75');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.classList.add('icon');
+    // Static markup from the table above, never user input.
+    svg.innerHTML = PATHS[name];
+    return svg;
+}

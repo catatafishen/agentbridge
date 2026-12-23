@@ -1,0 +1,5 @@
+/* Entry point for the web UI stylesheet; esbuild inlines the imports into dist/app.css. */
+@import "./styles/tokens.css";
+@import "./styles/base.css";
+@import "./styles/shell.css";
+@import "./styles/views.css";

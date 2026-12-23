@@ -52,6 +52,7 @@ jobs:
             chat_ui:
               - 'plugin-core/chat-ui/**'
               - 'plugin-core/js-tests/**'
+              - 'plugin-core/lighthouse/**'
             mcp_server:
               - 'mcp-server/**'
               - 'plugin-experimental/**'
@@ -120,6 +121,57 @@ jobs:
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # Lighthouse on every view of the web UI, mobile and desktop, against the production bundle
+  # served by the fixture server (plugin-core/lighthouse). Fails when a score drops below the
+  # thresholds in run.mjs.
+  web-ui-lighthouse:
+    name: Web UI Lighthouse
+    needs: [ changes ]
+    if: github.event_name == 'push' || needs.changes.outputs.chat_ui == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            plugin-core/chat-ui/package-lock.json
+            plugin-core/lighthouse/package-lock.json
+
+      - name: Build chat-ui
+        run: npm ci --silent --ignore-scripts && npm run build
+        working-directory: plugin-core/chat-ui
+
+      - name: Install Lighthouse
+        run: npm ci --silent --ignore-scripts
+        working-directory: plugin-core/lighthouse
+
+      # The runner image ships Chrome; chrome-launcher finds it.
+      - name: Run Lighthouse on every view
+        run: npm run lighthouse
+        working-directory: plugin-core/lighthouse
+
+      - name: Upload Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: lighthouse-reports
+          path: plugin-core/lighthouse/reports/
+          if-no-files-found: ignore
+          retention-days: 14
 
   build-and-test:
     name: Build & Test

@@ -1,0 +1,110 @@
+/* Content inside the outlet, and the standalone pairing page. */
+.view {
+    display: grid;
+    gap: var(--space-4);
+    max-width: var(--content-width);
+    margin: 0 auto;
+    padding: var(--space-6) var(--space-4) var(--space-8);
+}
+
+.view-lead {
+    color: var(--text-muted);
+}
+
+.notice {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+}
+
+.notice a,
+.card a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target);
+}
+
+.choice-group {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.choice-group legend {
+    padding: 0;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+
+.choice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: var(--target);
+    cursor: pointer;
+}
+
+.choice input {
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.facts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--space-1) var(--space-4);
+    margin: 0;
+}
+
+.facts dt {
+    color: var(--text-muted);
+}
+
+.facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.card .button {
+    justify-self: start;
+}
+
+.pair-page {
+    display: grid;
+    align-content: center;
+    gap: var(--space-4);
+    max-width: 26rem;
+    min-height: 100dvh;
+    margin: 0 auto;
+    padding: var(--space-6) var(--space-4);
+}
+
+.pair-form {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.pair-form label {
+    font-weight: 600;
+}
+
+.pair-form .text-input {
+    font-family: var(--font-mono);
+    font-size: var(--text-lg);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+
+.pair-steps {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding-left: var(--space-6);
+    color: var(--text-muted);
+}
