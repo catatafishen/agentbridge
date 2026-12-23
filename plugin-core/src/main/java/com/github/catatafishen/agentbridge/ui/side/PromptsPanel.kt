@@ -7,6 +7,7 @@ import com.github.catatafishen.agentbridge.session.db.ConversationQuery
 import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.github.catatafishen.agentbridge.ui.BroadcastChatPanel
 import com.github.catatafishen.agentbridge.ui.LineDiffBar
+import com.github.catatafishen.agentbridge.ui.TimerDisplayFormatter
 import com.github.catatafishen.agentbridge.ui.side.PromptsPanel.Companion.MAX_CHARS
 import com.github.catatafishen.agentbridge.ui.side.PromptsPanel.Companion.MAX_ROWS
 import com.intellij.openapi.Disposable
@@ -683,7 +684,7 @@ internal class PromptsPanel(
             if (stats != null) {
                 if (stats.toolCallCount > 0) parts.add("${stats.toolCallCount} tools")
                 if (stats.inputTokens > 0 || stats.outputTokens > 0)
-                    parts.add("${stats.inputTokens}↑ ${stats.outputTokens}↓")
+                    parts.add(TimerDisplayFormatter.formatTurnTokens(stats.inputTokens, stats.outputTokens))
                 if (stats.durationMs > 0) {
                     val s = stats.durationMs / 1000.0
                     parts.add(if (s < 60) "%.1fs".format(s) else "${(s / 60).toInt()}m ${(s % 60).toInt()}s")

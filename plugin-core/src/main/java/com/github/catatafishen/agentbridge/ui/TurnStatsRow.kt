@@ -37,7 +37,7 @@ fun createTurnStatsRow(stats: TurnStatsData, modelName: String? = null): JCompon
         // Omit the token element when the agent reports none (ACP usage_update agents
         // expose cumulative cost and context occupancy, not per-turn billing tokens).
         if (stats.inputTokens > 0 || stats.outputTokens > 0) {
-            add("${stats.inputTokens}↑ ${stats.outputTokens}↓")
+            add(TimerDisplayFormatter.formatTurnTokens(stats.inputTokens.toLong(), stats.outputTokens.toLong()))
         }
         formatContextUsage(stats.contextUsed, stats.contextSize)?.let { add("ctx $it") }
         if (stats.costUsd > 0) add(TimerDisplayFormatter.formatCost(stats.costUsd))

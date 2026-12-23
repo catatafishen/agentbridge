@@ -5,7 +5,7 @@
  * sends structured JSON with pre-rendered markdown, and this module creates
  * the DOM programmatically using custom elements.
  */
-import {decodeBase64, hideRedundantTimestamp} from './helpers';
+import {decodeBase64, formatTokens, hideRedundantTimestamp} from './helpers';
 
 // ── Batch data types (matching Kotlin serialization) ────────
 
@@ -306,11 +306,6 @@ function _buildStatBar(stats: StatsTurn): HTMLElement {
             dur = s > 0 ? m + 'm ' + s + 's' : m + 'm';
         }
     }
-    const fmt = (n: number): string => {
-        if (n < 1000) return String(n);
-        if (n < 10000) return (n / 1000).toFixed(1) + 'k';
-        return Math.round(n / 1000) + 'k';
-    };
 
     const parts: Array<string | HTMLElement> = [];
 
@@ -338,7 +333,7 @@ function _buildStatBar(stats: StatsTurn): HTMLElement {
     }
 
     if (stats.inputTokens > 0 || stats.outputTokens > 0) {
-        parts.push(fmt(stats.inputTokens) + '/' + fmt(stats.outputTokens) + ' tok');
+        parts.push(formatTokens(stats.inputTokens) + '/' + formatTokens(stats.outputTokens) + ' tok');
     }
 
     if (stats.tools > 0) {

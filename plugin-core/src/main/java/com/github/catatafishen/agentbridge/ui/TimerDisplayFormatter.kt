@@ -52,12 +52,17 @@ object TimerDisplayFormatter {
 
     /**
      * Formats a token count with SI-style suffixes: 0 → "0", 1234 → "1.2k", 1500000 → "1.5M".
+     * A count that would round to "1000.0k" is shown as "1.0M".
      */
     fun formatTokenCount(tokens: Long): String = when {
-        tokens >= 1_000_000 -> String.format(Locale.ROOT, "%.1fM", tokens / 1_000_000.0)
+        tokens >= 999_950 -> String.format(Locale.ROOT, "%.1fM", tokens / 1_000_000.0)
         tokens >= 1_000 -> String.format(Locale.ROOT, "%.1fk", tokens / 1_000.0)
         else -> tokens.toString()
     }
+
+    /** A turn's input and output tokens for a stats line, e.g. "79.5k↑ 249↓". */
+    fun formatTurnTokens(inputTokens: Long, outputTokens: Long): String =
+        "${formatTokenCount(inputTokens)}↑ ${formatTokenCount(outputTokens)}↓"
 
     /**
      * Formats a USD cost for display: "$0.00" for zero, 4 decimals for sub-cent values,

@@ -23,7 +23,7 @@ class ClaudeClientContextUsageTest {
         {"type":"assistant","parent_tool_use_id":"tool-1","message":{"id":"s1","model":"claude-helper",\
         "content":[{"type":"text","text":"sub"}],"usage":{"input_tokens":90000,"output_tokens":5}}}
         {"type":"result","subtype":"success","session_id":"cli-1","total_cost_usd":0.01,\
-        "usage":{"input_tokens":90003,"output_tokens":12},\
+        "usage":{"input_tokens":3,"cache_creation_input_tokens":40000,"output_tokens":12},\
         "modelUsage":{"claude-helper":{"contextWindow":1000000},"claude-main":{"contextWindow":200000}}}
         """;
 
@@ -37,7 +37,7 @@ class ClaudeClientContextUsageTest {
         SessionUpdate.TurnUsage usage = only(updates, SessionUpdate.TurnUsage.class);
         assertEquals(40_010L, usage.contextUsed(), "the main agent's last request, not the sub-agent's");
         assertEquals(200_000L, usage.contextSize());
-        assertEquals(90_003, usage.inputTokens(), "the billing tokens still sum the whole turn");
+        assertEquals(40_003, usage.inputTokens(), "the main agent's prompt, cached part included");
         assertTrue(updates.stream().noneMatch(SessionUpdate.SessionUsage.class::isInstance),
             "no live reading before a turn named the window");
     }
