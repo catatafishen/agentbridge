@@ -60,6 +60,15 @@ class NestedSessionEndpointWiringTest {
     }
 
     @Test
+    void openCodeInAnotherLaunchEnvironmentGetsTheUrlItReachesTheHostAt() {
+        String guestUrl = "http://10.0.2.2:" + PORT + NESTED_PATH;
+
+        Map<String, String> env = OpenCodeClient.buildInitConfig(PORT, guestUrl, () -> true);
+
+        assertEquals(guestUrl, openCodeLaunchConfigUrl(env));
+    }
+
+    @Test
     void openCodeDoesNotRegisterTheServerAgainPerSession() {
         JsonObject params = new JsonObject();
 
