@@ -11,6 +11,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import javax.swing.*;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -297,6 +298,22 @@ public class AgentEditSessionReviewPendingMessageTest extends BasePlatformTestCa
         assertNull(result.get(WAIT_MS, TimeUnit.MILLISECONDS));
         assertEquals("approving N files must publish one event, not one per file", 1, events.get());
         assertFalse(session.hasPendingIn(paths));
+    }
+
+    public void testTheGateOpeningAndClosingIsAnnouncedWithItsNewState() throws Exception {
+        String path = trackedPath("gate-announced.txt");
+        session.registerNewFile(path);
+        List<Boolean> announced = Collections.synchronizedList(new ArrayList<>());
+        getProject().getMessageBus().connect(getTestRootDisposable())
+            .subscribe(ReviewSessionTopic.TOPIC, () -> announced.add(session.isGateActive()));
+
+        CompletableFuture<String> result = runGate(() -> session.awaitReviewForPaths("git commit", List.of(path)));
+        waitUntil(() -> announced.contains(true), "the waiting gate to be announced");
+
+        session.acceptFile(path);
+
+        assertNull(result.get(WAIT_MS, TimeUnit.MILLISECONDS));
+        assertEquals("the last announcement must show the gate released", Boolean.FALSE, announced.getLast());
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
