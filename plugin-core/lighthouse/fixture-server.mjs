@@ -5,14 +5,15 @@
  *   npm run serve            # http://localhost:9750, fixture "default"
  *   FIXTURE=running npm run serve
  *
- * It mirrors the routes and response headers of WebAppRoutes.java and WebAuth.java; keep the two
+ * It mirrors the routes and response headers of WebAppRoutes.java, WebReviewRoutes.java,
+ * WebActivityRoutes.java and WebAuth.java; keep them
  * in step, or Lighthouse measures something production does not serve.
  */
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {fixtureDiff, FIXTURES} from './fixtures.mjs';
+import {fixtureDiff, FIXTURES, fixtureToolCall} from './fixtures.mjs';
 
 const DIST = fileURLToPath(new URL('../chat-ui/dist/', import.meta.url));
 
@@ -81,6 +82,14 @@ export function createFixtureServer(options = {}) {
                 const diff = fixtureDiff(FIXTURES[fixture], url.searchParams.get('path'));
                 if (diff) send(res, 200, JSON_TYPE, JSON.stringify(diff));
                 else send(res, 404, JSON_TYPE, JSON.stringify({error: 'Not a changed file'}));
+            } else if (url.pathname === '/api/v1/activity' && req.method === 'GET') {
+                send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].activity.tools));
+            } else if (url.pathname === '/api/v1/activity/session' && req.method === 'GET') {
+                send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].activity.session));
+            } else if (url.pathname === '/api/v1/activity/tool' && req.method === 'GET') {
+                const call = fixtureToolCall(FIXTURES[fixture], url.searchParams.get('id'));
+                if (call) send(res, 200, JSON_TYPE, JSON.stringify(call));
+                else send(res, 404, JSON_TYPE, JSON.stringify({error: 'No such tool call'}));
             } else if (req.method === 'POST' && ACTIONS.has(url.pathname)) {
                 // Accepted and ignored: nothing here changes state, so a click has no effect.
                 res.writeHead(204);

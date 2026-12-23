@@ -55,6 +55,21 @@
     "fixture": "default"
   },
   {
+    "name": "activity-running",
+    "path": "/app/activity",
+    "fixture": "running"
+  },
+  {
+    "name": "activity-empty",
+    "path": "/app/activity",
+    "fixture": "empty"
+  },
+  {
+    "name": "activity-no-session",
+    "path": "/app/activity",
+    "fixture": "disconnected"
+  },
+  {
     "name": "history",
     "path": "/app/history",
     "fixture": "default"

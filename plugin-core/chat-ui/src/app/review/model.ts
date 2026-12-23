@@ -58,7 +58,7 @@ function parseFile(value: unknown): ReviewFile {
     if (!v || typeof v.path !== 'string' || typeof v.status !== 'string' || !STATUSES.has(v.status)
         || typeof v.approved !== 'boolean' || !isCount(v.linesAdded) || !isCount(v.linesRemoved)
         || typeof v.lastEdited !== 'number') {
-        throw new Error('Malformed changed file: ' + JSON.stringify(value));
+        throw new TypeError('Malformed changed file: ' + JSON.stringify(value));
     }
     return {
         path: v.path,
@@ -73,7 +73,7 @@ function parseFile(value: unknown): ReviewFile {
 export function parseReview(value: unknown): Review {
     const v = value as { items?: unknown; gateActive?: unknown } | null;
     if (!v || !Array.isArray(v.items) || typeof v.gateActive !== 'boolean') {
-        throw new Error('Malformed review: ' + JSON.stringify(value));
+        throw new TypeError('Malformed review: ' + JSON.stringify(value));
     }
     return {items: v.items.map(parseFile), gateActive: v.gateActive};
 }
@@ -82,7 +82,7 @@ function parseHunk(value: unknown): DiffHunk {
     const v = value as Partial<Record<keyof DiffHunk, unknown>> | null;
     if (!v || !isCount(v.oldStart) || !isCount(v.newStart) || !Array.isArray(v.lines)
         || !v.lines.every(line => typeof line === 'string' && ' -+'.includes(line.charAt(0)) && line !== '')) {
-        throw new Error('Malformed diff hunk: ' + JSON.stringify(value));
+        throw new TypeError('Malformed diff hunk: ' + JSON.stringify(value));
     }
     return {oldStart: v.oldStart, newStart: v.newStart, lines: v.lines as string[]};
 }
@@ -90,7 +90,7 @@ function parseHunk(value: unknown): DiffHunk {
 export function parseDiff(value: unknown): FileDiff {
     const v = value as { hunks?: unknown; truncated?: unknown; tooLarge?: unknown } | null;
     if (!v || !Array.isArray(v.hunks) || typeof v.truncated !== 'boolean' || typeof v.tooLarge !== 'boolean') {
-        throw new Error('Malformed diff: ' + JSON.stringify(value));
+        throw new TypeError('Malformed diff: ' + JSON.stringify(value));
     }
     return {...parseFile(value), hunks: v.hunks.map(parseHunk), truncated: v.truncated, tooLarge: v.tooLarge};
 }

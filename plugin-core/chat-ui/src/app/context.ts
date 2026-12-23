@@ -2,6 +2,7 @@
  * The services every view shares, created once in `main.ts`. Views read them from here instead of
  * reaching for globals, and tests replace them with fakes via {@link setAppContext}.
  */
+import type {ActivityStore} from './activity/ActivityStore';
 import type {ChatStore} from './chat/ChatStore';
 import type {IconName} from './icons';
 import type {ReviewStore} from './review/ReviewStore';
@@ -29,6 +30,7 @@ export interface AppContext {
     readonly store: AppStore;
     readonly chat: ChatStore;
     readonly review: ReviewStore;
+    readonly activity: ActivityStore;
 }
 
 let context: AppContext | null = null;

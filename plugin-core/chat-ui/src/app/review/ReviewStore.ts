@@ -3,6 +3,7 @@
  * event that is newer than what it holds. Every event carries the whole list, so a newer one
  * simply replaces it.
  */
+import {getJson} from '../http';
 import type {AppStore} from '../store';
 import {EMPTY_REVIEW, type FileDiff, parseDiff, parseReview, type Review} from './model';
 
@@ -43,7 +44,7 @@ export class ReviewStore {
     async load(): Promise<void> {
         const id = ++this.loadId;
         try {
-            const body = await this.getJson('/api/v1/review');
+            const body = await getJson(this.deps, '/api/v1/review');
             if (id !== this.loadId || body === null) return;
             if (typeof body.seq !== 'number') throw new Error('Review response has no stream position');
             const review = parseReview(body);
@@ -57,20 +58,8 @@ export class ReviewStore {
 
     /** The diff of one changed file, or null when the agent's changes no longer include it. */
     async diff(path: string): Promise<FileDiff | null> {
-        const body = await this.getJson('/api/v1/review/diff?path=' + encodeURIComponent(path));
+        const body = await getJson(this.deps, '/api/v1/review/diff?path=' + encodeURIComponent(path));
         return body === null ? null : parseDiff(body);
-    }
-
-    /** @returns the parsed body, or null when it was not found or the device is no longer paired */
-    private async getJson(url: string): Promise<Record<string, unknown> | null> {
-        const response = await this.deps.fetch(url);
-        if (response.status === 401) {
-            this.deps.onUnauthorized();
-            return null;
-        }
-        if (response.status === 404) return null;
-        if (!response.ok) throw new Error(`${url} failed: HTTP ${response.status}`);
-        return await response.json();
     }
 
     private receive(data: unknown, seq: number): void {

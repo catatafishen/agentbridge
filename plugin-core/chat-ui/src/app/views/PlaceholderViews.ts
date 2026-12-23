@@ -30,13 +30,6 @@ function placeholderView(config: Placeholder): CustomElementConstructor {
     };
 }
 
-export const ActivityView = placeholderView({
-    title: 'Activity',
-    summary: 'See what the agent is doing right now: its plan and todos, live tool calls, '
-        + 'sub-agents and session files.',
-    classicHint: 'The classic web UI shows these in its Plan and MCP tabs.',
-});
-
 export const HistoryView = placeholderView({
     title: 'History',
     summary: 'Find earlier sessions and prompts, and resume a session where it left off.',

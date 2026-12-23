@@ -83,6 +83,9 @@ ab-app {
     min-width: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+    /* Room for the scrollbar from the start, so content that loads later and makes the view
+       scroll does not narrow the page and shift it sideways. */
+    scrollbar-gutter: stable;
 }
 
 .app-nav {

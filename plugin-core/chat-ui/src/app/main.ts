@@ -2,16 +2,18 @@
  * Entry point of the redesigned web UI: wires the router and the state stores together and
  * registers the custom elements. Everything visible is rendered by `<ab-app>`.
  */
+import {ActivityStore} from './activity/ActivityStore';
 import {ChatStore} from './chat/ChatStore';
 import {AppShell} from './components/AppShell';
 import {APP_BASE, DEFAULT_PATH, ROUTES, setAppContext} from './context';
 import {ReviewStore} from './review/ReviewStore';
 import {Router} from './router';
 import {AppStore} from './store';
+import {ActivityView} from './views/ActivityView';
 import {ChangesView} from './views/ChangesView';
 import {ChatView} from './views/ChatView';
 import {MoreView} from './views/MoreView';
-import {ActivityView, HistoryView, NotFoundView} from './views/PlaceholderViews';
+import {HistoryView, NotFoundView} from './views/PlaceholderViews';
 
 const onUnauthorized = () => location.assign('/pair');
 const router = new Router(APP_BASE, ROUTES, DEFAULT_PATH);
@@ -23,7 +25,8 @@ const store = new AppStore({
 // Created before the store connects, so they load their snapshots with the first one.
 const chat = new ChatStore({fetch: url => fetch(url), events: store, onUnauthorized});
 const review = new ReviewStore({fetch: url => fetch(url), events: store, onUnauthorized});
-setAppContext({router, store, chat, review});
+const activity = new ActivityStore({fetch: url => fetch(url), events: store, onUnauthorized});
+setAppContext({router, store, chat, review, activity});
 
 customElements.define('ab-chat-view', ChatView);
 customElements.define('ab-changes-view', ChangesView);
