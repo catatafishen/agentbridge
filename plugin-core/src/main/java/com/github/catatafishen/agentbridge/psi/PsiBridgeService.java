@@ -223,11 +223,11 @@ public final class PsiBridgeService implements Disposable {
     }
 
     /**
-     * Cached chat tool window activation state, updated asynchronously via {@code invokeLater}.
-     * Read from any thread; written only on the EDT. Using volatile for safe cross-thread reads.
-     * The value may lag by one tool call — acceptable for focus-restoration heuristics.
+     * Tracks whether the chat tool window is active. Created on first use, see
+     * {@link #chatToolWindowActivity()}.
      */
-    private volatile boolean chatToolWindowActiveCache;
+    private ChatToolWindowActivity chatToolWindowActivity;
+    private final Object chatToolWindowActivityLock = new Object();
 
     /**
      * Millisecond timestamp of the last change to the chat input text area.
@@ -694,43 +694,27 @@ public final class PsiBridgeService implements Disposable {
     /**
      * Checks if the AgentBridge chat tool window is currently active (has focus).
      * <p>
-     * Thread-safe: on the EDT the check is performed synchronously (no stale cache).
-     * Off the EDT, a blocking {@code invokeLater} with a short timeout is used so callers
-     * get a fresh value rather than one that may lag by several tool calls.
+     * Thread-safe and never waits: on the EDT the state is read directly; on any other thread the
+     * state kept current by {@link ChatToolWindowActivity} is returned. Every tool call asks this
+     * from a tool thread, so it must not cost a round trip to the EDT.
      */
     public static boolean isChatToolWindowActive(@NotNull Project project) {
         PsiBridgeService service = getInstance(project);
         if (service == null) return false;
-
-        var app = ApplicationManager.getApplication();
-        if (app.isDispatchThread()) {
-            refreshChatToolWindowCache(project, service);
-        } else {
-            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-            app.invokeLater(() -> {
-                refreshChatToolWindowCache(project, service);
-                latch.countDown();
-            });
-            try {
-                boolean completed = latch.await(100, TimeUnit.MILLISECONDS);
-                if (!completed) {
-                    LOG.debug("isChatToolWindowActive: EDT did not refresh cache within 100ms; returning stale value");
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        return service.chatToolWindowActiveCache;
+        return service.chatToolWindowActivity().isActive();
     }
 
-    private static void refreshChatToolWindowCache(@NotNull Project project, @NotNull PsiBridgeService service) {
-        try {
-            com.intellij.openapi.wm.ToolWindowManager twm =
-                com.intellij.openapi.wm.ToolWindowManager.getInstance(project);
-            com.intellij.openapi.wm.ToolWindow tw = twm.getToolWindow("AgentBridge");
-            service.chatToolWindowActiveCache = tw != null && tw.isActive();
-        } catch (Exception e) {
-            LOG.debug("Failed to refresh chat tool window state", e);
+    /**
+     * Created on first use rather than in the constructor: it subscribes to the project's message
+     * bus and to keyboard focus changes, which a service instance that never runs a tool call does
+     * not need.
+     */
+    private @NotNull ChatToolWindowActivity chatToolWindowActivity() {
+        synchronized (chatToolWindowActivityLock) {
+            if (chatToolWindowActivity == null) {
+                chatToolWindowActivity = ChatToolWindowActivity.install(project, this);
+            }
+            return chatToolWindowActivity;
         }
     }
 
