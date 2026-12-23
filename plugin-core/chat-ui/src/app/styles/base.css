@@ -68,6 +68,27 @@ main:focus {
     cursor: pointer;
 }
 
+/* An author `display` would otherwise win over the hidden attribute. */
+[hidden] {
+    display: none !important;
+}
+
+/* Present for screen readers only. */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.button-quiet {
+    border-color: var(--border);
+    background: transparent;
+    color: var(--text);
+}
+
 .button:disabled {
     opacity: 0.6;
     cursor: default;

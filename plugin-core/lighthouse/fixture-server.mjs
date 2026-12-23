@@ -22,6 +22,9 @@ const ASSETS = {
     'theme-init.js': 'text/javascript; charset=utf-8',
 };
 const HTML = 'text/html; charset=utf-8';
+const JSON_TYPE = 'application/json; charset=utf-8';
+/** The action endpoints of ChatWebServer.java that the web UI posts to. */
+const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-nudge', '/connect', '/set-model']);
 const CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; "
     + "form-action 'self'; frame-ancestors 'none'";
 const PAIR_MESSAGE_MARKER = '<!--PAIR_MESSAGE-->';
@@ -68,7 +71,13 @@ export function createFixtureServer(options = {}) {
             } else if (url.pathname === '/icon.svg') {
                 send(res, 200, 'image/svg+xml', ICON);
             } else if (url.pathname === '/api/v1/state') {
-                send(res, 200, 'application/json; charset=utf-8', JSON.stringify(FIXTURES[fixture]));
+                send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].state));
+            } else if (url.pathname === '/api/v1/chat') {
+                send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].chat));
+            } else if (req.method === 'POST' && ACTIONS.has(url.pathname)) {
+                // Accepted and ignored: nothing here changes state, so a click has no effect.
+                res.writeHead(204);
+                res.end();
             } else if (url.pathname === '/api/v1/events') {
                 // An open stream with no events: the page shows the state from the snapshot.
                 res.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store'});

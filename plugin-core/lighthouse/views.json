@@ -15,6 +15,21 @@
     "fixture": "default"
   },
   {
+    "name": "chat-waiting",
+    "path": "/app/chat",
+    "fixture": "running"
+  },
+  {
+    "name": "chat-empty",
+    "path": "/app/chat",
+    "fixture": "empty"
+  },
+  {
+    "name": "chat-disconnected",
+    "path": "/app/chat",
+    "fixture": "disconnected"
+  },
+  {
     "name": "changes",
     "path": "/app/changes",
     "fixture": "default"

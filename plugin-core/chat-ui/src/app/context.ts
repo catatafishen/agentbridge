@@ -2,6 +2,7 @@
  * The services every view shares, created once in `main.ts`. Views read them from here instead of
  * reaching for globals, and tests replace them with fakes via {@link setAppContext}.
  */
+import type {ChatStore} from './chat/ChatStore';
 import type {IconName} from './icons';
 import {type RouteDefinition, Router} from './router';
 import type {AppStore} from './store';
@@ -25,6 +26,7 @@ export const ROUTES: readonly NavRoute[] = [
 export interface AppContext {
     readonly router: Router;
     readonly store: AppStore;
+    readonly chat: ChatStore;
 }
 
 let context: AppContext | null = null;

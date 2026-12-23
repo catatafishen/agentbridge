@@ -3,7 +3,10 @@ import {AppStore, parseState} from '../chat-ui/src/app/store.ts';
 import {describeStatus} from '../chat-ui/src/app/components/AppShell.ts';
 import {unpairDevice} from '../chat-ui/src/app/views/MoreView.ts';
 
-const STATE = {project: 'demo', version: '1.2.3', connected: true, running: false};
+const STATE = {
+    project: 'demo', version: '1.2.3', connected: true, running: false,
+    model: 'm1', models: [{id: 'm1', name: 'Model One'}], profiles: [{id: 'p1', name: 'Agent One'}],
+};
 
 function jsonResponse(status, body) {
     return {status, ok: status >= 200 && status < 300, json: async () => body};
@@ -20,11 +23,13 @@ class FakeEventSource {
     }
 
     addEventListener(type, listener) {
-        this.listeners[type] = listener;
+        (this.listeners[type] ??= []).push(listener);
     }
 
-    emit(type, data) {
-        this.listeners[type]({data: JSON.stringify(data)});
+    emit(type, data, seq = 0) {
+        for (const listener of this.listeners[type] ?? []) {
+            listener({data: JSON.stringify(data), lastEventId: String(seq)});
+        }
     }
 
     close() {
@@ -55,7 +60,13 @@ describe('parseState', () => {
 
     it('rejects a state with a missing or mistyped field', () => {
         expect(() => parseState({...STATE, running: 'yes'})).toThrow(/Malformed app state/);
+        expect(() => parseState({...STATE, model: undefined})).toThrow(/Malformed app state/);
         expect(() => parseState(null)).toThrow(/Malformed app state/);
+    });
+
+    it('rejects a model or agent list that is not a list of id and name', () => {
+        expect(() => parseState({...STATE, models: 'none'})).toThrow(/models is not a list/);
+        expect(() => parseState({...STATE, profiles: [{id: 'p1'}]})).toThrow(/bad entry in profiles/);
     });
 });
 
@@ -135,6 +146,50 @@ describe('AppStore', () => {
         sources[0].onerror();
         await vi.advanceTimersByTimeAsync(5000);
         expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('passes other stream events to their listeners with the position of each', async () => {
+        const {store, sources} = createStore([jsonResponse(200, {...STATE, seq: 1})]);
+        const early = vi.fn();
+        store.on('chat.entry', early);
+        await store.connect();
+        const late = vi.fn();
+        store.on('chat.remove', late);
+
+        sources[0].emit('chat.entry', {id: 'a'}, 5);
+        sources[0].emit('chat.remove', {id: 'a'}, 6);
+        expect(early).toHaveBeenCalledWith({id: 'a'}, 5);
+        expect(late).toHaveBeenCalledWith({id: 'a'}, 6);
+    });
+
+    it('keeps event listeners across a reconnect and stops calling one that unsubscribed', async () => {
+        const {store, sources} = createStore([
+            jsonResponse(200, {...STATE, seq: 1}),
+            jsonResponse(200, {...STATE, seq: 9}),
+        ]);
+        const kept = vi.fn();
+        const dropped = vi.fn();
+        store.on('chat.entry', kept);
+        const unsubscribe = store.on('chat.entry', dropped);
+        await store.connect();
+        unsubscribe();
+        await store.connect();
+        sources[1].emit('chat.entry', {id: 'a'}, 10);
+        expect(kept).toHaveBeenCalledOnce();
+        expect(dropped).not.toHaveBeenCalled();
+    });
+
+    it('announces every start from a snapshot, but not a failed one', async () => {
+        const {store} = createStore([
+            jsonResponse(200, {...STATE, seq: 1}),
+            jsonResponse(500, {}),
+        ]);
+        const synced = vi.fn();
+        store.onSync(synced);
+        await store.connect();
+        expect(synced).toHaveBeenCalledOnce();
+        await store.connect();
+        expect(synced).toHaveBeenCalledOnce();
     });
 
     it('gives a new subscriber the current snapshot immediately', () => {

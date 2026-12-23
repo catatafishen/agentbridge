@@ -1,21 +1,26 @@
 /**
- * Entry point of the redesigned web UI: wires the router and the state store together and
+ * Entry point of the redesigned web UI: wires the router and the state stores together and
  * registers the custom elements. Everything visible is rendered by `<ab-app>`.
  */
+import {ChatStore} from './chat/ChatStore';
 import {AppShell} from './components/AppShell';
 import {APP_BASE, DEFAULT_PATH, ROUTES, setAppContext} from './context';
 import {Router} from './router';
 import {AppStore} from './store';
+import {ChatView} from './views/ChatView';
 import {MoreView} from './views/MoreView';
-import {ActivityView, ChangesView, ChatView, HistoryView, NotFoundView} from './views/PlaceholderViews';
+import {ActivityView, ChangesView, HistoryView, NotFoundView} from './views/PlaceholderViews';
 
+const onUnauthorized = () => location.assign('/pair');
 const router = new Router(APP_BASE, ROUTES, DEFAULT_PATH);
 const store = new AppStore({
     fetch: url => fetch(url),
     openEvents: url => new EventSource(url),
-    onUnauthorized: () => location.assign('/pair'),
+    onUnauthorized,
 });
-setAppContext({router, store});
+// Created before the store connects, so it loads the conversation with the first snapshot.
+const chat = new ChatStore({fetch: url => fetch(url), events: store, onUnauthorized});
+setAppContext({router, store, chat});
 
 customElements.define('ab-chat-view', ChatView);
 customElements.define('ab-changes-view', ChangesView);
