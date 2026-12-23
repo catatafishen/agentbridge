@@ -19,6 +19,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -76,6 +77,10 @@ class WebAuthTest {
         assertEquals(303, response.statusCode());
         String setCookie = response.headers().firstValue("Set-Cookie").orElseThrow();
         return setCookie.substring(0, setCookie.indexOf(';'));
+    }
+
+    private String cookieName() {
+        return WebRequestGuard.sessionCookieName(server.getAddress().getPort());
     }
 
     @Test
@@ -151,8 +156,31 @@ class WebAuthTest {
 
     @Test
     void madeUpCookieIsRejected() throws Exception {
-        HttpResponse<String> response = send(get("/state").header("Cookie", "ab_session=forged"));
+        HttpResponse<String> response = send(get("/state").header("Cookie", cookieName() + "=forged"));
         assertEquals(401, response.statusCode());
+    }
+
+    @Test
+    void aSessionOfAnotherProjectOnTheSameHostIsNotUsed() throws Exception {
+        // Another project's server on another port; the browser sends its cookie here too.
+        WebAuth other = new WebAuth(new WebSessionStore(new InMemoryPersistence()), new WebPairingCodes(), () -> false);
+        HttpServer otherServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        otherServer.createContext("/pair", other::handlePair).getFilters().add(other.filter());
+        otherServer.start();
+        try {
+            URI pairOther = URI.create("http://127.0.0.1:" + otherServer.getAddress().getPort()
+                + "/pair?code=" + other.codes().issue());
+            String otherCookie = send(HttpRequest.newBuilder(pairOther).GET())
+                .headers().firstValue("Set-Cookie").orElseThrow();
+            String cookie = pair();
+
+            assertNotEquals(cookie.substring(0, cookie.indexOf('=')), otherCookie.substring(0, otherCookie.indexOf('=')));
+            HttpResponse<String> both = send(get("/").header("Cookie",
+                otherCookie.substring(0, otherCookie.indexOf(';')) + "; " + cookie));
+            assertEquals(200, both.statusCode());
+        } finally {
+            otherServer.stop(0);
+        }
     }
 
     @Test

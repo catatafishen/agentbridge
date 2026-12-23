@@ -14,7 +14,7 @@ import java.util.Set;
  */
 public final class WebRequestGuard {
 
-    public static final String SESSION_COOKIE = "ab_session";
+    private static final String SESSION_COOKIE_PREFIX = "ab_session_";
 
     /**
      * The {@code Referrer-Policy} for every page. Not {@code no-referrer}: under that policy the
@@ -99,14 +99,26 @@ public final class WebRequestGuard {
     }
 
     /**
-     * Builds the {@code Set-Cookie} value for a session token.
+     * The name of the session cookie for the server on {@code port}.
+     *
+     * <p>Browsers scope cookies by host, not by port. Each open project runs its own server on its
+     * own port, so with one shared name, pairing with one project overwrote the cookie of every
+     * other project on the same host.</p>
+     */
+    public static @NotNull String sessionCookieName(int port) {
+        if (port <= 0) throw new IllegalArgumentException("Not a listening port: " + port);
+        return SESSION_COOKIE_PREFIX + port;
+    }
+
+    /**
+     * Builds the {@code Set-Cookie} value for a session token of the server on {@code port}.
      *
      * <p>{@code SameSite=Lax} rather than {@code Strict}: the pairing link is opened from a QR
      * scanner, and a strict cookie would not be sent on the redirect that follows it.
      * State-changing requests are covered by {@link #isSameOrigin} instead.</p>
      */
-    public static @NotNull String sessionCookie(@NotNull String token, boolean secure, long maxAgeSeconds) {
-        return SESSION_COOKIE + "=" + token + "; Path=/; Max-Age=" + maxAgeSeconds
+    public static @NotNull String sessionCookie(int port, @NotNull String token, boolean secure, long maxAgeSeconds) {
+        return sessionCookieName(port) + "=" + token + "; Path=/; Max-Age=" + maxAgeSeconds
             + "; HttpOnly; SameSite=Lax" + (secure ? "; Secure" : "");
     }
 

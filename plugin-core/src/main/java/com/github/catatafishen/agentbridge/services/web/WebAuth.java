@@ -139,7 +139,7 @@ public final class WebAuth {
         String label = WebRequestGuard.deviceLabel(exchange.getRequestHeaders().getFirst("User-Agent"));
         String token = sessions.create(label);
         exchange.getResponseHeaders().add(HDR_SET_COOKIE, WebRequestGuard.sessionCookie(
-            token, secureTransport.getAsBoolean(), WebSessionStore.IDLE_EXPIRY.toSeconds()));
+            serverPort(exchange), token, secureTransport.getAsBoolean(), WebSessionStore.IDLE_EXPIRY.toSeconds()));
         // The new UI; the classic one stays reachable at "/" and is linked from the More view.
         redirect(exchange, WebAppRoutes.APP_PATH);
     }
@@ -157,14 +157,20 @@ public final class WebAuth {
             sessions.revoke(session.id());
         }
         exchange.getResponseHeaders().add(HDR_SET_COOKIE,
-            WebRequestGuard.sessionCookie("", secureTransport.getAsBoolean(), 0));
+            WebRequestGuard.sessionCookie(serverPort(exchange), "", secureTransport.getAsBoolean(), 0));
         exchange.sendResponseHeaders(204, -1);
         exchange.close();
     }
 
+    /** The port this server listens on, which names its session cookie. */
+    private static int serverPort(HttpExchange exchange) {
+        return exchange.getLocalAddress().getPort();
+    }
+
     private static @Nullable String sessionToken(HttpExchange exchange) {
+        String name = WebRequestGuard.sessionCookieName(serverPort(exchange));
         for (String header : exchange.getRequestHeaders().getOrDefault("Cookie", java.util.List.of())) {
-            String value = WebRequestGuard.cookieValue(header, WebRequestGuard.SESSION_COOKIE);
+            String value = WebRequestGuard.cookieValue(header, name);
             if (value != null) return value;
         }
         return null;
