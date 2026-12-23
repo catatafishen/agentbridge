@@ -30,13 +30,6 @@ function placeholderView(config: Placeholder): CustomElementConstructor {
     };
 }
 
-export const ChatView = placeholderView({
-    title: 'Chat',
-    summary: 'Follow the conversation with the agent, send and steer prompts, and answer its '
-        + 'permission requests and questions.',
-    classicHint: 'Prompts can be sent from the classic web UI.',
-});
-
 export const ChangesView = placeholderView({
     title: 'Changes',
     summary: 'Review the files the agent has edited: read each diff, then approve it or revert it '
