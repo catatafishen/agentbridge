@@ -1,14 +1,28 @@
 package com.github.catatafishen.agentbridge.services;
 
 import com.github.catatafishen.agentbridge.BuildInfo;
+import com.github.catatafishen.agentbridge.bridge.EntryData;
+import com.github.catatafishen.agentbridge.bridge.MessageFormatter;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
+import com.github.catatafishen.agentbridge.psi.review.AgentEditSession;
+import com.github.catatafishen.agentbridge.psi.review.EditApprovalDiffTabs;
+import com.github.catatafishen.agentbridge.psi.review.ReviewItem;
+import com.github.catatafishen.agentbridge.psi.review.ReviewSessionTopic;
+import com.github.catatafishen.agentbridge.services.web.IdeActivitySource;
+import com.github.catatafishen.agentbridge.services.web.PasswordSafeSessionPersistence;
+import com.github.catatafishen.agentbridge.services.web.WebActivityRoutes;
+import com.github.catatafishen.agentbridge.services.web.WebAppRoutes;
+import com.github.catatafishen.agentbridge.services.web.WebAuth;
+import com.github.catatafishen.agentbridge.services.web.WebChatFeed;
+import com.github.catatafishen.agentbridge.services.web.WebEventBus;
+import com.github.catatafishen.agentbridge.services.web.WebPairingCodes;
+import com.github.catatafishen.agentbridge.services.web.WebReviewRoutes;
+import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
 import com.github.catatafishen.agentbridge.session.db.ConversationService;
 import com.github.catatafishen.agentbridge.settings.ChatHistorySettings;
 import com.github.catatafishen.agentbridge.settings.ChatWebServerSettings;
 import com.github.catatafishen.agentbridge.ui.ChatTheme;
-import com.github.catatafishen.agentbridge.bridge.EntryData;
-import com.github.catatafishen.agentbridge.bridge.MessageFormatter;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -20,21 +34,10 @@ import com.intellij.ide.ui.laf.UIThemeLookAndFeelInfo;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.github.catatafishen.agentbridge.psi.review.EditApprovalDiffTabs;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
-import com.github.catatafishen.agentbridge.services.web.PasswordSafeSessionPersistence;
-import com.github.catatafishen.agentbridge.services.web.WebAppRoutes;
-import com.github.catatafishen.agentbridge.services.web.WebAuth;
-import com.github.catatafishen.agentbridge.services.web.WebChatFeed;
-import com.github.catatafishen.agentbridge.services.web.WebReviewRoutes;
-import com.github.catatafishen.agentbridge.psi.review.AgentEditSession;
-import com.github.catatafishen.agentbridge.psi.review.ReviewItem;
-import com.github.catatafishen.agentbridge.psi.review.ReviewSessionTopic;
-import com.github.catatafishen.agentbridge.services.web.WebEventBus;
-import com.github.catatafishen.agentbridge.services.web.WebPairingCodes;
-import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
@@ -47,6 +50,7 @@ import org.jetbrains.annotations.Nullable;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
+import javax.swing.event.ChangeListener;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -173,6 +177,7 @@ public final class ChatWebServer implements Disposable {
     private final WebAppRoutes webApp;
     private final WebChatFeed chatFeed;
     private final WebReviewRoutes reviewRoutes;
+    private final WebActivityRoutes activityRoutes;
 
     public ChatWebServer(@NotNull Project project) {
         this.project = project;
@@ -182,16 +187,18 @@ public final class ChatWebServer implements Disposable {
             new WebPairingCodes(),
             this::isHttps);
         WebEventBus events = new WebEventBus();
-        chatFeed = new WebChatFeed(
-            events,
-            this::isRunning,
-            (task, delayMillis) -> AppExecutorUtil.getAppScheduledExecutorService()
-                .schedule(task, delayMillis, TimeUnit.MILLISECONDS),
-            System::currentTimeMillis);
+        WebChatFeed.Scheduler scheduler = (task, delayMillis) -> AppExecutorUtil.getAppScheduledExecutorService()
+            .schedule(task, delayMillis, TimeUnit.MILLISECONDS);
+        chatFeed = new WebChatFeed(events, this::isRunning, scheduler, System::currentTimeMillis);
         webApp = new WebAppRoutes(webAuth, events, this::isRunning, this::buildWebState, chatFeed::snapshot);
         reviewRoutes = new WebReviewRoutes(events, this::isRunning, new SessionReview(project),
             task -> ApplicationManager.getApplication().invokeLater(task));
         project.getMessageBus().connect(this).subscribe(ReviewSessionTopic.TOPIC, reviewRoutes::publish);
+        activityRoutes = new WebActivityRoutes(events, this::isRunning, new IdeActivitySource(project), scheduler);
+        ChangeListener toolCallListener = e -> activityRoutes.toolCallsChanged();
+        LiveToolCallService toolCalls = LiveToolCallService.getInstance(project);
+        toolCalls.addChangeListener(toolCallListener);
+        Disposer.register(this, () -> toolCalls.removeChangeListener(toolCallListener));
     }
 
     /** {@link WebReviewRoutes.Review} over the project's {@link AgentEditSession}. */
@@ -547,6 +554,7 @@ public final class ChatWebServer implements Disposable {
     private void registerContexts(HttpServer server) {
         webApp.register((path, handler) -> route(server, path, handler));
         reviewRoutes.register((path, handler) -> route(server, path, handler));
+        activityRoutes.register((path, handler) -> route(server, path, handler));
         route(server, "/", this::handleRoot);
         route(server, "/chat.css", ex -> serveClasspath(ex, "/chat/chat.css", "text/css; charset=utf-8"));
         route(server, "/chat.bundle.js", ex -> serveClasspath(ex, "/chat/chat-components.js", JS_CONTENT_TYPE));

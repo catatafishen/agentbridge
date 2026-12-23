@@ -175,10 +175,10 @@ class WebReviewRoutesTest {
 
     @Test
     void aQueryParameterIsDecodedAndAMalformedOneMatchesNothing() {
-        assertEquals("a/b c", WebReviewRoutes.queryParameter("x=1&path=a%2Fb+c", "path"));
-        assertNull(WebReviewRoutes.queryParameter("path=%ZZ", "path"));
-        assertEquals("", WebReviewRoutes.queryParameter("path", "path"));
-        assertNull(WebReviewRoutes.queryParameter(null, "path"));
+        assertEquals("a/b c", WebHttp.queryParameter("x=1&path=a%2Fb+c", "path"));
+        assertNull(WebHttp.queryParameter("path=%ZZ", "path"));
+        assertEquals("", WebHttp.queryParameter("path", "path"));
+        assertNull(WebHttp.queryParameter((String) null, "path"));
     }
 
     private static final class FakeReview implements WebReviewRoutes.Review {
