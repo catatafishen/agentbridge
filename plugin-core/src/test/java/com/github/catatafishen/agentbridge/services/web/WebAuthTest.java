@@ -106,7 +106,7 @@ class WebAuthTest {
         String code = auth.codes().issue();
         HttpResponse<String> response = send(post("/pair", "code=" + WebPairingCodes.format(code)));
         assertEquals(303, response.statusCode());
-        assertEquals("/", response.headers().firstValue("Location").orElseThrow());
+        assertEquals("/app", response.headers().firstValue("Location").orElseThrow());
         assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("HttpOnly"));
     }
 
@@ -118,7 +118,7 @@ class WebAuthTest {
             .header("Origin", "null")
             .header("Sec-Fetch-Site", "same-origin"));
         assertEquals(303, response.statusCode());
-        assertEquals("/", response.headers().firstValue("Location").orElseThrow());
+        assertEquals("/app", response.headers().firstValue("Location").orElseThrow());
     }
 
     @Test
@@ -144,7 +144,7 @@ class WebAuthTest {
     @Test
     void pairingCodeCannotBeReused() throws Exception {
         String code = auth.codes().issue();
-        assertEquals("/", send(get("/pair?code=" + code)).headers().firstValue("Location").orElseThrow());
+        assertEquals("/app", send(get("/pair?code=" + code)).headers().firstValue("Location").orElseThrow());
         assertEquals("/pair?error=invalid",
             send(get("/pair?code=" + code)).headers().firstValue("Location").orElseThrow());
     }

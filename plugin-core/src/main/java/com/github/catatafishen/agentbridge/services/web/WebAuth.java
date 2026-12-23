@@ -140,7 +140,8 @@ public final class WebAuth {
         String token = sessions.create(label);
         exchange.getResponseHeaders().add(HDR_SET_COOKIE, WebRequestGuard.sessionCookie(
             token, secureTransport.getAsBoolean(), WebSessionStore.IDLE_EXPIRY.toSeconds()));
-        redirect(exchange, "/");
+        // The new UI; the classic one stays reachable at "/" and is linked from the More view.
+        redirect(exchange, WebAppRoutes.APP_PATH);
     }
 
     /**
