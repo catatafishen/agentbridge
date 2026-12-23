@@ -227,23 +227,28 @@ class PromptAttributionService(private val project: Project) : Disposable {
             } catch (e: Exception) {
                 log.warn("Could not restore attribution for $path", e)
             } finally {
-                val changed = pending.finish(restored) { model ->
-                    // Ours saw every change since the snapshot; a model another thread restored in
-                    // the meantime (ownershipFor) did not, so it is replaced.
-                    // Model first, then the pending entry: a change that no longer finds the entry
-                    // must already find the model. Skipped after reset(), which dropped the entry.
-                    if (pendingRestores[path] === pending) {
-                        if (model != null) models[path] = model
-                        pendingRestores.remove(path, pending)
-                    }
-                }
-                if (changed && models.containsKey(path)) {
-                    attributedPaths.add(path)
-                    markDirty(path)
-                }
-                if (restored != null || changed) fireChanged()
+                publishRestored(path, pending, restored)
             }
         }
+    }
+
+    /** Ends the deferred restore of [path]: publishes the model and marks it dirty if changes were replayed. */
+    private fun publishRestored(path: String, pending: DeferredOwnership, restored: LineOwnership?) {
+        val changed = pending.finish(restored) { model ->
+            // Ours saw every change since the snapshot; a model another thread restored in
+            // the meantime (ownershipFor) did not, so it is replaced.
+            // Model first, then the pending entry: a change that no longer finds the entry
+            // must already find the model. Skipped after reset(), which dropped the entry.
+            if (pendingRestores[path] === pending) {
+                if (model != null) models[path] = model
+                pendingRestores.remove(path, pending)
+            }
+        }
+        if (changed && models.containsKey(path)) {
+            attributedPaths.add(path)
+            markDirty(path)
+        }
+        if (restored != null || changed) fireChanged()
     }
 
     private fun markDirty(path: String) {
