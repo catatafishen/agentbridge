@@ -208,7 +208,11 @@ public final class CodeGraphIndexer {
             .classifyFileSourceRoot(idx, vf);
         if (rootType.isEmpty()) rootType = "sources";
 
-        store.deleteByFile(extraction.relativePath());
+        // A file with no stored hash has no rows to replace: a full rebuild clears the tables first,
+        // so skipping the delete there saves three statements and a commit per file.
+        if (existingHash != null) {
+            store.deleteByFile(extraction.relativePath());
+        }
         store.upsertNodes(extraction.nodes());
         store.insertEdges(extraction.edges());
         store.setFileIndex(
