@@ -722,4 +722,74 @@ class ToolCallTrackerTest {
     void isInFlight_unknownCallIsNotInFlight() {
         assertFalse(tracker.isInFlight("acp-unknown"));
     }
+
+    // ── Bound on MCP-only records (clients that use the MCP server without ACP) ──
+
+    private ToolCallRecord completedMcpOnlyCall(int n, String toolUseId) {
+        ToolCallRecord rec = tracker.mcpRegister("read_file", argsReadFile("/src/File" + n + ".java"), "read", toolUseId);
+        tracker.mcpComplete(rec.getRecordId(), "contents " + n, true);
+        return rec;
+    }
+
+    @Test
+    void mcpOnlyRecords_areBoundedForClientsThatNeverSendAcpEvents() {
+        ToolCallRecord first = completedMcpOnlyCall(0, null);
+        for (int i = 1; i <= ToolCallTracker.MAX_UNCORRELATED_MCP_RECORDS; i++) {
+            completedMcpOnlyCall(i, null);
+        }
+
+        assertEquals(ToolCallTracker.MAX_UNCORRELATED_MCP_RECORDS, tracker.liveCount());
+        assertNull(tracker.findByRecordId(first.getRecordId()), "the oldest completed record is flushed");
+        assertEquals(ToolCallRecord.State.EXTERNAL, first.getState());
+    }
+
+    @Test
+    void mcpOnlyRecords_upToTheBoundStayAvailableForALateAcpMatch() {
+        ToolCallRecord first = completedMcpOnlyCall(0, null);
+        for (int i = 1; i < ToolCallTracker.MAX_UNCORRELATED_MCP_RECORDS; i++) {
+            completedMcpOnlyCall(i, null);
+        }
+
+        ToolCallRecord correlated = tracker.acpRegister("acp-late", null, "read_file",
+            argsReadFile("/src/File0.java"), "read", ToolCallRecord.RoutingType.REGULAR, null);
+
+        assertSame(first, correlated);
+    }
+
+    @Test
+    void mcpOnlyRecords_stillRunningAreNeverFlushedByTheBound() {
+        ToolCallRecord running = tracker.mcpRegister("run_command", args("cmd", "long-running"), "shell", null);
+        for (int i = 0; i <= ToolCallTracker.MAX_UNCORRELATED_MCP_RECORDS; i++) {
+            completedMcpOnlyCall(i, null);
+        }
+
+        assertNotNull(tracker.findByRecordId(running.getRecordId()));
+    }
+
+    @Test
+    void mcpOnlyRecords_theNewestIsStillFoundRightAfterItCompletes() {
+        ToolCallRecord last = null;
+        for (int i = 0; i <= ToolCallTracker.MAX_UNCORRELATED_MCP_RECORDS + 5; i++) {
+            last = completedMcpOnlyCall(i, "tu-" + i);
+        }
+
+        assertNotNull(last);
+        assertEquals(last.getMcpResult(), tracker.getStoredResult(last.getRecordId()));
+        assertSame(last, tracker.findByToolUseId("tu-" + (ToolCallTracker.MAX_UNCORRELATED_MCP_RECORDS + 5)));
+        assertSame(last, tracker.findByMcpCall("read_file",
+            argsReadFile("/src/File" + (ToolCallTracker.MAX_UNCORRELATED_MCP_RECORDS + 5) + ".java")));
+    }
+
+    @Test
+    void flushedRecord_isNoLongerReachableByItsToolUseId() {
+        completedMcpOnlyCall(0, "tu-first");
+        for (int i = 1; i <= ToolCallTracker.MAX_UNCORRELATED_MCP_RECORDS; i++) {
+            completedMcpOnlyCall(i, null);
+        }
+
+        assertNull(tracker.findByToolUseId("tu-first"));
+        // A new call that reuses the id starts a fresh record instead of resolving to the flushed one.
+        ToolCallRecord reused = tracker.mcpRegister("read_file", argsReadFile("/src/Reused.java"), "read", "tu-first");
+        assertSame(reused, tracker.findByToolUseId("tu-first"));
+    }
 }
