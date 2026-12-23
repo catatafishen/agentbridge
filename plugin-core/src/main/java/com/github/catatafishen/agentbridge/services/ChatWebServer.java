@@ -28,6 +28,10 @@ import com.github.catatafishen.agentbridge.services.web.PasswordSafeSessionPersi
 import com.github.catatafishen.agentbridge.services.web.WebAppRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebAuth;
 import com.github.catatafishen.agentbridge.services.web.WebChatFeed;
+import com.github.catatafishen.agentbridge.services.web.WebReviewRoutes;
+import com.github.catatafishen.agentbridge.psi.review.AgentEditSession;
+import com.github.catatafishen.agentbridge.psi.review.ReviewItem;
+import com.github.catatafishen.agentbridge.psi.review.ReviewSessionTopic;
 import com.github.catatafishen.agentbridge.services.web.WebEventBus;
 import com.github.catatafishen.agentbridge.services.web.WebPairingCodes;
 import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
@@ -168,6 +172,7 @@ public final class ChatWebServer implements Disposable {
     private final WebAuth webAuth;
     private final WebAppRoutes webApp;
     private final WebChatFeed chatFeed;
+    private final WebReviewRoutes reviewRoutes;
 
     public ChatWebServer(@NotNull Project project) {
         this.project = project;
@@ -184,6 +189,52 @@ public final class ChatWebServer implements Disposable {
                 .schedule(task, delayMillis, TimeUnit.MILLISECONDS),
             System::currentTimeMillis);
         webApp = new WebAppRoutes(webAuth, events, this::isRunning, this::buildWebState, chatFeed::snapshot);
+        reviewRoutes = new WebReviewRoutes(events, this::isRunning, new SessionReview(project),
+            task -> ApplicationManager.getApplication().invokeLater(task));
+        project.getMessageBus().connect(this).subscribe(ReviewSessionTopic.TOPIC, reviewRoutes::publish);
+    }
+
+    /** {@link WebReviewRoutes.Review} over the project's {@link AgentEditSession}. */
+    private record SessionReview(@NotNull Project project) implements WebReviewRoutes.Review {
+        private AgentEditSession session() {
+            return AgentEditSession.getInstance(project);
+        }
+
+        @Override
+        public @NotNull List<ReviewItem> items() {
+            return session().getReviewItems();
+        }
+
+        @Override
+        public boolean gateActive() {
+            return session().isGateActive();
+        }
+
+        @Override
+        public @Nullable String currentContent(@NotNull String absolutePath) {
+            return session().currentContent(absolutePath);
+        }
+
+        @Override
+        public void approve(@NotNull String absolutePath) {
+            session().acceptFile(absolutePath);
+        }
+
+        @Override
+        public void unapprove(@NotNull String absolutePath) {
+            session().unapproveFile(absolutePath);
+        }
+
+        @Override
+        public void approveAll() {
+            session().acceptAll();
+        }
+
+        @Override
+        public void revert(@NotNull String absolutePath, @Nullable String reason,
+                           AgentEditSession.@NotNull RevertGateAction action) {
+            session().revertFile(absolutePath, reason, action);
+        }
     }
 
     /**
@@ -495,6 +546,7 @@ public final class ChatWebServer implements Disposable {
 
     private void registerContexts(HttpServer server) {
         webApp.register((path, handler) -> route(server, path, handler));
+        reviewRoutes.register((path, handler) -> route(server, path, handler));
         route(server, "/", this::handleRoot);
         route(server, "/chat.css", ex -> serveClasspath(ex, "/chat/chat.css", "text/css; charset=utf-8"));
         route(server, "/chat.bundle.js", ex -> serveClasspath(ex, "/chat/chat-components.js", JS_CONTENT_TYPE));
