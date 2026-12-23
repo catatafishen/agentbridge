@@ -60,6 +60,7 @@ final class ConversationSchema {
             if (currentVersion < 10) applyV10(stmt);
             if (currentVersion < 11) applyV11(stmt);
             if (currentVersion < 12) applyV12(stmt);
+            if (currentVersion < 13) applyV13(stmt);
 
             stmt.executeUpdate(
                 "INSERT INTO schema_version (version, applied_at) VALUES ("
@@ -536,6 +537,15 @@ final class ConversationSchema {
                 PRIMARY KEY (conversation_id, profile_id)
             )
             """);
+    }
+
+    /**
+     * V13: {@code idx_ge_file} on {@code graph_edges(source_file)}. Re-indexing one file deletes its edges
+     * by {@code source_file}, and the dependents/dependencies walks join on it; without the index each of
+     * those scanned the whole edge table.
+     */
+    private static void applyV13(@NotNull Statement stmt) throws SQLException {
+        stmt.execute("CREATE INDEX IF NOT EXISTS idx_ge_file ON graph_edges(source_file)");
     }
 
     /**

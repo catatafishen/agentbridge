@@ -86,6 +86,38 @@ class ConversationSchemaTest {
     }
 
     @Test
+    void deletingAFilesEdgesUsesAnIndexInsteadOfScanningTheTable() throws Exception {
+        ConversationSchema.createOrMigrate(conn);
+
+        assertTrue(edgeDeletePlan().contains("idx_ge_file"), "plan was: " + edgeDeletePlan());
+    }
+
+    @Test
+    void v13MigrationAddsTheEdgeFileIndexToAnExistingDatabase() throws Exception {
+        ConversationSchema.createOrMigrate(conn);
+        try (Statement stmt = conn.createStatement()) {
+            // Back to what a V12 database looks like.
+            stmt.execute("DROP INDEX idx_ge_file");
+            stmt.execute("DELETE FROM schema_version");
+            stmt.execute("INSERT INTO schema_version (version, applied_at) VALUES (12, '2026-01-01')");
+        }
+
+        ConversationSchema.createOrMigrate(conn);
+
+        assertTrue(edgeDeletePlan().contains("idx_ge_file"), "plan was: " + edgeDeletePlan());
+    }
+
+    private String edgeDeletePlan() throws SQLException {
+        StringBuilder plan = new StringBuilder();
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                 "EXPLAIN QUERY PLAN DELETE FROM graph_edges WHERE source_file = 'src/A.java'")) {
+            while (rs.next()) plan.append(rs.getString("detail")).append('\n');
+        }
+        return plan.toString();
+    }
+
+    @Test
     void enforcesForeignKeyOnDeleteCascade() throws Exception {
         ConversationSchema.createOrMigrate(conn);
         try (Statement stmt = conn.createStatement()) {
