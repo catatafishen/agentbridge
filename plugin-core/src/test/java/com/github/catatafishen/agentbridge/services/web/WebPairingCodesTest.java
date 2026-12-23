@@ -8,6 +8,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -63,6 +65,45 @@ class WebPairingCodesTest {
             assertFalse(codes.redeem("WRONGWRONG"));
         }
         assertFalse(codes.redeem(code), "the code must not survive a guessing run");
+    }
+
+    @Test
+    void usingTheCodeIsAnnouncedSoANewOneCanBeShown() {
+        AtomicInteger consumed = new AtomicInteger();
+        codes.onConsumed(consumed::incrementAndGet);
+        String code = codes.issue();
+        assertTrue(codes.redeem(code));
+        assertEquals(1, consumed.get());
+        assertFalse(codes.redeem(code));
+        assertEquals(1, consumed.get(), "a code that is already gone is not announced again");
+    }
+
+    @Test
+    void discardingTheCodeAfterTooManyGuessesIsAnnouncedOnce() {
+        AtomicInteger consumed = new AtomicInteger();
+        codes.onConsumed(consumed::incrementAndGet);
+        codes.issue();
+        for (int i = 0; i < WebPairingCodes.MAX_FAILED_ATTEMPTS - 1; i++) codes.redeem("WRONGWRONG");
+        assertEquals(0, consumed.get(), "a wrong guess leaves the code usable");
+        codes.redeem("WRONGWRONG");
+        assertEquals(1, consumed.get());
+    }
+
+    @Test
+    void aRemovedListenerIsNotCalled() {
+        AtomicInteger consumed = new AtomicInteger();
+        codes.onConsumed(consumed::incrementAndGet).run();
+        assertTrue(codes.redeem(codes.issue()));
+        assertEquals(0, consumed.get());
+    }
+
+    @Test
+    void theListenerCanIssueTheNextCode() {
+        // The lock is released before listeners run, so issuing from one does not deadlock.
+        AtomicReference<String> next = new AtomicReference<>();
+        codes.onConsumed(() -> next.set(codes.issue()));
+        assertTrue(codes.redeem(codes.issue()));
+        assertEquals(next.get(), codes.current());
     }
 
     @Test
