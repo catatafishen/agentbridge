@@ -1,4 +1,4 @@
-import {decodeBase64, hideRedundantTimestamp} from './helpers';
+import {decodeBase64, formatTokens, hideRedundantTimestamp} from './helpers';
 import {renderBatchFragment} from './BatchRenderer';
 import type {TurnContext} from './types';
 
@@ -26,13 +26,6 @@ function _formatDuration(ms: number): string {
     const hr = Math.floor(min / 60);
     const remMin = min % 60;
     return remMin > 0 ? hr + 'h ' + remMin + 'm' : hr + 'h';
-}
-
-/** Format token count: "1.2k", "245", "12.3k" */
-function _formatTokens(n: number): string {
-    if (n < 1000) return String(n);
-    if (n < 10000) return (n / 1000).toFixed(1) + 'k';
-    return Math.round(n / 1000) + 'k';
 }
 
 /** Build inline diff stats: +N -N spans, or null if both are zero. */
@@ -82,7 +75,7 @@ function _buildTurnSummaryBar(stats: {
     if (diffEl) parts.push(diffEl);
 
     if (stats.inputTokens > 0 || stats.outputTokens > 0) {
-        parts.push(_formatTokens(stats.inputTokens) + '/' + _formatTokens(stats.outputTokens) + ' tok');
+        parts.push(formatTokens(stats.inputTokens) + '/' + formatTokens(stats.outputTokens) + ' tok');
     }
 
     if (stats.tools > 0) {

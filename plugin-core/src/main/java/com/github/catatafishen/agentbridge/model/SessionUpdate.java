@@ -328,8 +328,9 @@ public sealed interface SessionUpdate
     }
 
     /**
-     * Token usage of a finished turn. {@code inputTokens}/{@code outputTokens} are billing totals summed over every
-     * request of the turn. {@code contextUsed} is different: how much of the context window the conversation fills
+     * Token usage of a finished turn. {@code inputTokens}/{@code outputTokens} are summed over every request of the
+     * turn, as the agent reports them; Claude's input includes the cached part of each prompt, and its counts leave
+     * out sub-agents. {@code contextUsed} is different: how much of the context window the conversation fills
      * after the turn (the last request's prompt plus its answer), and {@code contextSize} is the model's window.
      * Both are null when the agent cannot tell.
      */

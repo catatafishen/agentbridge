@@ -1082,7 +1082,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
     private static final String BLOCK_TYPE_THINKING = "thinking";
     private static final String FIELD_TOTAL_COST_USD = "total_cost_usd";
     private static final String FIELD_USAGE = "usage";
-    private static final String FIELD_INPUT_TOKENS = "input_tokens";
+    /** The API counts a prompt's uncached, cache-written and cache-read tokens apart; the prompt is their sum. */
+    private static final List<String> INPUT_TOKEN_FIELDS = List.of(
+        "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens");
     private static final String FIELD_OUTPUT_TOKENS = "output_tokens";
 
     /**
@@ -1124,9 +1126,9 @@ public final class ClaudeClient extends AbstractClaudeClient {
     }
 
     /**
-     * Emits a {@code result} event's token counts ({@code usage}, this run only), the turn's cost (the change in
-     * {@code total_cost_usd}, the CLI session's running total) and the context after the turn, when known. With a
-     * null {@code onUpdate} the total is only recorded.
+     * Emits a {@code result} event's token counts ({@code usage}: this run only, without its sub-agents), the turn's
+     * cost (the change in {@code total_cost_usd}, the CLI session's running total, sub-agents included) and the
+     * context after the turn, when known. With a null {@code onUpdate} the total is only recorded.
      */
     private void emitUsageStats(@NotNull JsonObject resultEvent, @Nullable String cliSessionId,
                                 @Nullable String resumedFrom, @Nullable ClaudeContextGauge.Reading context,
@@ -1134,7 +1136,7 @@ public final class ClaudeClient extends AbstractClaudeClient {
         if (!resultEvent.has(FIELD_USAGE) && !resultEvent.has(FIELD_TOTAL_COST_USD) && context == null) return;
         JsonObject usage = resultEvent.has(FIELD_USAGE) && resultEvent.get(FIELD_USAGE).isJsonObject()
             ? resultEvent.getAsJsonObject(FIELD_USAGE) : null;
-        int inputTokens = usage != null ? safeGetInt(usage, FIELD_INPUT_TOKENS) : 0;
+        int inputTokens = usage != null ? inputTokens(usage) : 0;
         int outputTokens = usage != null ? safeGetInt(usage, FIELD_OUTPUT_TOKENS) : 0;
         double costUsd = resultEvent.has(FIELD_TOTAL_COST_USD)
             ? turnCostUsd(safeGetDouble(resultEvent, FIELD_TOTAL_COST_USD), cliSessionId, resumedFrom)
@@ -1142,6 +1144,10 @@ public final class ClaudeClient extends AbstractClaudeClient {
         if (onUpdate == null || (inputTokens == 0 && outputTokens == 0 && costUsd == 0.0 && context == null)) return;
         onUpdate.accept(new SessionUpdate.TurnUsage(inputTokens, outputTokens, costUsd,
             context != null ? context.used() : null, context != null ? context.size() : null));
+    }
+
+    private static int inputTokens(@NotNull JsonObject usage) {
+        return INPUT_TOKEN_FIELDS.stream().mapToInt(field -> safeGetInt(usage, field)).sum();
     }
 
     private double turnCostUsd(double sessionTotal, @Nullable String cliSessionId, @Nullable String resumedFrom) {

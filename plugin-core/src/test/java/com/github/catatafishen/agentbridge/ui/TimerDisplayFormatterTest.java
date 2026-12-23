@@ -178,6 +178,11 @@ class TimerDisplayFormatterTest {
         assertFalse(TimerDisplayFormatter.INSTANCE.hasDisplayableUsage(false, -0.01, 0, 0));
     }
 
+    @Test
+    void formatTurnTokens_shortensEachCountOnItsOwn() {
+        assertEquals("79.5k↑ 249↓", TimerDisplayFormatter.INSTANCE.formatTurnTokens(79_535, 249));
+    }
+
     // ── formatTokenCount ────────────────────────────────────────────────
 
     @Test
@@ -198,6 +203,12 @@ class TimerDisplayFormatterTest {
     @Test
     void formatTokenCount_fractionalK() {
         assertEquals("1.2k", TimerDisplayFormatter.INSTANCE.formatTokenCount(1234));
+    }
+
+    @Test
+    void formatTokenCount_justBelow1M() {
+        assertEquals("999.9k", TimerDisplayFormatter.INSTANCE.formatTokenCount(999_949));
+        assertEquals("1.0M", TimerDisplayFormatter.INSTANCE.formatTokenCount(999_950));
     }
 
     @Test

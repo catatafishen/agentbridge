@@ -47,7 +47,7 @@ class PromptsPanelFormatTest {
         @DisplayName("stats with tokens")
         void tokens() {
             var s = stats(0, 1000, 2000, 0, "");
-            assertEquals("1000↑ 2000↓", PromptsPanel.formatStats(s, ""));
+            assertEquals("1.0k↑ 2.0k↓", PromptsPanel.formatStats(s, ""));
         }
 
         @Test

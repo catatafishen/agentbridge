@@ -154,6 +154,18 @@ class ClaudeClientStreamTest {
         }
 
         @Test
+        void inputTokensIncludeTheCachedPartOfThePrompt() throws Exception {
+            client = createClient("""
+                {"type":"result","subtype":"success","session_id":"cli-cache","usage":{"input_tokens":4,"cache_creation_input_tokens":1877,"cache_read_input_tokens":77654,"output_tokens":249}}
+                """);
+            client.sendPrompt(new PromptRequest(
+                client.createSession(null), List.of(new ContentBlock.Text("hi")), null, null), onUpdate);
+
+            assertEquals(List.of(new SessionUpdate.TurnUsage(79_535, 249, 0.0)),
+                updates.stream().filter(SessionUpdate.TurnUsage.class::isInstance).toList());
+        }
+
+        @Test
         void eachTurnCostsTheDifferenceFromTheCliSessionsPreviousTotal() throws Exception {
             String[] runs = {
                 """
