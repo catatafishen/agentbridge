@@ -25,14 +25,21 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * rather than maintaining their own parallel tracking maps.
  *
  * <p><b>Not turn-scoped.</b> Records stay live until explicitly completed or flushed.
- * MCP calls from non-ACP clients remain live indefinitely until ACP ordering proves
- * they will never be correlated (see flush logic in {@link #acpComplete}).
+ * MCP calls from non-ACP clients remain live until ACP ordering proves they will never
+ * be correlated (see flush logic in {@link #acpComplete}), or until
+ * {@link #MAX_UNCORRELATED_MCP_RECORDS} newer ones have completed.
  */
 @Service(Service.Level.PROJECT)
 public final class ToolCallTracker {
 
     private static final Logger LOG = Logger.getInstance(ToolCallTracker.class);
     private static final String LISTENER_ERROR_MSG = "Listener error";
+
+    /**
+     * Completed MCP-only records kept for a late ACP match; see
+     * {@link #flushExcessUncorrelatedMcpRecords()}.
+     */
+    static final int MAX_UNCORRELATED_MCP_RECORDS = 200;
 
     /**
      * Listeners receive typed events about tool call lifecycle changes.
@@ -287,6 +294,7 @@ public final class ToolCallTracker {
         callRecord.setState(success ? ToolCallRecord.State.COMPLETED : ToolCallRecord.State.FAILED);
         LOG.debug("ToolCallTracker: mcpComplete " + recordId + " success=" + success + " resultLen=" + result.length());
         fireOnMcpCompleted(callRecord);
+        flushExcessUncorrelatedMcpRecords();
     }
 
     public synchronized void acpComplete(@NotNull String acpClientId, boolean success) {
@@ -364,10 +372,8 @@ public final class ToolCallTracker {
      */
     public synchronized @Nullable ToolCallRecord findByMcpCall(@NotNull String toolName, @NotNull JsonObject args) {
         String hash = ToolCallHasher.computeBaseHash(args);
-        // Search newest first (reverse order)
-        List<ToolCallRecord> values = new ArrayList<>(liveRecords.values());
-        for (int i = values.size() - 1; i >= 0; i--) {
-            ToolCallRecord r = values.get(i);
+        // Search newest first (reverse order); a view, not a copy of the live set.
+        for (ToolCallRecord r : liveRecords.sequencedValues().reversed()) {
             if (toolName.equals(r.getMcpToolName()) && hash.equals(r.getArgsHash())) {
                 return r;
             }
@@ -459,13 +465,43 @@ public final class ToolCallTracker {
             // Stop when we reach the just-correlated record — everything after is newer.
             if (r.getRecordId().equals(correlatedRecordId)) break;
 
-            // MCP-only: has MCP data but no ACP client ID, and MCP execution is done.
-            // Records still executing might still receive an ACP match from a later stream event.
-            if (r.getMcpToolName() != null && r.getAcpClientId() == null && r.getMcpResult() != null) {
-                toFlush.add(r);
-            }
+            if (isCompletedMcpOnly(r)) toFlush.add(r);
         }
-        for (ToolCallRecord r : toFlush) {
+        flushAsExternal(toFlush);
+    }
+
+    /**
+     * Keeps at most {@link #MAX_UNCORRELATED_MCP_RECORDS} completed MCP-only records, flushing the
+     * oldest beyond that.
+     *
+     * <p>Everything else that removes a record is driven by ACP: completion, correlation ordering,
+     * the agent stopping. A client that uses the MCP server without ACP (an external CLI pointed at
+     * the HTTP endpoint) triggers none of it, so without this bound every call it ever made, with
+     * its arguments and full result, stayed in memory for the life of the project, and each new
+     * call scanned all of them while holding this tracker's lock.
+     *
+     * <p>A record this far back is not waiting for an ACP match any more: ACP reports a call within
+     * the same turn, not hundreds of completed calls later.
+     */
+    private void flushExcessUncorrelatedMcpRecords() {
+        List<ToolCallRecord> completedMcpOnly = new ArrayList<>();
+        for (ToolCallRecord r : liveRecords.values()) {
+            if (isCompletedMcpOnly(r)) completedMcpOnly.add(r);
+        }
+        int excess = completedMcpOnly.size() - MAX_UNCORRELATED_MCP_RECORDS;
+        if (excess > 0) flushAsExternal(completedMcpOnly.subList(0, excess)); // insertion order: oldest first
+    }
+
+    /**
+     * MCP-only: has MCP data but no ACP client ID, and MCP execution is done.
+     * Records still executing might still receive an ACP match from a later stream event.
+     */
+    private static boolean isCompletedMcpOnly(@NotNull ToolCallRecord r) {
+        return r.getMcpToolName() != null && r.getAcpClientId() == null && r.getMcpResult() != null;
+    }
+
+    private void flushAsExternal(@NotNull List<ToolCallRecord> records) {
+        for (ToolCallRecord r : records) {
             r.setState(ToolCallRecord.State.EXTERNAL);
             flush(r);
             LOG.debug("ToolCallTracker: flushed uncorrelated MCP record " + r.getRecordId() + " (tool=" + r.getMcpToolName() + ")");
@@ -473,11 +509,14 @@ public final class ToolCallTracker {
     }
 
     private void flush(@NotNull ToolCallRecord callRecord) {
-        liveRecords.remove(callRecord.getRecordId());
+        String recordId = callRecord.getRecordId();
+        liveRecords.remove(recordId);
         if (callRecord.getAcpClientId() != null) {
             acpIdToRecordId.remove(callRecord.getAcpClientId());
         }
-        // Don't remove from toolUseIdToRecordId — it's harmless and avoids iteration
+        // Without this the map kept an entry for every call a toolUseId-sending client ever made.
+        // It only ever holds ids of live records now, so the scan is as short as the live set.
+        toolUseIdToRecordId.values().removeIf(recordId::equals);
         fireOnFlushed(callRecord);
     }
 
