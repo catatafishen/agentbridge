@@ -9,7 +9,9 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Issues and redeems the one-time code that pairs a browser with the web UI.
@@ -32,6 +34,8 @@ public final class WebPairingCodes {
 
     private final Clock clock;
     private final SecureRandom random;
+
+    private final List<Runnable> consumedListeners = new CopyOnWriteArrayList<>();
 
     private @Nullable String code;
     private @Nullable Instant expiresAt;
@@ -68,23 +72,49 @@ public final class WebPairingCodes {
     }
 
     /**
+     * Calls {@code listener} each time the outstanding code is used up before it expires: redeemed,
+     * or discarded after too many wrong guesses. Whoever shows the code then shows a new one.
+     * Expiry is not announced; check {@link #current()}.
+     *
+     * <p>The listener runs on the thread that redeemed the code, outside this object's lock.</p>
+     *
+     * @return removes the listener
+     */
+    public @NotNull Runnable onConsumed(@NotNull Runnable listener) {
+        consumedListeners.add(listener);
+        return () -> consumedListeners.remove(listener);
+    }
+
+    /**
      * Consumes the outstanding code when {@code candidate} matches it.
      *
      * @return {@code true} if the candidate was the valid code; the code cannot be used again
      */
-    public synchronized boolean redeem(@Nullable String candidate) {
+    public boolean redeem(@Nullable String candidate) {
+        RedeemResult result = tryRedeem(candidate);
+        if (result.consumed()) {
+            for (Runnable listener : consumedListeners) listener.run();
+        }
+        return result.matched();
+    }
+
+    private record RedeemResult(boolean matched, boolean consumed) {
+    }
+
+    private synchronized RedeemResult tryRedeem(@Nullable String candidate) {
         String expected = current();
-        if (expected == null || candidate == null) return false;
+        if (expected == null || candidate == null) return new RedeemResult(false, false);
         boolean matches = MessageDigest.isEqual(
             expected.getBytes(StandardCharsets.US_ASCII),
             normalize(candidate).getBytes(StandardCharsets.US_ASCII));
         if (matches) {
             discard();
-            return true;
+            return new RedeemResult(true, true);
         }
         failedAttempts++;
-        if (failedAttempts >= MAX_FAILED_ATTEMPTS) discard();
-        return false;
+        if (failedAttempts < MAX_FAILED_ATTEMPTS) return new RedeemResult(false, false);
+        discard();
+        return new RedeemResult(false, true);
     }
 
     /**

@@ -43,6 +43,8 @@ class ChatWebServerConfigurable(private val project: Project) :
         }
     }
     private val devicesLabel = JBLabel("…")
+    private var removeConsumedListener: Runnable? = null
+    private var expiryTimer: Timer? = null
     private var startStopButton: JButton? = null
     private val copyUrlButton = JButton("Copy URL").also { btn ->
         btn.addActionListener {
@@ -93,9 +95,10 @@ class ChatWebServerConfigurable(private val project: Project) :
             cell(copyCodeButton)
             button("New Code") { issuePairingCode() }
         }.rowComment(
-            "A device must be paired before it can use the web UI. Scan the first QR code with the device, " +
-                "or open the URL there and type the code. A code works once and expires after " +
-                "${WebPairingCodes.TTL.toMinutes()} minutes."
+            "A device must be paired before it can use the web UI. Scan the first QR code with the device " +
+                "to pair it, or open the URL there and type the code. A code works once and expires after " +
+                "${WebPairingCodes.TTL.toMinutes()} minutes; a new code and QR code appear here as soon as " +
+                "it is used or expires."
         )
         row {
             cell(appQrRow)
@@ -106,6 +109,36 @@ class ChatWebServerConfigurable(private val project: Project) :
             button("Revoke All") { revokeAllDevices() }
         }
         onReset { updateUrlAndQr(); refreshDevices(); startStopButton?.text = getStartStopLabel() }
+        watchPairingCode()
+    }
+
+    /**
+     * Shows a new code and QR as soon as the current one is used or expires, so the QR on screen
+     * always pairs. A device paired by it also shows up in the device list at once.
+     */
+    private fun watchPairingCode() {
+        stopWatchingPairingCode()
+        val codes = ChatWebServer.getInstance(project).webAuth.codes()
+        // The settings dialog is modal: an update queued without ModalityState.any() would wait for it to close.
+        removeConsumedListener = codes.onConsumed {
+            ApplicationManager.getApplication().invokeLater({ updateUrlAndQr(); refreshDevices() }, ModalityState.any())
+        }
+        // Expiry is not announced, so look once a second; this is cheap and runs only while the page is open.
+        expiryTimer = Timer(EXPIRY_CHECK_MS) {
+            if (ChatWebServer.getInstance(project).isRunning && (codes.current() == null)) updateUrlAndQr()
+        }.apply { start() }
+    }
+
+    private fun stopWatchingPairingCode() {
+        removeConsumedListener?.run()
+        removeConsumedListener = null
+        expiryTimer?.stop()
+        expiryTimer = null
+    }
+
+    override fun disposeUIResources() {
+        stopWatchingPairingCode()
+        super<BoundConfigurable>.disposeUIResources()
     }
 
     private fun issuePairingCode() {
@@ -225,5 +258,6 @@ class ChatWebServerConfigurable(private val project: Project) :
     private companion object {
         /** Shown in place of the code while the server is not running. */
         const val NO_CODE = "–"
+        const val EXPIRY_CHECK_MS = 1000
     }
 }
