@@ -37,7 +37,7 @@ function send(res, status, contentType, body) {
         'Content-Type': contentType,
         'Cache-Control': 'no-cache',
         'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'no-referrer',
+        'Referrer-Policy': 'same-origin',
     };
     if (contentType === HTML) headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY;
     res.writeHead(status, headers);

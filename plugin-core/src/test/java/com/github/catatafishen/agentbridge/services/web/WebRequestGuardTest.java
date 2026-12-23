@@ -48,29 +48,46 @@ class WebRequestGuardTest {
         "https://EXAMPLE.test:9642, example.test:9642",
     })
     void requestFromTheSamePageIsAllowed(String origin, String host) {
-        assertTrue(WebRequestGuard.isSameOrigin(origin, host));
+        assertTrue(WebRequestGuard.isSameOrigin(origin, host, null));
     }
 
     @ParameterizedTest
     @CsvSource({
         "https://evil.example, 192.168.1.5:9642",
         "https://192.168.1.5:9999, 192.168.1.5:9642",
-        "null, 192.168.1.5:9642",
         "not a url, 192.168.1.5:9642",
     })
     void requestFromAnotherSiteIsRefused(String origin, String host) {
-        assertFalse(WebRequestGuard.isSameOrigin(origin, host));
+        assertFalse(WebRequestGuard.isSameOrigin(origin, host, null));
+    }
+
+    @Test
+    void aMismatchedOriginIsRefusedEvenWhenTheRequestClaimsToBeSameOrigin() {
+        assertFalse(WebRequestGuard.isSameOrigin("https://evil.example", "192.168.1.5:9642", "same-origin"));
+    }
+
+    @Test
+    void aWithheldOriginIsAllowedWhenTheBrowserMarksTheRequestSameOrigin() {
+        // A page served with Referrer-Policy: no-referrer posts with Origin: null.
+        assertTrue(WebRequestGuard.isSameOrigin("null", "192.168.1.5:9642", "same-origin"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"cross-site", "same-site", "none", "NULL"}, nullValues = "NULL")
+    void aWithheldOriginIsRefusedUnlessTheBrowserMarksTheRequestSameOrigin(String secFetchSite) {
+        // A sandboxed frame on another site also posts with Origin: null.
+        assertFalse(WebRequestGuard.isSameOrigin("null", "192.168.1.5:9642", secFetchSite));
     }
 
     @Test
     void requestWithoutAnOriginHeaderIsLeftToTheSessionCheck() {
-        assertTrue(WebRequestGuard.isSameOrigin(null, "192.168.1.5:9642"));
-        assertTrue(WebRequestGuard.isSameOrigin("", "192.168.1.5:9642"));
+        assertTrue(WebRequestGuard.isSameOrigin(null, "192.168.1.5:9642", null));
+        assertTrue(WebRequestGuard.isSameOrigin("", "192.168.1.5:9642", null));
     }
 
     @Test
     void originWithoutAHostHeaderToCompareAgainstIsRefused() {
-        assertFalse(WebRequestGuard.isSameOrigin("https://192.168.1.5:9642", null));
+        assertFalse(WebRequestGuard.isSameOrigin("https://192.168.1.5:9642", null, null));
     }
 
     @Test
