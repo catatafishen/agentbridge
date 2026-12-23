@@ -17,6 +17,21 @@ public final class WebRequestGuard {
     public static final String SESSION_COOKIE = "ab_session";
 
     /**
+     * The {@code Referrer-Policy} for every page. Not {@code no-referrer}: under that policy the
+     * browser sends {@code Origin: null} on the page's own POSTs, and {@link #isSameOrigin} can no
+     * longer tell them from another site's. {@code same-origin} still sends nothing to other sites.
+     */
+    public static final String REFERRER_POLICY = "same-origin";
+
+    /** The value of {@code Origin} when the browser withholds it. */
+    private static final String OPAQUE_ORIGIN = "null";
+    /**
+     * The {@code Sec-Fetch-Site} value for a request from this server's own pages. The same
+     * string as {@link #REFERRER_POLICY}, but a different header with its own meaning.
+     */
+    private static final String FETCH_SITE_SAME_ORIGIN = "same-origin";
+
+    /**
      * Everything a browser needs before it is paired: the pairing page and its assets, the
      * certificate download, and the files a browser fetches without credentials (the PWA manifest
      * and icons). None of them expose project data.
@@ -53,9 +68,16 @@ public final class WebRequestGuard {
      * <p>Browsers attach {@code Origin} to every cross-site POST, so a mismatch means another
      * site is driving the request. A missing header is accepted: same-origin navigations in some
      * browsers and non-browser clients omit it, and those still need the session cookie.</p>
+     *
+     * <p>{@code Origin: null} is what a browser sends when it withholds the origin: from a page
+     * whose referrer policy is {@code no-referrer} (a page loaded before {@link #REFERRER_POLICY}
+     * changed), but also from a sandboxed frame on another site. It is accepted only when the
+     * browser itself marks the request {@code Sec-Fetch-Site: same-origin}, which no page can set.</p>
      */
-    public static boolean isSameOrigin(@Nullable String originHeader, @Nullable String hostHeader) {
+    public static boolean isSameOrigin(@Nullable String originHeader, @Nullable String hostHeader,
+                                       @Nullable String secFetchSite) {
         if (originHeader == null || originHeader.isEmpty()) return true;
+        if (OPAQUE_ORIGIN.equals(originHeader)) return FETCH_SITE_SAME_ORIGIN.equals(secFetchSite);
         if (hostHeader == null || hostHeader.isEmpty()) return false;
         try {
             URI origin = new URI(originHeader);

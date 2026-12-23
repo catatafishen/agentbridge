@@ -111,6 +111,27 @@ class WebAuthTest {
     }
 
     @Test
+    void typedCodePairsTheDeviceWhenTheBrowserWithholdsTheOrigin() throws Exception {
+        // What the pairing form sent while the page was served with Referrer-Policy: no-referrer.
+        String code = auth.codes().issue();
+        HttpResponse<String> response = send(post("/pair", "code=" + code)
+            .header("Origin", "null")
+            .header("Sec-Fetch-Site", "same-origin"));
+        assertEquals(303, response.statusCode());
+        assertEquals("/", response.headers().firstValue("Location").orElseThrow());
+    }
+
+    @Test
+    void postWithAWithheldOriginFromAnotherSiteIsRefused() throws Exception {
+        String cookie = pair();
+        HttpResponse<String> response = send(post("/prompt", "{}")
+            .header("Cookie", cookie)
+            .header("Origin", "null")
+            .header("Sec-Fetch-Site", "cross-site"));
+        assertEquals(403, response.statusCode());
+    }
+
+    @Test
     void wrongCodeDoesNotPair() throws Exception {
         auth.codes().issue();
         HttpResponse<String> response = send(get("/pair?code=WRONGWRONG"));

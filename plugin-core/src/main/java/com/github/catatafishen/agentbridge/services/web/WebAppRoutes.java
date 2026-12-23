@@ -170,7 +170,7 @@ public final class WebAppRoutes {
         exchange.getResponseHeaders().set(HDR_CONTENT_TYPE, contentType);
         exchange.getResponseHeaders().set(HDR_CACHE_CONTROL, NO_CACHE);
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-        exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+        exchange.getResponseHeaders().set("Referrer-Policy", WebRequestGuard.REFERRER_POLICY);
         if (HTML.equals(contentType)) {
             exchange.getResponseHeaders().set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
         }

@@ -88,7 +88,8 @@ public final class WebAuth {
         Headers request = exchange.getRequestHeaders();
         String method = exchange.getRequestMethod();
         if (!SAFE_METHODS.contains(method)
-            && !WebRequestGuard.isSameOrigin(request.getFirst("Origin"), request.getFirst("Host"))) {
+            && !WebRequestGuard.isSameOrigin(
+            request.getFirst("Origin"), request.getFirst("Host"), request.getFirst("Sec-Fetch-Site"))) {
             sendJson(exchange, 403, FORBIDDEN_JSON);
             return false;
         }
@@ -199,7 +200,7 @@ public final class WebAuth {
         exchange.getResponseHeaders().set(HDR_CACHE_CONTROL, NO_STORE);
         exchange.getResponseHeaders().set("Content-Security-Policy", WebAppRoutes.CONTENT_SECURITY_POLICY);
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-        exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+        exchange.getResponseHeaders().set("Referrer-Policy", WebRequestGuard.REFERRER_POLICY);
         exchange.sendResponseHeaders(200, html.length);
         exchange.getResponseBody().write(html);
         exchange.close();
