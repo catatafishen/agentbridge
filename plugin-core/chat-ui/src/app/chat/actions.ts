@@ -3,6 +3,8 @@
  * its effect arrives through the event stream like every other change.
  */
 
+import {HttpError} from '../http';
+
 export type PermissionChoice = 'deny' | 'once' | 'session' | 'always';
 
 export type Post = (url: string, body: unknown) => Promise<void>;
@@ -23,7 +25,7 @@ export async function postJson(
         onUnauthorized();
         throw new Error('This device is no longer paired');
     }
-    if (!response.ok) throw new Error(`${url} failed: HTTP ${response.status}`);
+    if (!response.ok) throw await HttpError.of(url, response);
 }
 
 export interface MessageContext {
@@ -51,8 +53,14 @@ export class ChatActions {
     constructor(private readonly post: Post = postJson) {
     }
 
-    sendMessage(text: string, context: MessageContext): Promise<void> {
-        return this.post(messageEndpoint(context), {text});
+    /**
+     * Sends typed text where {@link messageEndpoint} says. Attachments, by upload id, go only with
+     * a new prompt: steering a turn or answering a question takes text alone.
+     */
+    sendMessage(text: string, context: MessageContext, attachments: readonly string[] = []): Promise<void> {
+        const endpoint = messageEndpoint(context);
+        if (endpoint === '/prompt' && attachments.length > 0) return this.post(endpoint, {text, attachments});
+        return this.post(endpoint, {text});
     }
 
     stop(): Promise<void> {

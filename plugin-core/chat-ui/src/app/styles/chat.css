@@ -407,6 +407,64 @@ ab-chat-view {
     field-sizing: content;
 }
 
+.composer .attach-button {
+    padding: 0 var(--space-2);
+}
+
+/* The files picked for the next prompt, on their own row above the box. */
+.attachment-list {
+    display: flex;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.attachment-list[hidden] {
+    display: none;
+}
+
+.attachment {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: 100%;
+    padding-inline-start: var(--space-3);
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    font-size: var(--text-sm);
+}
+
+.attachment[data-state="failed"] {
+    border-color: var(--danger);
+}
+
+.attachment-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.attachment-status {
+    flex-shrink: 0;
+    color: var(--text-muted);
+}
+
+.attachment-remove {
+    min-width: var(--target);
+    min-height: var(--target);
+    padding: 0;
+    color: var(--text-muted);
+    font-size: var(--text-lg);
+    background: none;
+    border: 0;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+}
+
 .composer .form-error {
     flex-basis: 100%;
 }

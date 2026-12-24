@@ -106,6 +106,15 @@ export function createFixtureServer(options = {}) {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].chat));
             } else if (url.pathname === '/api/v1/chat/commands' && req.method === 'GET') {
                 send(res, 200, JSON_TYPE, JSON.stringify({commands: SLASH_COMMANDS}));
+            } else if (url.pathname === '/api/v1/chat/attachments' && req.method === 'POST') {
+                // Kept nowhere: the upload is drained and answered as WebPromptRoutes.java would.
+                req.resume();
+                const name = url.searchParams.get('name') ?? 'pasted';
+                send(res, 201, JSON_TYPE, JSON.stringify({
+                    id: `upload-${Date.now()}`,
+                    name,
+                    image: /\.(png|jpe?g|gif|webp)$/i.test(name)
+                }));
             } else if (url.pathname === '/api/v1/review' && req.method === 'GET') {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].review));
             } else if (url.pathname === '/api/v1/review/diff' && req.method === 'GET') {

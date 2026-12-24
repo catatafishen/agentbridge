@@ -1,5 +1,8 @@
 import {el} from '../dom';
-import {type ChatActions, type MessageContext, sendLabel} from './actions';
+import {HttpError} from '../http';
+import {type ChatActions, type MessageContext, messageEndpoint, sendLabel} from './actions';
+import {AttachmentApi} from './attachments';
+import {AttachmentTray, type Uploader} from './AttachmentTray';
 import {CommandApi} from './commands';
 import {type CommandSource, SlashCompletion} from './SlashCompletion';
 
@@ -13,9 +16,18 @@ export function canQueue(context: MessageContext): boolean {
     return context.running && !context.questionOpen;
 }
 
+/** Whether files can go with the text: only a new prompt takes them. */
+export function canAttach(context: MessageContext): boolean {
+    return messageEndpoint(context) === '/prompt';
+}
+
+/** The IDE's reply means the attachments it was given are gone and must be picked again. */
+const GONE = 410;
+
 /**
  * The message box. The same box sends a new prompt, steers a running turn, or answers the agent's
- * question; its button says which. While a turn runs, Queue keeps the text for when it ends.
+ * question; its button says which. While a turn runs, Queue keeps the text for when it ends. A new
+ * prompt can take files, picked with Attach.
  */
 export class Composer {
     readonly element: HTMLFormElement;
@@ -30,21 +42,28 @@ export class Composer {
     }, 'Queue');
     private readonly error = el('p', {class: 'form-error', role: 'alert'});
     private readonly completion: SlashCompletion;
+    private readonly tray: AttachmentTray;
     private context: MessageContext = {running: false, questionOpen: false};
     private busy = false;
 
-    constructor(private readonly actions: ChatActions, commands: CommandSource = new CommandApi()) {
+    constructor(
+        private readonly actions: ChatActions,
+        commands: CommandSource = new CommandApi(),
+        uploader: Uploader = new AttachmentApi(),
+    ) {
         this.error.hidden = true;
         this.stop.hidden = true;
         this.queue.hidden = true;
         this.completion = new SlashCompletion(this.input, commands);
+        this.tray = new AttachmentTray(uploader);
         this.element = el('form', {class: 'composer'},
+            this.tray.element,
             el('label', {class: 'visually-hidden', for: 'composer-input'}, 'Message'),
             el('div', {class: 'composer-field'}, this.completion.element, this.input),
-            this.stop, this.queue, this.send, this.error);
+            this.tray.button, this.stop, this.queue, this.send, this.error, this.tray.picker);
         this.element.addEventListener('submit', event => {
             event.preventDefault();
-            this.submit(text => this.actions.sendMessage(text, this.context));
+            this.sendTyped();
         });
         this.queue.addEventListener('click',
             () => this.submit(text => this.actions.queueMessage(text)));
@@ -52,7 +71,7 @@ export class Composer {
             if (this.completion.handleKey(event)) return;
             if (!enterSends(event, matchMedia('(pointer: coarse)').matches)) return;
             event.preventDefault();
-            this.submit(text => this.actions.sendMessage(text, this.context));
+            this.sendTyped();
         });
         this.stop.addEventListener('click', () => {
             this.stop.disabled = true;
@@ -67,6 +86,7 @@ export class Composer {
         this.send.textContent = sendLabel(context);
         this.stop.hidden = !context.running;
         this.queue.hidden = !canQueue(context);
+        this.tray.setAvailable(canAttach(context));
     }
 
     showError(message: string): void {
@@ -76,7 +96,27 @@ export class Composer {
 
     private fail(message: string, cause: unknown): void {
         console.error('[AgentBridge] ' + message, cause);
-        this.showError(message + ' Check the connection and try again.');
+        // The IDE's own words, when it refused the request for a reason it gave.
+        if (cause instanceof HttpError && cause.reason) this.showError(cause.reason);
+        else this.showError(message + ' Check the connection and try again.');
+    }
+
+    /** Sends the text, with the attachments when it is a new prompt. */
+    private sendTyped(): void {
+        const attaching = canAttach(this.context);
+        const ids = attaching ? this.tray.ids() : [];
+        if (ids === null) {
+            this.showError(this.tray.problem() ?? 'The attachments are not ready.');
+            return;
+        }
+        this.submit(text => this.actions.sendMessage(text, this.context, ids)
+            .then(() => {
+                if (attaching) this.tray.clear();
+            })
+            .catch((cause: unknown) => {
+                if (cause instanceof HttpError && cause.status === GONE) this.tray.clear();
+                throw cause;
+            }));
     }
 
     private submit(deliver: (text: string) => Promise<void>): void {
