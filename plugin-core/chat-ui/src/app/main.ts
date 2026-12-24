@@ -7,6 +7,8 @@ import {ChatStore} from './chat/ChatStore';
 import {AppShell} from './components/AppShell';
 import {APP_BASE, DEFAULT_PATH, ROUTES, setAppContext} from './context';
 import {HistoryApi} from './history/HistoryApi';
+import {browserPush, DevicePush, SERVICE_WORKER_URL} from './push/DevicePush';
+import {PushApi} from './push/PushApi';
 import {ReviewStore} from './review/ReviewStore';
 import {Router} from './router';
 import {SettingsApi} from './settings/SettingsApi';
@@ -31,7 +33,9 @@ const review = new ReviewStore({fetch: url => fetch(url), events: store, onUnaut
 const activity = new ActivityStore({fetch: url => fetch(url), events: store, onUnauthorized});
 const historyApi = new HistoryApi({fetch: url => fetch(url), onUnauthorized});
 const settings = new SettingsApi({fetch: (url, init) => fetch(url, init), onUnauthorized});
-setAppContext({router, store, chat, review, activity, history: historyApi, settings});
+const browser = browserPush();
+const push = new DevicePush(new PushApi({fetch: (url, init) => fetch(url, init), onUnauthorized}), browser);
+setAppContext({router, store, chat, review, activity, history: historyApi, settings, push});
 
 customElements.define('ab-chat-view', ChatView);
 customElements.define('ab-changes-view', ChangesView);
@@ -44,3 +48,11 @@ router.start();
 // Defined last: the shell renders the current route as soon as it upgrades.
 customElements.define('ab-app', AppShell);
 void store.connect();
+// The service worker shows notifications and an explanation when the IDE cannot be reached. It
+// is registered once the page has loaded, so it does not compete with it.
+if (browser.secure && 'serviceWorker' in navigator) {
+    addEventListener('load', () => {
+        navigator.serviceWorker.register(SERVICE_WORKER_URL)
+            .catch((cause: unknown) => console.warn('[AgentBridge] service worker not registered', cause));
+    });
+}

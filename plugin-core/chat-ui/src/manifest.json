@@ -2,7 +2,7 @@
   "name": "AgentBridge",
   "short_name": "AgentBridge",
   "id": "/",
-  "start_url": "/",
+  "start_url": "/app",
   "scope": "/",
   "display": "standalone",
   "theme_color": "#1e1f22",

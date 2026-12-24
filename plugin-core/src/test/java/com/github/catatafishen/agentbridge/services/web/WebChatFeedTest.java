@@ -18,14 +18,40 @@ class WebChatFeedTest {
     private final WebEventBus bus = new WebEventBus();
     private final List<WebEventBus.Event> received = new ArrayList<>();
     private final List<Runnable> scheduled = new ArrayList<>();
+    private final List<WebNotifier.Kind> attention = new ArrayList<>();
     private boolean active = true;
     private long now = 1_000;
     private WebChatFeed feed;
 
     @BeforeEach
     void setUp() {
-        feed = new WebChatFeed(bus, () -> active, (task, delay) -> scheduled.add(task), () -> now);
+        feed = new WebChatFeed(bus, () -> active, (task, delay) -> scheduled.add(task), () -> now, attention::add);
         bus.subscribe(0, received::add);
+    }
+
+    @Test
+    void aNewPermissionRequestCallsForAttentionOnce() {
+        feed.permissionRequested("r1", "edit_text", "Edit Foo.java");
+        feed.permissionRequested("r1", "edit_text", "Edit Foo.java");
+        feed.permissionRequested("r2", "run_command", "Run ls");
+        assertEquals(List.of(WebNotifier.Kind.PERMISSION, WebNotifier.Kind.PERMISSION), attention);
+    }
+
+    @Test
+    void aNewQuestionCallsForAttentionButARepeatOfTheSameOneDoesNot() {
+        feed.questionAsked("q1", "Which?", List.of(), 5_000);
+        feed.questionAsked("q1", "Which?", List.of(), 5_000);
+        feed.questionExtended("q1", 9_000);
+        feed.questionAsked("q2", "And now?", List.of(), 9_000);
+        assertEquals(List.of(WebNotifier.Kind.QUESTION, WebNotifier.Kind.QUESTION), attention);
+    }
+
+    @Test
+    void nothingCallsForAttentionWhileTheServerIsStopped() {
+        active = false;
+        feed.permissionRequested("r1", "edit_text", "Edit Foo.java");
+        feed.questionAsked("q1", "Which?", List.of(), 5_000);
+        assertTrue(attention.isEmpty());
     }
 
     private List<String> types() {

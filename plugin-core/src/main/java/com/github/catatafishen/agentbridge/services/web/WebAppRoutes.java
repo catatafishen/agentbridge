@@ -12,11 +12,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
- * The routes of the redesigned web UI: pairing, the app shell and its assets, and the versioned
- * JSON API ({@code /api/v1}).
- *
- * <p>While the redesign is being built the shell is served under {@code /app}, next to the
- * existing UI at {@code /}.</p>
+ * The web UI's core routes: pairing, the app shell under {@code /app} and its assets, and the
+ * state, chat and event-stream endpoints of the versioned JSON API ({@code /api/v1}). Each view's
+ * own API is registered by its {@code Web*Routes} class.
  */
 public final class WebAppRoutes {
 

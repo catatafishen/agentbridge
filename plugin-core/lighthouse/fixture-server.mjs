@@ -6,7 +6,8 @@
  *   FIXTURE=running npm run serve
  *
  * It mirrors the routes and response headers of WebAppRoutes.java, WebReviewRoutes.java,
- * WebActivityRoutes.java, WebHistoryRoutes.java and WebAuth.java; keep them
+ * WebActivityRoutes.java, WebHistoryRoutes.java, WebSettingsRoutes.java, WebPushRoutes.java,
+ * ChatWebServer.java and WebAuth.java; keep them
  * in step, or Lighthouse measures something production does not serve.
  */
 import {createServer} from 'node:http';
@@ -31,7 +32,10 @@ const JSON_TYPE = 'application/json; charset=utf-8';
 const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-nudge', '/connect', '/disconnect',
     '/set-model',
     '/api/v1/review/approve', '/api/v1/review/unapprove', '/api/v1/review/approve-all', '/api/v1/review/revert',
-    '/api/v1/history/resume']);
+    '/api/v1/history/resume', '/api/v1/push/subscribe', '/api/v1/push/unsubscribe']);
+/** A well-formed P-256 public key (65 bytes, uncompressed), so a browser can subscribe with it. */
+const PUSH_PUBLIC_KEY = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+const MANIFEST = fileURLToPath(new URL('../chat-ui/src/manifest.json', import.meta.url));
 const CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; "
     + "form-action 'self'; frame-ancestors 'none'";
 const PAIR_MESSAGE_MARKER = '<!--PAIR_MESSAGE-->';
@@ -83,6 +87,12 @@ export function createFixtureServer(options = {}) {
                 send(res, 200, ASSETS[name], await readFile(path.join(DIST, name)));
             } else if (url.pathname === '/icon.svg') {
                 send(res, 200, 'image/svg+xml', ICON);
+            } else if (url.pathname === '/sw.js') {
+                send(res, 200, 'text/javascript; charset=utf-8', await readFile(path.join(DIST, 'sw.js')));
+            } else if (url.pathname === '/manifest.json') {
+                send(res, 200, 'application/manifest+json; charset=utf-8', await readFile(MANIFEST));
+            } else if (url.pathname === '/api/v1/push' && req.method === 'GET') {
+                send(res, 200, JSON_TYPE, JSON.stringify({publicKey: PUSH_PUBLIC_KEY}));
             } else if (url.pathname === '/api/v1/state') {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].state));
             } else if (url.pathname === '/api/v1/chat') {

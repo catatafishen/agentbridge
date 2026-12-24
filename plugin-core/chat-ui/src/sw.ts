@@ -1,164 +1,102 @@
 /**
- * Service Worker for the AgentBridge PWA.
+ * Service worker of the AgentBridge web UI.
  *
- * Handles:
- * - Offline fallback page
- * - Web Push notifications (from server VAPID push)
- * - Local notifications (forwarded from the page via postMessage)
- * - Notification click → focus/open the app
+ * - Shows a page explaining what to check when the IDE cannot be reached.
+ * - Shows Web Push notifications and opens the page that answers them when one is tapped.
  */
 
 /// <reference lib="webworker" />
 
+import {noticeFor, pushKind} from './app/push/notification';
+
 declare const self: ServiceWorkerGlobalScope;
 
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('install', () => void self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 
-// ── Offline fallback ────────────────────────────────────────────────────────
+// ── Offline page ────────────────────────────────────────────────────────────
 
 const OFFLINE_HTML = `<!DOCTYPE html>
-<html><body style="font-family:sans-serif;padding:2em;text-align:center;background:#1a1a1a;color:#e0e0e0">
-<h2>Connection failed</h2>
-<p>Could not reach the server. Make sure:</p>
-<ul style="text-align:left;display:inline-block">
-<li>The IDE plugin is running</li>
-<li>Your phone is on the same network as your computer</li>
-<li>The CA certificate is installed (System &rarr; Encryption &rarr; CA certs)</li>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentBridge: IDE not reachable</title></head>
+<body style="font-family:system-ui,sans-serif;padding:2em;max-width:36em;margin:auto;line-height:1.5">
+<h1 style="font-size:1.4em">The IDE cannot be reached</h1>
+<p>Check that:</p>
+<ul>
+<li>the IDE is running and its web server is on (Settings, AgentBridge, Web Access),</li>
+<li>this device is on the same network as the computer,</li>
+<li>the AgentBridge certificate is installed on this device, if the server uses HTTPS.</li>
 </ul>
-<p><a href="/" style="color:#7ab8ff">Retry</a></p>
+<p><a href="/app">Try again</a></p>
 </body></html>`;
 
-self.addEventListener('fetch', (e) => {
-    if (new URL(e.request.url).pathname === '/events') return;
-    e.respondWith(
-        fetch(e.request).catch(
-            () => new Response(OFFLINE_HTML, {
-                status: 503,
-                headers: {'Content-Type': 'text/html'},
-            }),
-        ),
-    );
+self.addEventListener('fetch', e => {
+    // Only page loads get the offline page; API calls and the event stream fail as they are,
+    // so the app can show its own state.
+    if (e.request.mode !== 'navigate') return;
+    e.respondWith(fetch(e.request).catch(() => new Response(OFFLINE_HTML, {
+        status: 503,
+        headers: {'Content-Type': 'text/html; charset=utf-8'},
+    })));
 });
 
 // ── Web Push ────────────────────────────────────────────────────────────────
 
-// SECURITY: The push payload contains only {seq, title} — never the notification
-// body. Push payloads travel through third-party push services (Google FCM, Apple
-// APNs, Mozilla autopush) and may contain sensitive information (code snippets,
-// file paths, error messages). We fetch the body from the local server via /state,
-// keeping sensitive content on the local network only.
-
-interface PushData {
-    title?: string;
-    seq?: number;
+/** The project's name, from this server; empty when it cannot be read (not paired, offline). */
+async function projectName(): Promise<string> {
+    try {
+        const response = await fetch('/api/v1/state', {credentials: 'same-origin'});
+        if (!response.ok) return '';
+        const state = await response.json() as { project?: unknown };
+        return typeof state.project === 'string' ? state.project : '';
+    } catch {
+        return '';
+    }
 }
 
-interface StateResponse {
-    events?: Array<{ notification?: boolean; seq?: number; body?: string }>;
+/** Whether the user is looking at the app right now, in which case the page shows it already. */
+async function appInFocus(): Promise<boolean> {
+    const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    return windows.some(w => w.focused && w.visibilityState === 'visible');
 }
 
-self.addEventListener('push', (e) => {
+self.addEventListener('push', e => {
     e.waitUntil((async () => {
-        let title = 'AgentBridge';
-        let body = '';
+        if (await appInFocus()) return;
+        let payload: unknown = null;
         try {
-            const data: PushData = e.data ? JSON.parse(e.data.text()) : {};
-            title = data.title || 'AgentBridge';
-            if (data.seq) {
-                const r = await fetch('/state');
-                const st: StateResponse = await r.json();
-                const ev = (st.events || []).slice().reverse()
-                    .find(ev => ev.notification && ev.seq != null && ev.seq >= data.seq!);
-                if (ev?.body) body = ev.body;
-            }
+            payload = e.data?.json();
         } catch {
-            // ignore parse/fetch errors — show notification with defaults
+            // Not JSON: shown as the generic notice below.
         }
-        // showNotification MUST always be called (Chrome enforces userVisibleOnly: true).
-        // Wrap in try-catch so the waitUntil promise always resolves — if it rejects,
-        // Chrome logs a violation and may eventually revoke the push subscription.
+        const notice = noticeFor(pushKind(payload), await projectName());
         try {
-            await self.registration.showNotification(title, {
-                body,
+            await self.registration.showNotification(notice.title, {
+                body: notice.body,
                 icon: '/icon-192.png',
                 badge: '/badge-96.png',
-                tag: 'agentbridge',
-                // Required: alerts the user even when replacing an existing notification
-                // with the same tag (otherwise the replacement is completely silent).
+                tag: notice.tag,
+                data: {url: notice.url},
+                // Alerts again when it replaces a notification with the same tag.
                 renotify: true,
-                requireInteraction: false,
-            });
+            } as NotificationOptions);
         } catch {
-            // Permission may have been revoked between subscription and push delivery.
-            // Nothing we can do — Chrome will show its generic fallback notification.
+            // Permission was revoked after subscribing; nothing to show it with.
         }
     })());
 });
 
-// ── Local notifications (forwarded from the page) ───────────────────────────
-
-interface NotificationMessage {
-    type: 'SHOW_NOTIFICATION';
-    title?: string;
-    body?: string;
-    actions?: NotificationAction[];
-    /** Permission request id; present when actions are permission responses. */
-    permissionReqId?: string;
-}
-
-self.addEventListener('message', (e) => {
-    // Only accept messages from clients on the same origin as the SW.
-    // The SW is registered with the page's origin, so any cross-origin sender
-    // would be a misconfiguration or attack — drop those messages defensively.
-    if (e.origin && e.origin !== self.location.origin) return;
-    const data = e.data as NotificationMessage | undefined;
-    if (data?.type === 'SHOW_NOTIFICATION') {
-        const opts: NotificationOptions = {
-            body: data.body || '',
-            icon: '/icon-192.png',
-            badge: '/badge-96.png',
-            tag: 'agentbridge',
-            renotify: true,
-            requireInteraction: false,
-        };
-        if (data.actions?.length) {
-            opts.actions = data.actions;
-            (opts as NotificationOptions & {data?: unknown}).data = {permissionReqId: data.permissionReqId};
-        }
-        e.waitUntil(
-            self.registration.showNotification(data.title || 'AgentBridge', opts),
-        );
-    }
-});
-
-// ── Notification click → focus/open the app ─────────────────────────────────
-
-self.addEventListener('notificationclick', (e) => {
-    const permissionReqId = (e.notification.data as {permissionReqId?: string} | undefined)?.permissionReqId;
-    if (permissionReqId && e.action) {
-        e.notification.close();
-        e.waitUntil(
-            fetch('/permission', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({reqId: permissionReqId, response: e.action}),
-            }).catch(() => {
-                self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(list => {
-                    const c = list.find(w => w.url.startsWith(self.location.origin));
-                    if (c) return c.focus();
-                    return self.clients.openWindow('/');
-                });
-            }),
-        );
-        return;
-    }
+self.addEventListener('notificationclick', e => {
     e.notification.close();
-    e.waitUntil(
-        self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(list => {
-            const c = list.find(w => w.url.startsWith(self.location.origin));
-            if (c) return c.focus();
-            return self.clients.openWindow('/');
-        }),
-    );
+    const url = (e.notification.data as { url?: string } | undefined)?.url ?? '/app';
+    e.waitUntil((async () => {
+        const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+        const open = windows.find(w => new URL(w.url).origin === self.location.origin);
+        if (open) {
+            await open.focus();
+            await open.navigate(url);
+            return;
+        }
+        await self.clients.openWindow(url);
+    })());
 });
