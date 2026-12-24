@@ -233,7 +233,11 @@ export function renderMarkdown(text: string): string {
 
         // ── GFM table ───────────────────────────────────────────────
         if (t.startsWith('|') && t.endsWith('|') && (t.match(/\|/g) ?? []).length >= 3) {
-            closeListTable();
+            // A row ends a list but continues the table it belongs to.
+            if (inList) {
+                out.push('</ul>');
+                inList = false;
+            }
             if (!t.replaceAll(/[|\-: ]/g, '').trim()) continue; // separator row
             if (!inTable) {
                 out.push('<table>');
