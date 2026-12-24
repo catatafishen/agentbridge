@@ -1119,7 +1119,9 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
         return f != null && f.complete(null);
     }
 
-    /** @return whether a gate was released */
+    /**
+     * @return whether a gate was released
+     */
     private boolean completeGateIfNoPending() {
         if (hasPendingChanges()) return false;
         reviewNotificationFired = false;
@@ -1342,7 +1344,7 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
 
         ChatWebServer webServer = ChatWebServer.getInstance(project);
         if (webServer != null) {
-            webServer.pushNotification(title, body);
+            webServer.pushNotification(title);
         }
     }
 

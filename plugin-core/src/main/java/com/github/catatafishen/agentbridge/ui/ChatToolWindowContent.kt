@@ -516,12 +516,6 @@ class ChatToolWindowContent(
             },
             onFailure = { error ->
                 connectPanel.showError(error.message ?: "Connection failed")
-                val msg = error.message ?: "Connection failed"
-                ChatWebServer.getInstance(project)?.broadcastTransient(
-                    "connectStatusEl.textContent=${
-                        com.google.gson.Gson().toJson(msg)
-                    };connectBtn.disabled=false;connectBtn.textContent='Connect';"
-                )
             }
         )
     }
@@ -588,19 +582,14 @@ class ChatToolWindowContent(
         ws.setConnected(true)
         ws.setModelsJson(modelsJson)
         ws.setProfilesJson(profilesJson)
-        ws.broadcastTransient("handleConnected(${escJsStr(modelsJson)},${escJsStr(profilesJson)})")
     }
 
     private fun notifyWebServerDisconnected() {
         val ws = ChatWebServer.getInstance(project) ?: return
-        val profilesJson = buildProfilesJson()
         ws.setConnected(false)
         ws.setModelsJson("[]")
-        ws.setProfilesJson(profilesJson)
-        ws.broadcastTransient("handleDisconnected(${escJsStr(profilesJson)})")
+        ws.setProfilesJson(buildProfilesJson())
     }
-
-    private fun escJsStr(s: String): String = com.google.gson.Gson().toJson(s)
 
     private fun updateSessionInfo() {
         ApplicationManager.getApplication().invokeLater {
@@ -3018,9 +3007,6 @@ class ChatToolWindowContent(
         ws.setOnSendPrompt { prompt ->
             ApplicationManager.getApplication().invokeLater { sendPromptDirectly(prompt) }
         }
-        ws.setOnQuickReply { text ->
-            ApplicationManager.getApplication().invokeLater { sendQuickReply(text) }
-        }
         ws.setOnNudge { text ->
             ApplicationManager.getApplication().invokeLater {
                 // As in the IDE's own input: text typed while a question is open answers it.
@@ -3046,9 +3032,6 @@ class ChatToolWindowContent(
         }
         ws.setOnSelectModel { modelId ->
             ApplicationManager.getApplication().invokeLater { modelSelector.selectModelById(modelId) }
-        }
-        ws.setOnLoadMore {
-            ApplicationManager.getApplication().invokeLater { persistenceManager.onLoadMoreHistory() }
         }
     }
 
