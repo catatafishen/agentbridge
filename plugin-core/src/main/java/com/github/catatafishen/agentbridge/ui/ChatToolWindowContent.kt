@@ -3003,8 +3003,10 @@ class ChatToolWindowContent(
     }
 
     private fun setupWebServerCallbacks(ws: ChatWebServer) {
-        ws.setOnSendPrompt { prompt ->
-            ApplicationManager.getApplication().invokeLater { sendPromptDirectly(prompt) }
+        ws.setOnSendPrompt { prompt, attachments ->
+            ApplicationManager.getApplication().invokeLater {
+                sendPromptDirectly(prompt, attachments.map(WebAttachmentItems::toContextItem))
+            }
         }
         ws.setOnNudge { text ->
             ApplicationManager.getApplication().invokeLater {
@@ -3181,16 +3183,22 @@ class ChatToolWindowContent(
             }
     }
 
-    private fun sendPromptDirectly(prompt: String) {
+    /**
+     * Sends [prompt] as a new turn, with [contextItems] (files uploaded from the web UI) attached.
+     * A slash command runs as one only without attachments: with them it goes to the agent as text,
+     * so the files are never dropped.
+     */
+    private fun sendPromptDirectly(prompt: String, contextItems: List<ContextItemData> = emptyList()) {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return
+        val command = trimmed.startsWith("/") && contextItems.isEmpty()
 
         // Intercept built-in slash commands locally (e.g. /session-restart, /session-clear)
-        if (trimmed.startsWith("/") && executeBuiltInSlashCommand(trimmed)) return
+        if (command && executeBuiltInSlashCommand(trimmed)) return
 
         // Intercept Kiro slash commands
         val client = agentManager.getClient()
-        if (client is KiroClient && trimmed.startsWith("/")) {
+        if (client is KiroClient && command) {
             statusBanner?.dismissCurrent()
             setSendingState(true)
             val entryId = consolePanel.addPromptEntry(trimmed, null)
@@ -3206,14 +3214,15 @@ class ChatToolWindowContent(
 
         statusBanner?.dismissCurrent()
         setSendingState(true)
-        val entryId = consolePanel.addPromptEntry(trimmed, null)
+        val ctxFiles = contextItems.map { Triple(it.name, it.path, 0) }.ifEmpty { null }
+        val entryId = consolePanel.addPromptEntry(trimmed, ctxFiles)
         val selectedModelId = modelSelector.resolveSelectedModelId()
         // Always clear pause state when the user sends a message — a blocked MCP thread must be
         // unblocked regardless of whether the pause feature is currently enabled in settings.
         pausedByTyping = false
         McpPauseService.getInstance(project).setPaused(false)
         dispatchAfterPromptPersisted(trimmed, entryId) {
-            promptOrchestrator.execute(trimmed, emptyList(), selectedModelId, trimmed, entryId)
+            promptOrchestrator.execute(trimmed, contextItems, selectedModelId, trimmed, entryId)
         }
     }
 

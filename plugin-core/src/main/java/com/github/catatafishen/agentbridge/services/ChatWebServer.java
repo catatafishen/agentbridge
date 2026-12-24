@@ -23,13 +23,15 @@ import com.github.catatafishen.agentbridge.services.web.WebHistoryRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebIcons;
 import com.github.catatafishen.agentbridge.services.web.WebNotifier;
 import com.github.catatafishen.agentbridge.services.web.WebPairingCodes;
+import com.github.catatafishen.agentbridge.services.web.WebPromptRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebPushRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebReviewRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
 import com.github.catatafishen.agentbridge.services.web.WebSettingsRoutes;
+import com.github.catatafishen.agentbridge.session.ContextUsageService;
+import com.github.catatafishen.agentbridge.session.PastedFiles;
 import com.github.catatafishen.agentbridge.settings.ChatWebServerSettings;
 import com.google.gson.Gson;
-import com.github.catatafishen.agentbridge.session.ContextUsageService;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -57,6 +59,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -119,7 +122,8 @@ public final class ChatWebServer implements Disposable {
 
     // ── Action callbacks (wired by ChatToolWindowContent) ─────────────────────
     // Set from the EDT, read on the server's threads.
-    private final AtomicReference<Consumer<String>> onSendPrompt = new AtomicReference<>();
+    private final AtomicReference<BiConsumer<String, List<WebPromptRoutes.Attachment>>> onSendPrompt =
+        new AtomicReference<>();
     private final AtomicReference<Consumer<String>> onNudge = new AtomicReference<>();
     private final AtomicReference<Runnable> onStop = new AtomicReference<>();
     private final AtomicReference<Consumer<String>> onCancelNudge = new AtomicReference<>();
@@ -147,6 +151,7 @@ public final class ChatWebServer implements Disposable {
     private final WebSettingsRoutes settingsRoutes;
     private final WebPushRoutes pushRoutes;
     private final WebCommandRoutes commandRoutes;
+    private final WebPromptRoutes promptRoutes;
     private final WebNotifier notifier;
 
     public ChatWebServer(@NotNull Project project) {
@@ -190,6 +195,22 @@ public final class ChatWebServer implements Disposable {
         });
         settingsRoutes = new WebSettingsRoutes(new IdeSettingsSource(project));
         commandRoutes = new WebCommandRoutes(this::slashCommands);
+        promptRoutes = new WebPromptRoutes(new WebPromptRoutes.Host() {
+            @Override
+            public @NotNull Path attachmentDirectory() throws IOException {
+                return PastedFiles.directory(project);
+            }
+
+            @Override
+            public void send(@NotNull String text, @NotNull List<WebPromptRoutes.Attachment> attachments) {
+                BiConsumer<String, List<WebPromptRoutes.Attachment>> callback = onSendPrompt.get();
+                if (callback == null) {
+                    LOG.warn("Prompt sent from the web UI before the chat tool window registered a handler");
+                    return;
+                }
+                callback.accept(text, attachments);
+            }
+        });
         ContextUsageService.getInstance(project).addChatListener(webApp::publishState, this);
     }
 
@@ -266,7 +287,10 @@ public final class ChatWebServer implements Disposable {
 
     // ── Action callbacks (called by ChatToolWindowContent) ─────────────────────
 
-    public void setOnSendPrompt(Consumer<String> onSendPrompt) {
+    /**
+     * Called with a new prompt and the files uploaded for it, in the order the user attached them.
+     */
+    public void setOnSendPrompt(BiConsumer<String, List<WebPromptRoutes.Attachment>> onSendPrompt) {
         this.onSendPrompt.set(onSendPrompt);
     }
 
@@ -543,6 +567,7 @@ public final class ChatWebServer implements Disposable {
         settingsRoutes.register(registrar);
         pushRoutes.register(registrar);
         commandRoutes.register(registrar);
+        promptRoutes.register(registrar);
         WebIcons.register(registrar);
         route(server, "/", ChatWebServer::handleRoot);
         route(server, "/manifest.json", ex -> serveClasspath(ex, "/chat/manifest.json", MANIFEST_CONTENT_TYPE));
@@ -552,7 +577,6 @@ public final class ChatWebServer implements Disposable {
     }
 
     private void registerChatActions(WebAppRoutes.Registrar registrar) {
-        textAction(registrar, "/prompt", "text", onSendPrompt);
         textAction(registrar, "/nudge", "text", onNudge);
         textAction(registrar, "/cancel-nudge", "id", onCancelNudge);
         textAction(registrar, "/connect", "profileId", onConnect);
