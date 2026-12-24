@@ -16,7 +16,7 @@ const profiles = [
 ];
 const baseState = {
     project: 'demo-project', version: '0.0.0-fixture', seq: 1, agent: 'Claude Code', model: 'model-large', models,
-    profiles,
+    profiles, context: {used: 46_000, size: 200_000},
 };
 const noPending = {permissions: [], question: null, nudges: [], queued: []};
 const emptyChat = {entries: [], truncated: false, pending: noPending, seq: 1};
