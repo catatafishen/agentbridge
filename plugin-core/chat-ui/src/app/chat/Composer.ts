@@ -1,5 +1,7 @@
 import {el} from '../dom';
 import {type ChatActions, type MessageContext, sendLabel} from './actions';
+import {CommandApi} from './commands';
+import {type CommandSource, SlashCompletion} from './SlashCompletion';
 
 /** Whether Enter sends. On a touch keyboard it makes a new line, as people expect there. */
 export function enterSends(event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'isComposing'>, touch: boolean): boolean {
@@ -27,16 +29,19 @@ export class Composer {
         type: 'button', class: 'button button-quiet', title: 'Send when this turn ends',
     }, 'Queue');
     private readonly error = el('p', {class: 'form-error', role: 'alert'});
+    private readonly completion: SlashCompletion;
     private context: MessageContext = {running: false, questionOpen: false};
     private busy = false;
 
-    constructor(private readonly actions: ChatActions) {
+    constructor(private readonly actions: ChatActions, commands: CommandSource = new CommandApi()) {
         this.error.hidden = true;
         this.stop.hidden = true;
         this.queue.hidden = true;
+        this.completion = new SlashCompletion(this.input, commands);
         this.element = el('form', {class: 'composer'},
             el('label', {class: 'visually-hidden', for: 'composer-input'}, 'Message'),
-            this.input, this.stop, this.queue, this.send, this.error);
+            el('div', {class: 'composer-field'}, this.completion.element, this.input),
+            this.stop, this.queue, this.send, this.error);
         this.element.addEventListener('submit', event => {
             event.preventDefault();
             this.submit(text => this.actions.sendMessage(text, this.context));
@@ -44,6 +49,7 @@ export class Composer {
         this.queue.addEventListener('click',
             () => this.submit(text => this.actions.queueMessage(text)));
         this.input.addEventListener('keydown', event => {
+            if (this.completion.handleKey(event)) return;
             if (!enterSends(event, matchMedia('(pointer: coarse)').matches)) return;
             event.preventDefault();
             this.submit(text => this.actions.sendMessage(text, this.context));
@@ -82,7 +88,10 @@ export class Composer {
         this.error.hidden = true;
         deliver(text)
             // Cleared only once accepted, so a failed send does not lose what was typed.
-            .then(() => this.input.value = '')
+            .then(() => {
+                this.input.value = '';
+                this.completion.reset();
+            })
             .catch((cause: unknown) => this.fail('Could not send the message.', cause))
             .finally(() => {
                 this.busy = false;

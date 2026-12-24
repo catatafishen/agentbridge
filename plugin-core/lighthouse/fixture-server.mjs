@@ -34,6 +34,12 @@ const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-n
     '/set-model',
     '/api/v1/review/approve', '/api/v1/review/unapprove', '/api/v1/review/approve-all', '/api/v1/review/revert',
     '/api/v1/history/resume', '/api/v1/push/subscribe', '/api/v1/push/unsubscribe']);
+/** What WebCommandRoutes.java lists while an agent runs: the plugin's commands, then the agent's. */
+const SLASH_COMMANDS = [
+    {name: '/session-restart', description: 'Restart the current session (keep history)'},
+    {name: '/session-clear', description: 'Clear the current session and start fresh'},
+    {name: '/compact', description: 'Summarise the conversation to free context'},
+];
 /** A well-formed P-256 public key (65 bytes, uncompressed), so a browser can subscribe with it. */
 const PUSH_PUBLIC_KEY = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
 const MANIFEST = fileURLToPath(new URL('../chat-ui/src/manifest.json', import.meta.url));
@@ -98,6 +104,8 @@ export function createFixtureServer(options = {}) {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].state));
             } else if (url.pathname === '/api/v1/chat') {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].chat));
+            } else if (url.pathname === '/api/v1/chat/commands' && req.method === 'GET') {
+                send(res, 200, JSON_TYPE, JSON.stringify({commands: SLASH_COMMANDS}));
             } else if (url.pathname === '/api/v1/review' && req.method === 'GET') {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].review));
             } else if (url.pathname === '/api/v1/review/diff' && req.method === 'GET') {

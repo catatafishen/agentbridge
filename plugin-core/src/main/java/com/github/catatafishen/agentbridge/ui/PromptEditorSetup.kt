@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.ui
 
+import com.github.catatafishen.agentbridge.client.BuiltInSlashCommands
 import com.github.catatafishen.agentbridge.client.SlashCommandInfo
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager
 import com.github.catatafishen.agentbridge.services.AgentNudgeService
@@ -134,13 +135,7 @@ internal class PromptEditorSetup(
     fun checkSlashCommandAutocomplete() {
         // Use non-blocking accessor — must never trigger lazy client startup on EDT
         val client = agentManager.getClientIfRunning() ?: return
-        val commands = mutableListOf(
-            SlashCommandInfo("/session-restart", "Restart the current session (keep history)"),
-            SlashCommandInfo("/session-clear", "Clear the current session and start fresh")
-        )
-        commands.addAll(client.availableCommandDetails)
-        if (commands.isEmpty()) return
-
+        val commands = BuiltInSlashCommands.withAgentCommands(client.availableCommandDetails)
         val matches = PromptEditorLogic.filterSlashCommands(promptTextArea.text, commands)
 
         if (matches.isEmpty()) {

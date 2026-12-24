@@ -2,6 +2,7 @@ package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.bridge.EntryData
 import com.github.catatafishen.agentbridge.bridge.NudgeSource
+import com.github.catatafishen.agentbridge.client.BuiltInSlashCommands
 import com.github.catatafishen.agentbridge.client.acp.KiroClient
 import com.github.catatafishen.agentbridge.client.claude.ClaudeClient
 import com.github.catatafishen.agentbridge.client.codex.CodexClient
@@ -3277,12 +3278,12 @@ class ChatToolWindowContent(
      */
     private fun executeBuiltInSlashCommand(command: String): Boolean {
         return when {
-            command.equals("/session-restart", ignoreCase = true) -> {
+            command.equals(BuiltInSlashCommands.SESSION_RESTART, ignoreCase = true) -> {
                 resetSessionKeepingHistory()
                 true
             }
 
-            command.equals("/session-clear", ignoreCase = true) -> {
+            command.equals(BuiltInSlashCommands.SESSION_CLEAR, ignoreCase = true) -> {
                 resetSession()
                 true
             }

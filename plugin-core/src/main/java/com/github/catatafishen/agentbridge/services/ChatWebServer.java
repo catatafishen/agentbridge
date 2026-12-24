@@ -1,6 +1,9 @@
 package com.github.catatafishen.agentbridge.services;
 
 import com.github.catatafishen.agentbridge.BuildInfo;
+import com.github.catatafishen.agentbridge.client.AbstractClient;
+import com.github.catatafishen.agentbridge.client.BuiltInSlashCommands;
+import com.github.catatafishen.agentbridge.client.SlashCommandInfo;
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
 import com.github.catatafishen.agentbridge.psi.review.AgentEditSession;
 import com.github.catatafishen.agentbridge.psi.review.EditApprovalDiffTabs;
@@ -14,6 +17,7 @@ import com.github.catatafishen.agentbridge.services.web.WebActivityRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebAppRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebAuth;
 import com.github.catatafishen.agentbridge.services.web.WebChatFeed;
+import com.github.catatafishen.agentbridge.services.web.WebCommandRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebEventBus;
 import com.github.catatafishen.agentbridge.services.web.WebHistoryRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebIcons;
@@ -142,6 +146,7 @@ public final class ChatWebServer implements Disposable {
     private final WebHistoryRoutes historyRoutes;
     private final WebSettingsRoutes settingsRoutes;
     private final WebPushRoutes pushRoutes;
+    private final WebCommandRoutes commandRoutes;
     private final WebNotifier notifier;
 
     public ChatWebServer(@NotNull Project project) {
@@ -184,6 +189,7 @@ public final class ChatWebServer implements Disposable {
             }
         });
         settingsRoutes = new WebSettingsRoutes(new IdeSettingsSource(project));
+        commandRoutes = new WebCommandRoutes(this::slashCommands);
         ContextUsageService.getInstance(project).addChatListener(webApp::publishState, this);
     }
 
@@ -371,6 +377,16 @@ public final class ChatWebServer implements Disposable {
     }
 
     /**
+     * The commands the IDE's prompt editor completes: none until an agent runs, then the plugin's
+     * own followed by the agent's.
+     */
+    private List<SlashCommandInfo> slashCommands() {
+        // The non-starting accessor: asking for completions must not launch an agent.
+        AbstractClient client = ActiveAgentManager.getInstance(project).getClientIfRunning();
+        return client == null ? List.of() : BuiltInSlashCommands.withAgentCommands(client.getAvailableCommandDetails());
+    }
+
+    /**
      * Populates profilesJson with all available agent profiles from the IDE.
      */
     private void refreshAvailableProfiles() {
@@ -526,6 +542,7 @@ public final class ChatWebServer implements Disposable {
         historyRoutes.register(registrar);
         settingsRoutes.register(registrar);
         pushRoutes.register(registrar);
+        commandRoutes.register(registrar);
         WebIcons.register(registrar);
         route(server, "/", ChatWebServer::handleRoot);
         route(server, "/manifest.json", ex -> serveClasspath(ex, "/chat/manifest.json", MANIFEST_CONTENT_TYPE));
