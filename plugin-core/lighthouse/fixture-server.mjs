@@ -28,7 +28,8 @@ const JSON_TYPE = 'application/json; charset=utf-8';
  * The action endpoints of ChatWebServer.java, WebReviewRoutes.java and WebHistoryRoutes.java that
  * the web UI posts to.
  */
-const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-nudge', '/connect', '/set-model',
+const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-nudge', '/connect', '/disconnect',
+    '/set-model',
     '/api/v1/review/approve', '/api/v1/review/unapprove', '/api/v1/review/approve-all', '/api/v1/review/revert',
     '/api/v1/history/resume']);
 const CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; "
@@ -106,6 +107,9 @@ export function createFixtureServer(options = {}) {
                 sendFound(res, FIXTURES[fixture].history.sessions[url.searchParams.get('id')], 'No such session');
             } else if (url.pathname === '/api/v1/history/turn' && req.method === 'GET') {
                 sendFound(res, FIXTURES[fixture].history.turns[url.searchParams.get('id')], 'No such turn');
+            } else if (url.pathname === '/api/v1/settings/options' && (req.method === 'GET' || req.method === 'POST')) {
+                // A pick is not kept: the options are answered as they are, as for the other actions.
+                send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].settings));
             } else if (req.method === 'POST' && ACTIONS.has(url.pathname)) {
                 // Accepted and ignored: nothing here changes state, so a click has no effect.
                 res.writeHead(204);

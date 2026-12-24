@@ -1,0 +1,26 @@
+/* The cards sit in a wrapper that stays hidden until loaded, so it spaces them as the view would. */
+.settings-cards {
+    display: grid;
+    gap: var(--space-4);
+}
+
+/* The agent's options: a label above each picker, two pickers to a row where there is room. */
+.settings-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+    gap: var(--space-3) var(--space-4);
+}
+
+.settings-field {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.settings-field label {
+    font-weight: 600;
+}
+
+.settings-options:empty {
+    display: none;
+}

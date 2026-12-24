@@ -71,6 +71,11 @@ export class ChatActions {
         return this.post('/connect', {profileId});
     }
 
+    /** Stops the connected agent, as the IDE's Disconnect does; a running turn ends with it. */
+    disconnect(): Promise<void> {
+        return this.post('/disconnect', {});
+    }
+
     selectModel(modelId: string): Promise<void> {
         return this.post('/set-model', {modelId});
     }
