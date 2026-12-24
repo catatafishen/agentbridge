@@ -1,5 +1,40 @@
 import {describe, expect, it} from 'vitest';
 import {ContextGauge, contextText} from '../chat-ui/src/app/chat/ContextGauge.ts';
+import {renderEntry} from '../chat-ui/src/app/chat/renderEntry.ts';
+
+describe('a sub-agent transcript', () => {
+    const subAgent = (extra = {}) => ({
+        id: 'a', type: 'subagent', ts: '', agentType: 'Explore', status: 'complete', result: 'done', ...extra,
+    });
+    const transcriptOf = element => element.querySelector('details[data-kind="transcript"]');
+    const open = section => {
+        section.open = true;
+        section.dispatchEvent(new Event('toggle'));
+    };
+
+    it('is not offered before the sub-agent has finished', () => {
+        expect(transcriptOf(renderEntry(subAgent()))).toBeNull();
+        expect(transcriptOf(renderEntry(subAgent({children: []})))).toBeNull();
+    });
+
+    it('counts its steps and draws them only when opened', () => {
+        const section = transcriptOf(renderEntry(subAgent({
+            children: [{id: 'c1', type: 'text', ts: '', text: 'found it'}, {id: 'c2', type: 'unknown', ts: ''}],
+        })));
+        expect(section.querySelector('summary').textContent).toContain('2 steps');
+        expect(section.querySelector('.subagent-transcript').childElementCount).toBe(0);
+        open(section);
+        expect(section.querySelector('.subagent-transcript').textContent).toContain('found it');
+    });
+
+    it('says when only the latest steps are shown', () => {
+        const section = transcriptOf(renderEntry(subAgent({
+            children: [{id: 'c1', type: 'text', ts: '', text: 'x'}], childrenTruncated: true,
+        })));
+        open(section);
+        expect(section.textContent).toContain('Only the latest steps are shown');
+    });
+});
 
 describe('contextText', () => {
     it('says how much of the window is used, as the IDE stats line does', () => {

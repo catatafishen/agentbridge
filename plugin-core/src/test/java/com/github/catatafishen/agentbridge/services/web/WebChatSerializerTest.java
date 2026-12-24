@@ -7,6 +7,7 @@ import com.github.catatafishen.agentbridge.bridge.NudgeSource;
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -101,7 +102,7 @@ class WebChatSerializerTest {
     }
 
     @Test
-    void aSubAgentCarriesItsTypeAndResultButNotItsTranscript() {
+    void aSubAgentCarriesItsTypeResultAndTranscript() {
         EntryData.SubAgent subAgent = new EntryData.SubAgent("Explore", "Find usages", "prompt text");
         subAgent.setStatus("completed");
         subAgent.setResult("3 usages");
@@ -112,7 +113,28 @@ class WebChatSerializerTest {
         assertEquals("Find usages", json.get("description").getAsString());
         assertEquals("prompt text", json.get("prompt").getAsString());
         assertEquals("3 usages", json.get("result").getAsString());
-        assertFalse(json.has("children"));
+        JsonObject child = json.getAsJsonArray("children").get(0).getAsJsonObject();
+        assertEquals("text", child.get("type").getAsString());
+        assertEquals("inner", child.get("text").getAsString());
+        assertFalse(json.has("childrenTruncated"));
+    }
+
+    @Test
+    void aRunningSubAgentHasNoTranscriptYet() {
+        JsonObject json = WebChatSerializer.entry(new EntryData.SubAgent("Explore", "Find usages", "p"));
+        assertEquals(0, json.getAsJsonArray("children").size());
+    }
+
+    @Test
+    void aLongSubAgentTranscriptKeepsItsNewestEntries() {
+        EntryData.SubAgent subAgent = new EntryData.SubAgent("Explore", "Find usages", "p");
+        List<EntryData> children = new ArrayList<>();
+        for (int i = 0; i < WebChatSerializer.MAX_SUBAGENT_CHILDREN + 5; i++) children.add(new EntryData.Text("t" + i));
+        subAgent.setChildren(children);
+        JsonObject json = WebChatSerializer.entry(subAgent);
+        assertEquals(WebChatSerializer.MAX_SUBAGENT_CHILDREN, json.getAsJsonArray("children").size());
+        assertEquals("t5", json.getAsJsonArray("children").get(0).getAsJsonObject().get("text").getAsString());
+        assertTrue(json.get("childrenTruncated").getAsBoolean());
     }
 
     @Test

@@ -46,6 +46,14 @@ const transcript = [
         description: 'Find other uses of the system clock', status: 'complete',
         prompt: 'List every call to LocalDate.now() in the test sources.',
         result: 'Three tests read the system clock directly.',
+        children: [
+            {
+                id: 'a1-c1', type: 'tool', ts: '2026-01-05T09:00:16Z', title: 'Search text', kind: 'search',
+                status: 'complete', description: 'LocalDate.now()', tool: 'search_text', denied: false,
+                denialReason: null, arguments: '{"query": "LocalDate.now()"}', result: '3 matches',
+            },
+            {id: 'a1-c2', type: 'text', ts: '2026-01-05T09:00:20Z', text: 'Three tests read the system clock.'},
+        ],
     },
     {
         id: 't1', type: 'text', ts: '2026-01-05T09:00:30Z',
