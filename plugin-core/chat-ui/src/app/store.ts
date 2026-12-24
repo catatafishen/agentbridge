@@ -23,6 +23,14 @@ export interface AppState {
     readonly models: readonly Choice[];
     /** The agents that can be connected. */
     readonly profiles: readonly Choice[];
+    /** How full the chat's context window is; null until the agent reports it. */
+    readonly context: ContextUsage | null;
+}
+
+/** Tokens in the agent's context window: `used` of `size`, which is positive. */
+export interface ContextUsage {
+    readonly used: number;
+    readonly size: number;
 }
 
 /** The link to the IDE, not the agent: `live` means events are arriving. */
@@ -70,6 +78,15 @@ function parseChoices(value: unknown, what: string): Choice[] {
     });
 }
 
+function parseContext(value: unknown): ContextUsage | null {
+    if (value === null) return null;
+    const v = value as Partial<ContextUsage> | undefined;
+    if (!v || typeof v.used !== 'number' || typeof v.size !== 'number' || v.used < 0 || v.size <= 0) {
+        throw new Error('Malformed app state: bad context ' + JSON.stringify(value));
+    }
+    return {used: v.used, size: v.size};
+}
+
 export function parseState(value: unknown): AppState {
     const v = value as Partial<Record<keyof AppState, unknown>> | null;
     if (!v || typeof v.project !== 'string' || typeof v.version !== 'string'
@@ -86,6 +103,7 @@ export function parseState(value: unknown): AppState {
         model: v.model,
         models: parseChoices(v.models, 'models'),
         profiles: parseChoices(v.profiles, 'profiles'),
+        context: parseContext(v.context),
     };
 }
 

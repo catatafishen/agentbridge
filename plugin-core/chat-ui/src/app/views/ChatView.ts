@@ -1,6 +1,7 @@
 import {ChatActions} from '../chat/actions';
 import {Composer} from '../chat/Composer';
 import {ConnectCard} from '../chat/ConnectCard';
+import {ContextGauge} from '../chat/ContextGauge';
 import type {ChatState} from '../chat/model';
 import {EMPTY_CHAT} from '../chat/model';
 import {PendingPanel} from '../chat/PendingPanel';
@@ -20,8 +21,10 @@ export class ChatView extends HTMLElement {
     private readonly connectCard = new ConnectCard(this.actions);
     private readonly pending = new PendingPanel(this.actions, message => this.composer.showError(message));
     private readonly modelSelect = el('select', {id: 'chat-model', class: 'text-input'});
-    private readonly toolbar = el('div', {class: 'chat-toolbar'},
+    private readonly modelPicker = el('div', {class: 'model-picker'},
         el('label', {for: 'chat-model'}, 'Model'), this.modelSelect);
+    private readonly gauge = new ContextGauge();
+    private readonly toolbar = el('div', {class: 'chat-toolbar'}, this.modelPicker, this.gauge.element);
     private readonly cleanups: Array<() => void> = [];
     private models: readonly Choice[] = [];
     private chat: ChatState = EMPTY_CHAT;
@@ -76,7 +79,11 @@ export class ChatView extends HTMLElement {
     }
 
     private showModels(state: AppState | null, connected: boolean): void {
-        this.toolbar.hidden = !connected || !state || state.models.length === 0;
+        const hasModels = state !== null && state.models.length > 0;
+        const context = connected ? state?.context ?? null : null;
+        this.modelPicker.hidden = !hasModels;
+        this.gauge.update(context);
+        this.toolbar.hidden = !connected || (!hasModels && context === null);
         if (!state) return;
         if (state.models !== this.models) {
             this.models = state.models;

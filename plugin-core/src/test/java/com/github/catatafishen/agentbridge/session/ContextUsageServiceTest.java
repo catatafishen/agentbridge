@@ -1,7 +1,11 @@
 package com.github.catatafishen.agentbridge.session;
 
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy;
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.util.Disposer;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -85,6 +89,27 @@ class ContextUsageServiceTest {
         service.updateNested(key, 1L, 10L);
         service.reset();
         assertNotNull(service.forSession(key));
+    }
+
+    @Test
+    void chatListenersHearOnlyChangesOfTheChatsFiguresUntilTheirParentIsDisposed() {
+        var service = new ContextUsageService();
+        AtomicInteger calls = new AtomicInteger();
+        Disposable parent = Disposer.newDisposable();
+        service.addChatListener(calls::incrementAndGet, parent);
+
+        service.update(1L, 10L);
+        service.update(1L, 10L);
+        service.updateNested(NestedSessionPolicy.newSessionKey(), 5L, 10L);
+        assertEquals(1, calls.get(), "an unchanged figure or a nested session's is not a change");
+
+        service.reset();
+        service.reset();
+        assertEquals(2, calls.get());
+
+        Disposer.dispose(parent);
+        service.update(2L, 10L);
+        assertEquals(2, calls.get());
     }
 
     @Test

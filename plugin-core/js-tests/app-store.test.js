@@ -6,6 +6,7 @@ import {unpairDevice} from '../chat-ui/src/app/settings/DeviceCard.ts';
 const STATE = {
     project: 'demo', version: '1.2.3', connected: true, agent: 'Agent One', running: false,
     model: 'm1', models: [{id: 'm1', name: 'Model One'}], profiles: [{id: 'p1', name: 'Agent One'}],
+    context: {used: 50, size: 200},
 };
 
 function jsonResponse(status, body) {
@@ -67,6 +68,13 @@ describe('parseState', () => {
     it('rejects a model or agent list that is not a list of id and name', () => {
         expect(() => parseState({...STATE, models: 'none'})).toThrow(/models is not a list/);
         expect(() => parseState({...STATE, profiles: [{id: 'p1'}]})).toThrow(/bad entry in profiles/);
+    });
+
+    it('takes a context window that is not reported yet as null and refuses a bad one', () => {
+        expect(parseState({...STATE, context: null}).context).toBeNull();
+        expect(() => parseState({...STATE, context: undefined})).toThrow(/bad context/);
+        expect(() => parseState({...STATE, context: {used: 5, size: 0}})).toThrow(/bad context/);
+        expect(() => parseState({...STATE, context: {used: -1, size: 10}})).toThrow(/bad context/);
     });
 });
 

@@ -30,6 +30,37 @@ ab-chat-view {
     min-width: 0;
 }
 
+.model-picker,
+.context-gauge {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.model-picker {
+    flex: 0 1 22rem;
+}
+
+.context-gauge {
+    margin-inline-start: auto;
+    white-space: nowrap;
+}
+
+.model-picker[hidden],
+.context-gauge[hidden] {
+    display: none;
+}
+
+.context-meter {
+    inline-size: 4rem;
+    block-size: 0.5rem;
+}
+
+.context-text {
+    font-variant-numeric: tabular-nums;
+}
+
 .chat-scroll {
     display: grid;
     align-content: start;

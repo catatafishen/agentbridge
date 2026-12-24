@@ -25,7 +25,9 @@ import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
 import com.github.catatafishen.agentbridge.services.web.WebSettingsRoutes;
 import com.github.catatafishen.agentbridge.settings.ChatWebServerSettings;
 import com.google.gson.Gson;
+import com.github.catatafishen.agentbridge.session.ContextUsageService;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
@@ -182,6 +184,7 @@ public final class ChatWebServer implements Disposable {
             }
         });
         settingsRoutes = new WebSettingsRoutes(new IdeSettingsSource(project));
+        ContextUsageService.getInstance(project).addChatListener(webApp::publishState, this);
     }
 
     /**
@@ -354,6 +357,16 @@ public final class ChatWebServer implements Disposable {
         // Lists of {id, name}: the models the connected agent offers, and the agents to connect to.
         state.add("models", JsonParser.parseString(modelsJson));
         state.add("profiles", JsonParser.parseString(profilesJson));
+        // The chat's context window as the title-bar gauge shows it, or null before the agent reports it.
+        ContextUsageService.Usage usage = ContextUsageService.getInstance(project).current();
+        if (usage == null) {
+            state.add("context", JsonNull.INSTANCE);
+        } else {
+            JsonObject context = new JsonObject();
+            context.addProperty("used", usage.used());
+            context.addProperty("size", usage.size());
+            state.add("context", context);
+        }
         return state;
     }
 
