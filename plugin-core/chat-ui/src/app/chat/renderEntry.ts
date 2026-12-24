@@ -4,15 +4,8 @@
  */
 import {renderMarkdown} from '../../renderMarkdown';
 import {el} from '../dom';
+import {detail, subAgentChip, thinkingChip, toolChip} from './chips';
 import type {ChatEntry} from './model';
-
-const STATUS_LABELS: Record<string, string> = {
-    pending: 'Waiting',
-    running: 'Running',
-    complete: 'Done',
-    failed: 'Failed',
-    denied: 'Denied',
-};
 
 /** Markdown as elements. Links open in a new tab, and only web links stay links. */
 export function markdown(text: string, className: string): HTMLElement {
@@ -67,47 +60,14 @@ export function formatTime(ts: string): string {
     return date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
 }
 
-function detail(label: string, text: string | null | undefined, truncated: boolean | undefined): HTMLElement | null {
-    if (!text) return null;
-    return el('div', {class: 'detail'},
-        el('p', {class: 'detail-label'}, label),
-        // Focusable so that keyboard users can scroll long output.
-        el('pre', {class: 'detail-text', tabindex: '0', 'aria-label': label}, text),
-        truncated && el('p', {class: 'detail-note'}, 'Shortened. The full text is in the IDE.'));
-}
-
-function statusBadge(status: string | null | undefined): HTMLElement | null {
-    if (!status) return null;
-    // A status this client has no label for is shown as the server named it.
-    return el('span', {class: 'badge', 'data-status': status}, STATUS_LABELS[status] ?? status);
-}
-
-function toolCall(entry: ChatEntry): HTMLElement {
-    const status = entry.denied ? 'denied' : entry.status;
-    return el('details', {class: 'chip', 'data-kind': 'tool'},
-        el('summary', {class: 'chip-summary'},
-            el('span', {class: 'chip-title'}, entry.title ?? ''),
-            entry.description && el('span', {class: 'chip-description'}, entry.description),
-            statusBadge(status)),
-        el('div', {class: 'chip-body'},
-            entry.denialReason && el('p', {class: 'detail-note'}, entry.denialReason),
-            detail('Input', entry.arguments, entry.argumentsTruncated),
-            detail('Output', entry.result, entry.resultTruncated),
-            !entry.arguments && !entry.result && !entry.denialReason
-            && el('p', {class: 'detail-note'}, 'No input or output to show.')));
-}
-
 function subAgent(entry: ChatEntry): HTMLElement {
-    return el('details', {class: 'chip', 'data-kind': 'subagent'},
-        el('summary', {class: 'chip-summary'},
-            el('span', {class: 'chip-title'}, 'Sub-agent: ' + (entry.agentType || 'agent')),
-            entry.description && el('span', {class: 'chip-description'}, entry.description),
-            statusBadge(entry.status)),
-        el('div', {class: 'chip-body'},
-            detail('Task', entry.prompt, entry.promptTruncated),
-            entry.result ? markdown(entry.result, 'markdown') : el('p', {class: 'detail-note'}, 'No result yet.'),
-            entry.resultTruncated && el('p', {class: 'detail-note'}, 'Shortened. The full text is in the IDE.'),
-            subAgentTranscript(entry)));
+    return subAgentChip(entry,
+        el('p', {class: 'tool-chip-heading'}, 'Sub-agent: ' + (entry.agentType || 'agent')),
+        entry.description && el('p', {class: 'detail-note'}, entry.description),
+        detail('Task', entry.prompt, entry.promptTruncated),
+        entry.result ? markdown(entry.result, 'markdown') : el('p', {class: 'detail-note'}, 'No result yet.'),
+        entry.resultTruncated && el('p', {class: 'detail-note'}, 'Shortened. The full text is in the IDE.'),
+        subAgentTranscript(entry));
 }
 
 /**
@@ -168,13 +128,9 @@ export function renderEntry(entry: ChatEntry): HTMLElement | null {
         case 'text':
             return entry.text ? bubble('msg-agent', 'Agent', entry, markdown(entry.text, 'markdown')) : null;
         case 'thinking':
-            return entry.text
-                ? el('details', {class: 'chip', 'data-kind': 'thinking'},
-                    el('summary', {class: 'chip-summary'}, el('span', {class: 'chip-title'}, 'Thinking')),
-                    el('div', {class: 'chip-body'}, el('p', {class: 'msg-text'}, entry.text)))
-                : null;
+            return entry.text ? thinkingChip(entry.text) : null;
         case 'tool':
-            return toolCall(entry);
+            return toolChip(entry);
         case 'subagent':
             return subAgent(entry);
         case 'stats': {

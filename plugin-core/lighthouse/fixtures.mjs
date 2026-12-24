@@ -42,6 +42,12 @@ const transcript = [
         arguments: '{"target": "LoginTest"}', result: '1 test, 0 passed, 1 failed',
     },
     {
+        // Run by the agent itself rather than through the plugin: no `tool`.
+        id: 'c4', type: 'tool', ts: '2026-01-05T09:00:13Z', title: 'Bash: git log -1 --format=%cd', kind: 'execute',
+        status: 'complete', description: null, tool: null, denied: false, denialReason: null,
+        arguments: '{"command": "git log -1 --format=%cd"}', result: 'Mon Jan 5 08:12:44 2026 +0200',
+    },
+    {
         id: 'a1', type: 'subagent', ts: '2026-01-05T09:00:15Z', agentType: 'Explore',
         description: 'Find other uses of the system clock', status: 'complete',
         prompt: 'List every call to LocalDate.now() in the test sources.',
@@ -60,6 +66,7 @@ const transcript = [
         text: 'The test compares against **local midnight**, so it only passes in your time zone.\n\n'
             + '1. Inject a `Clock` into `SessionService`.\n2. Fix the clock in the test.\n\n'
             + '```java\nClock fixed = Clock.fixed(instant, ZoneOffset.UTC);\n```\n\n'
+            + '| Test | Reads the clock |\n|---|---|\n| LoginTest | yes |\n| SessionTest | yes |\n\n'
             + 'See https://example.com/clock for background.',
     },
     {

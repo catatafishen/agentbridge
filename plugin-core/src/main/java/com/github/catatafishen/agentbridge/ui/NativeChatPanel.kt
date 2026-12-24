@@ -189,31 +189,19 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
      * is what sub-agent color allocation relies on to skip the parent's slot.
      */
     private fun resolveAgentAccent(clientType: String, profileId: String): Pair<Color, Int> {
-        val perClient = if (clientType.isNotEmpty())
-            ThemeColor.fromKey(AcpClient.loadAgentBubbleColorKey(clientType))?.color else null
-        if (perClient != null) return perClient to -1
-
-        val projectDefault = ThemeColor.fromKey(
-            McpServerSettings.getInstance(project).agentBubbleColorKey
-        )?.color
-        if (projectDefault != null) return projectDefault to -1
-
-        if (profileId.isNotEmpty()) {
-            val idx = ChatTheme.agentColorIndex(profileId)
-            return ChatTheme.SA_COLORS[idx] to idx
-        }
-        return ChatTheme.AGENT_COLOR to -1
+        val clientKey = if (clientType.isNotEmpty()) AcpClient.loadAgentBubbleColorKey(clientType) else null
+        val accent = ChatAccents.agent(
+            clientKey, McpServerSettings.getInstance(project).agentBubbleColorKey, profileId
+        )
+        return accent.pair.jb to accent.slot
     }
 
     /**
      * Resolves the user bubble accent color from project settings, falling back
      * to the default [ChatTheme.USER_COLOR].
      */
-    private fun userAccent(): Color {
-        val settings = McpServerSettings.getInstance(project)
-        val key = settings.userBubbleColorKey
-        return ThemeColor.fromKey(key)?.color ?: ChatTheme.USER_COLOR
-    }
+    private fun userAccent(): Color =
+        ChatAccents.user(McpServerSettings.getInstance(project).userBubbleColorKey).jb
 
     private fun userBg(): Color = NativeChatColors.userBubbleBg(userAccent())
     private fun userBorder(): Color = NativeChatColors.userBubbleBorder(userAccent())

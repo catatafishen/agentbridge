@@ -33,6 +33,8 @@ export interface ChatEntry {
     readonly resultTruncated?: boolean;
     readonly denied?: boolean;
     readonly denialReason?: string | null;
+    /** tool: the plugin's tool that ran the call, or null when the agent ran it itself */
+    readonly tool?: string | null;
     /** subagent */
     readonly agentType?: string;
     readonly prompt?: string | null;

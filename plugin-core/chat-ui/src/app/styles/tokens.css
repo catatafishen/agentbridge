@@ -25,6 +25,33 @@
     /* Line backgrounds of a diff; --text and --text-muted stay readable on both. */
     --diff-added: #e3f4ea;
     --diff-removed: #fbe7e5;
+    /*
+     * The IDE's chat colours (bubble accents and tool kinds) in both of its themes: the IDE's
+     * defaults here, replaced by the user's IDE settings that appearance.ts sets on <html>. Used as
+     * tints and marks; text on them stays --text, or is mixed with it, so contrast holds whatever
+     * colour is picked.
+     */
+    --ide-light-user: #286bc0;
+    --ide-light-agent: #2a802a;
+    --ide-light-read: #1e887e;
+    --ide-light-search: #286bc0;
+    --ide-light-edit: #c88e32;
+    --ide-light-execute: #2a802a;
+    --ide-light-other: #686868;
+    --ide-dark-user: #569cd6;
+    --ide-dark-agent: #96c896;
+    --ide-dark-read: #26a69a;
+    --ide-dark-search: #569cd6;
+    --ide-dark-edit: #f0ad4e;
+    --ide-dark-execute: #96c896;
+    --ide-dark-other: #b0b0b0;
+    --accent-user: var(--ide-light-user);
+    --accent-agent: var(--ide-light-agent);
+    --kind-read: var(--ide-light-read);
+    --kind-search: var(--ide-light-search);
+    --kind-edit: var(--ide-light-edit);
+    --kind-execute: var(--ide-light-execute);
+    --kind-other: var(--ide-light-other);
 
     --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -70,6 +97,13 @@
         --focus-ring: #8fb2ff;
         --diff-added: #15301f;
         --diff-removed: #3a1c1a;
+        --accent-user: var(--ide-dark-user);
+        --accent-agent: var(--ide-dark-agent);
+        --kind-read: var(--ide-dark-read);
+        --kind-search: var(--ide-dark-search);
+        --kind-edit: var(--ide-dark-edit);
+        --kind-execute: var(--ide-dark-execute);
+        --kind-other: var(--ide-dark-other);
     }
 }
 
@@ -91,4 +125,11 @@
     --focus-ring: #8fb2ff;
     --diff-added: #15301f;
     --diff-removed: #3a1c1a;
+    --accent-user: var(--ide-dark-user);
+    --accent-agent: var(--ide-dark-agent);
+    --kind-read: var(--ide-dark-read);
+    --kind-search: var(--ide-dark-search);
+    --kind-edit: var(--ide-dark-edit);
+    --kind-execute: var(--ide-dark-execute);
+    --kind-other: var(--ide-dark-other);
 }

@@ -34,6 +34,20 @@ const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-n
     '/set-model',
     '/api/v1/review/approve', '/api/v1/review/unapprove', '/api/v1/review/approve-all', '/api/v1/review/revert',
     '/api/v1/history/resume', '/api/v1/push/subscribe', '/api/v1/push/unsubscribe']);
+/**
+ * What WebAppearanceRoutes.java sends: here not the defaults, so the views are measured with colours
+ * someone picked (the user's in coral, the agent's in purple, edits in pink).
+ */
+const APPEARANCE = {
+    light: {
+        user: '#c65050', agent: '#7b5dae', read: '#1e887e', search: '#286bc0',
+        edit: '#b85878', execute: '#2a802a', other: '#686868',
+    },
+    dark: {
+        user: '#e57373', agent: '#9c78d8', read: '#26a69a', search: '#569cd6',
+        edit: '#d87093', execute: '#96c896', other: '#b0b0b0',
+    },
+};
 /** What WebCommandRoutes.java lists while an agent runs: the plugin's commands, then the agent's. */
 const SLASH_COMMANDS = [
     {name: '/session-restart', description: 'Restart the current session (keep history)'},
@@ -106,6 +120,8 @@ export function createFixtureServer(options = {}) {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].chat));
             } else if (url.pathname === '/api/v1/chat/commands' && req.method === 'GET') {
                 send(res, 200, JSON_TYPE, JSON.stringify({commands: SLASH_COMMANDS}));
+            } else if (url.pathname === '/api/v1/appearance' && req.method === 'GET') {
+                send(res, 200, JSON_TYPE, JSON.stringify(APPEARANCE));
             } else if (url.pathname === '/api/v1/chat/attachments' && req.method === 'POST') {
                 // Kept nowhere: the upload is drained and answered as WebPromptRoutes.java would.
                 req.resume();
