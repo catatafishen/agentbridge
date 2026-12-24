@@ -174,6 +174,53 @@ const session = {
 };
 const noSession = {available: false, todos: [], files: [], filesTruncated: false};
 
+const day = (date, hours, minutes = 0) => Date.UTC(2026, 0, date, hours, minutes);
+/** Earlier sessions, as `GET /api/v1/history` lists them. The first is the one the chat continues. */
+const sessions = [
+    {
+        id: 'sess-login', label: 'Why does the login test fail on CI but pass locally?', agent: 'Claude Code',
+        started: day(5, 9), lastActivity: day(5, 9, 6), turns: 2, linesAdded: 14, linesRemoved: 3,
+        branches: ['fix/login-clock'], commits: [{hash: '3f9c2e1a7b', message: 'Inject a clock into SessionService'}],
+        commitCount: 1, current: true,
+    },
+    {
+        id: 'sess-docs', label: 'Write the release notes for 1.230', agent: 'GitHub Copilot',
+        started: day(3, 15), lastActivity: day(3, 16, 20), turns: 4, linesAdded: 120, linesRemoved: 18,
+        branches: ['main'], commits: [], commitCount: 0, current: false,
+    },
+    {
+        id: 'sess-perf', label: 'Find what makes indexing slow on large projects', agent: 'Claude Code',
+        started: day(2, 10), lastActivity: day(2, 11, 45), turns: 7, linesAdded: 0, linesRemoved: 0,
+        branches: [], commits: [], commitCount: 0, current: false,
+    },
+];
+const sessionDetails = {
+    'sess-login': {
+        id: 'sess-login', label: sessions[0].label, agent: 'Claude Code', started: day(5, 9),
+        lastActivity: day(5, 9, 6), current: true,
+        turns: [
+            {
+                id: 'turn-1', prompt: 'Why does the login test fail on CI but pass locally?', started: day(5, 9),
+                branch: 'fix/login-clock', commits: [], linesAdded: 0, linesRemoved: 0,
+            },
+            {
+                id: 'turn-2', prompt: 'Apply the fix.', started: day(5, 9, 5), branch: 'fix/login-clock',
+                commits: [{hash: '3f9c2e1a7b', message: 'Inject a clock into SessionService'}],
+                linesAdded: 14, linesRemoved: 3,
+            },
+        ],
+    },
+};
+const turnTranscripts = {
+    'turn-1': {entries: transcript.filter(entry => entry.type !== 'separator'), truncated: false},
+    'turn-2': {entries: midTurn.slice(transcript.length), truncated: false},
+};
+const history = list => ({
+    page: {sessions: list, hasMore: false, branches: ['fix/login-clock', 'main']},
+    sessions: sessionDetails,
+    turns: turnTranscripts,
+});
+
 const activity = (calls, sessionContent) => ({
     tools: {tools: calls.map(summary), seq: 1},
     calls,
@@ -187,6 +234,7 @@ export const FIXTURES = {
         review: review(changedFiles),
         diffs,
         activity: activity(toolCalls, session),
+        history: history(sessions),
     },
     running: {
         state: {...baseState, connected: true, running: true},
@@ -195,6 +243,7 @@ export const FIXTURES = {
         review: {...review(changedFiles), gateActive: true},
         diffs,
         activity: activity([...toolCalls, runningCall], session),
+        history: history(sessions),
     },
     empty: {
         state: {...baseState, connected: true, running: false},
@@ -202,6 +251,7 @@ export const FIXTURES = {
         review: review([]),
         diffs: {},
         activity: activity([], {...session, plan: undefined, todos: [], files: []}),
+        history: history([]),
     },
     disconnected: {
         state: {...baseState, connected: false, running: false, model: '', models: []},
@@ -209,6 +259,7 @@ export const FIXTURES = {
         review: review([]),
         diffs: {},
         activity: activity([], noSession),
+        history: history([]),
     },
 };
 

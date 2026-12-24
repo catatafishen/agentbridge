@@ -75,6 +75,16 @@
     "fixture": "default"
   },
   {
+    "name": "history-empty",
+    "path": "/app/history",
+    "fixture": "empty"
+  },
+  {
+    "name": "history-session",
+    "path": "/app/history/sess-login",
+    "fixture": "default"
+  },
+  {
     "name": "more",
     "path": "/app/more",
     "fixture": "running"

@@ -1,0 +1,149 @@
+/* The History view: searching earlier sessions, and one session's turns. */
+.history-search {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: var(--space-3);
+}
+
+@media (max-width: 40rem) {
+    .history-search {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.history-search .field {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.session-list,
+.turn-list {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.session-link {
+    display: grid;
+    gap: var(--space-1);
+    min-height: var(--target);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.session-link:hover .session-label {
+    text-decoration: underline;
+}
+
+.session-title {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+/* A first prompt can be long: two lines are enough to recognise a session. */
+.session-label,
+.turn-prompt {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.session-title .badge {
+    flex: none;
+}
+
+.badge[data-status="current"] {
+    color: var(--accent);
+}
+
+.session-match {
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    font-style: italic;
+    overflow-wrap: anywhere;
+}
+
+.session-match::before {
+    content: "“";
+}
+
+.session-match::after {
+    content: "”";
+}
+
+.session-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+
+.session-branches {
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+}
+
+.session-heading {
+    overflow-wrap: anywhere;
+}
+
+/* Grid items do not shrink below their content unless told to, which would let a long line widen the page. */
+.session-list > li,
+.turn-list > li {
+    min-width: 0;
+}
+
+/* A turn's summary holds a prompt of two lines and its facts, so it wraps where a tool chip does not. */
+.turn-summary {
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    padding-block: var(--space-2);
+}
+
+.turn-prompt {
+    flex: 1 1 100%;
+}
+
+.turn-summary .chip-description {
+    flex: 1 1 auto;
+    white-space: normal;
+}
+
+.turn-body {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.history-transcript {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.commit-list {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-sm);
+}
+
+.commit-hash {
+    font-family: var(--font-mono);
+}
