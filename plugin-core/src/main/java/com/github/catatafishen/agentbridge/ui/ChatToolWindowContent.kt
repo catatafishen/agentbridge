@@ -11,6 +11,7 @@ import com.github.catatafishen.agentbridge.psi.review.AgentEditSession
 import com.github.catatafishen.agentbridge.services.*
 import com.github.catatafishen.agentbridge.session.ContextUsageService
 import com.github.catatafishen.agentbridge.session.ModelSessionOptions
+import com.github.catatafishen.agentbridge.session.SessionResumer
 import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.github.catatafishen.agentbridge.settings.ChatInputSettings
 import com.intellij.icons.AllIcons
@@ -329,11 +330,40 @@ class ChatToolWindowContent(
             ws.setOnConnect { profileId ->
                 ApplicationManager.getApplication().invokeLater { connectToAgent(profileId) }
             }
+            ws.setOnResumeSession { profileId, sessionId ->
+                ApplicationManager.getApplication().invokeLater { resumeFromWeb(profileId, sessionId) }
+            }
             ws.setOnDisconnect {
                 ApplicationManager.getApplication().invokeLater { disconnectFromAgent() }
             }
             ws.setProfilesJson(buildProfilesJson())
         }
+    }
+
+    /**
+     * Connects [profileId] continuing [sessionId], as the connect panel does when a session is picked.
+     * The web server refuses the request while an agent is connected; this checks again because an
+     * agent may have connected from the IDE since.
+     */
+    private fun resumeFromWeb(profileId: String, sessionId: String) {
+        if (agentManager.isConnected) {
+            LOG.info("Ignoring a web request to resume session $sessionId: an agent is connected")
+            return
+        }
+        val current = ConversationService.getInstance(project).findCurrentSessionId(project.basePath)
+        val reload = try {
+            SessionResumer(project).resume(
+                profileId,
+                SessionResumer.switchTarget(sessionId, current),
+                agentManager.activeProfileId == profileId
+            )
+        } catch (e: java.io.IOException) {
+            LOG.warn("Failed to switch to session $sessionId for the web UI", e)
+            connectPanel.showError("Failed to switch session: ${e.message}")
+            return
+        }
+        connectPanel.showConnecting()
+        connectToAgent(profileId, reload)
     }
 
     private fun setupUI() {

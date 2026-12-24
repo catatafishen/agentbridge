@@ -16,13 +16,15 @@ export class HistoryView extends HTMLElement {
     private sessionId: string | null = null;
 
     connectedCallback(): void {
-        const {router, history: api} = appContext();
+        const {router, store, history: api} = appContext();
         if (!this.list || !this.page) {
             const href = (appPath: string) => router.href(appPath);
             this.list = new SessionList(api, href);
-            this.page = new SessionPage(api, href);
+            this.page = new SessionPage({api, href, openChat: () => router.navigate('/chat')});
             this.append(this.list.element, this.page.element);
         }
+        const page = this.page;
+        this.cleanups.push(store.subscribe(({state}) => page.updateState(state)));
         // Turns end while the view is away; the list is read again each time it is opened.
         void this.list.load();
         this.cleanups.push(router.subscribe(match => this.showPath(match)));

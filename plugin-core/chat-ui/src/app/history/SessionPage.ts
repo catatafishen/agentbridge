@@ -1,8 +1,10 @@
 import {renderEntry} from '../chat/renderEntry';
 import {el} from '../dom';
 import {lineCounts} from '../review/ChangesList';
+import type {AppState} from '../store';
 import type {HistoryApi} from './HistoryApi';
 import {type CommitRef, formatDateTime, HISTORY_PATH, type SessionDetail, shortHash, type Turn,} from './model';
+import {ResumeCard} from './ResumeCard';
 
 function commitList(commits: readonly CommitRef[]): HTMLElement {
     return el('ul', {class: 'commit-list'}, ...commits.map(commit => el('li', {},
@@ -10,21 +12,46 @@ function commitList(commits: readonly CommitRef[]): HTMLElement {
         commit.message && el('span', {}, ' ' + commit.message))));
 }
 
-/** One session: its turns, oldest first, each opening to what was said and done in it. */
+export interface SessionPageDeps {
+    readonly api: Pick<HistoryApi, 'session' | 'turn' | 'resume'>;
+
+    href(appPath: string): string;
+
+    /** Opens the chat once a session is being resumed. */
+    openChat(): void;
+}
+
+/**
+ * One session: its turns, oldest first, each opening to what was said and done in it, and a way
+ * to continue it.
+ */
 export class SessionPage {
     readonly heading = el('h1', {class: 'session-heading', tabindex: '-1'}, 'Session');
     private readonly meta = el('p', {class: 'change-meta'});
+    private readonly resumeCard: ResumeCard;
     private readonly status = el('p', {class: 'view-lead'});
     private readonly error = el('p', {class: 'form-error', role: 'alert'});
     private readonly turns = el('ol', {class: 'turn-list'});
     readonly element: HTMLElement;
+    private readonly api: SessionPageDeps['api'];
     private shownId: string | null = null;
     private requestId = 0;
 
-    constructor(private readonly api: Pick<HistoryApi, 'session' | 'turn'>, href: (appPath: string) => string) {
+    constructor(deps: SessionPageDeps) {
+        this.api = deps.api;
+        this.resumeCard = new ResumeCard({
+            resume: (sessionId, profileId) => deps.api.resume(sessionId, profileId),
+            openChat: () => deps.openChat(),
+            href: appPath => deps.href(appPath),
+        });
         this.element = el('section', {class: 'view history-session'},
-            el('a', {class: 'back-link', href: href(HISTORY_PATH)}, '← All sessions'),
-            this.heading, this.meta, this.status, this.error, this.turns);
+            el('a', {class: 'back-link', href: deps.href(HISTORY_PATH)}, '← All sessions'),
+            this.heading, this.meta, this.resumeCard.element, this.status, this.error, this.turns);
+    }
+
+    /** The IDE's state, which decides whether the session can be resumed. */
+    updateState(state: AppState | null): void {
+        this.resumeCard.updateState(state);
     }
 
     /** Shows the session with this id, reading it again when it is not the one on screen. */
@@ -34,6 +61,7 @@ export class SessionPage {
         const request = ++this.requestId;
         this.heading.textContent = 'Session';
         this.meta.replaceChildren();
+        this.resumeCard.showSession(null);
         this.turns.replaceChildren();
         this.error.textContent = '';
         this.status.textContent = 'Loading the session…';
@@ -57,6 +85,7 @@ export class SessionPage {
         this.meta.replaceChildren(
             el('span', {}, `${session.agent} · ${formatDateTime(session.started)}`),
             session.current ? el('span', {class: 'badge', 'data-status': 'current'}, 'Current') : '');
+        this.resumeCard.showSession(session);
         this.status.textContent = session.turns.length === 1 ? '1 turn' : `${session.turns.length} turns`;
         this.turns.replaceChildren(...session.turns.map(turn => this.turnItem(turn)));
     }

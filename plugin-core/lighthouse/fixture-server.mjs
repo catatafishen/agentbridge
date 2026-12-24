@@ -24,9 +24,13 @@ const ASSETS = {
 };
 const HTML = 'text/html; charset=utf-8';
 const JSON_TYPE = 'application/json; charset=utf-8';
-/** The action endpoints of ChatWebServer.java and WebReviewRoutes.java that the web UI posts to. */
+/**
+ * The action endpoints of ChatWebServer.java, WebReviewRoutes.java and WebHistoryRoutes.java that
+ * the web UI posts to.
+ */
 const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-nudge', '/connect', '/set-model',
-    '/api/v1/review/approve', '/api/v1/review/unapprove', '/api/v1/review/approve-all', '/api/v1/review/revert']);
+    '/api/v1/review/approve', '/api/v1/review/unapprove', '/api/v1/review/approve-all', '/api/v1/review/revert',
+    '/api/v1/history/resume']);
 const CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; "
     + "form-action 'self'; frame-ancestors 'none'";
 const PAIR_MESSAGE_MARKER = '<!--PAIR_MESSAGE-->';

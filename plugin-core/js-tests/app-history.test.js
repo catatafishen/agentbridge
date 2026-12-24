@@ -11,6 +11,7 @@ import {
 import {HistoryApi} from '../chat-ui/src/app/history/HistoryApi.ts';
 import {resultSummary, SEARCH_DELAY_MS, SessionList} from '../chat-ui/src/app/history/SessionList.ts';
 import {SessionPage} from '../chat-ui/src/app/history/SessionPage.ts';
+import {preferredProfile, resumeOffer} from '../chat-ui/src/app/history/ResumeCard.ts';
 import {matchRoute} from '../chat-ui/src/app/router.ts';
 import {ROUTES} from '../chat-ui/src/app/context.ts';
 
@@ -192,11 +193,11 @@ describe('SessionPage', () => {
         details.dispatchEvent(new Event('toggle'));
     };
 
+    const pageWith = (api, openChat = vi.fn()) =>
+        new SessionPage({api: {resume: vi.fn(), ...api}, href, openChat});
+
     it('shows the session’s turns in order', async () => {
-        const page = new SessionPage({
-            session: vi.fn().mockResolvedValue(parseSessionDetail(detail())),
-            turn: vi.fn()
-        }, href);
+        const page = pageWith({session: vi.fn().mockResolvedValue(parseSessionDetail(detail())), turn: vi.fn()});
         await page.show('s1');
         expect(page.heading.textContent).toBe('Fix the login test');
         expect([...page.element.querySelectorAll('.turn-prompt')].map(p => p.textContent))
@@ -204,14 +205,14 @@ describe('SessionPage', () => {
     });
 
     it('says when there is no such session', async () => {
-        const page = new SessionPage({session: vi.fn().mockResolvedValue(null), turn: vi.fn()}, href);
+        const page = pageWith({session: vi.fn().mockResolvedValue(null), turn: vi.fn()});
         await page.show('gone');
         expect(page.element.textContent).toContain('There is no such session');
     });
 
     it('loads a turn’s transcript once, when it is first opened', async () => {
         const turn = vi.fn().mockResolvedValue(parseTurnTranscript(transcript));
-        const page = new SessionPage({session: vi.fn().mockResolvedValue(parseSessionDetail(detail())), turn}, href);
+        const page = pageWith({session: vi.fn().mockResolvedValue(parseSessionDetail(detail())), turn});
         await page.show('s1');
         const second = page.element.querySelectorAll('details')[1];
         open(second);
@@ -227,12 +228,88 @@ describe('SessionPage', () => {
     it('lets a turn that failed to load be opened again to retry', async () => {
         const turn = vi.fn().mockRejectedValueOnce(new Error('offline'))
             .mockResolvedValueOnce(parseTurnTranscript(transcript));
-        const page = new SessionPage({session: vi.fn().mockResolvedValue(parseSessionDetail(detail())), turn}, href);
+        const page = pageWith({session: vi.fn().mockResolvedValue(parseSessionDetail(detail())), turn});
         await page.show('s1');
         const first = page.element.querySelector('details');
         open(first);
         await vi.waitFor(() => expect(first.textContent).toContain('Could not load this turn'));
         open(first);
         await vi.waitFor(() => expect(first.textContent).toContain('It reads the clock.'));
+    });
+
+    const state = (overrides = {}) => ({
+        project: 'p', version: '1', connected: false, running: false, model: '', models: [],
+        profiles: [{id: 'copilot', name: 'Copilot'}, {id: 'claude', name: 'Claude Code'}], ...overrides,
+    });
+
+    it('offers to resume the session with the agent that worked on it, then opens the chat', async () => {
+        const resume = vi.fn().mockResolvedValue(undefined);
+        const openChat = vi.fn();
+        const page = pageWith({
+            session: vi.fn().mockResolvedValue(parseSessionDetail(detail({current: false}))),
+            turn: vi.fn(),
+            resume,
+        }, openChat);
+        page.updateState(state());
+        await page.show('s1');
+        const card = page.element.querySelector('.resume-card');
+        expect(card.hidden).toBe(false);
+        expect(card.querySelector('select').value).toBe('claude');
+        card.querySelector('form').dispatchEvent(new Event('submit', {cancelable: true}));
+        await vi.waitFor(() => expect(openChat).toHaveBeenCalledOnce());
+        expect(resume).toHaveBeenCalledWith('s1', 'claude');
+    });
+
+    it('says what went wrong when the session cannot be resumed', async () => {
+        const page = pageWith({
+            session: vi.fn().mockResolvedValue(parseSessionDetail(detail())),
+            turn: vi.fn(),
+            resume: vi.fn().mockRejectedValue(new Error('HTTP 409')),
+        });
+        page.updateState(state());
+        await page.show('s1');
+        const card = page.element.querySelector('.resume-card');
+        card.querySelector('form').dispatchEvent(new Event('submit', {cancelable: true}));
+        await vi.waitFor(() => expect(card.querySelector('[role="alert"]').textContent)
+            .toMatch(/Could not resume this session/));
+        expect(card.querySelector('button').disabled).toBe(false);
+    });
+
+    it('while an agent is connected, points to the chat instead of offering to resume', async () => {
+        const page = pageWith({session: vi.fn().mockResolvedValue(parseSessionDetail(detail())), turn: vi.fn()});
+        await page.show('s1');
+        const card = page.element.querySelector('.resume-card');
+        expect(card.hidden).toBe(true);
+        page.updateState(state({connected: true}));
+        expect(card.hidden).toBe(false);
+        expect(card.querySelector('form').hidden).toBe(true);
+        expect(card.querySelector('h2').textContent).toBe('Continued in Chat');
+        expect(card.querySelector('a').hidden).toBe(false);
+        expect(card.querySelector('a').getAttribute('href')).toBe('/app/chat');
+        page.updateState(state({connected: false}));
+        expect(card.querySelector('a').hidden).toBe(true);
+        expect(card.querySelector('h2').textContent).toBe('Resume this session');
+    });
+});
+
+describe('resuming a session', () => {
+    it('is offered only while no agent is connected', () => {
+        expect(resumeOffer(null, false)).toBe('hidden');
+        expect(resumeOffer({connected: false}, true)).toBe('offer');
+        expect(resumeOffer({connected: true}, true)).toBe('current');
+        expect(resumeOffer({connected: true}, false)).toBe('busy');
+    });
+
+    it('preselects the agent that worked on the session, else the first one', () => {
+        const profiles = [{id: 'a', name: 'Copilot'}, {id: 'b', name: 'Claude Code'}];
+        expect(preferredProfile(profiles, 'Claude Code')).toBe('b');
+        expect(preferredProfile(profiles, 'Junie')).toBe('a');
+        expect(preferredProfile([], 'Junie')).toBe('');
+    });
+
+    it('posts the session and the agent to the IDE', async () => {
+        const post = vi.fn().mockResolvedValue(undefined);
+        await new HistoryApi({fetch: vi.fn(), onUnauthorized: vi.fn()}, post).resume('s1', 'claude');
+        expect(post).toHaveBeenCalledWith('/api/v1/history/resume', {sessionId: 's1', profileId: 'claude'});
     });
 });
