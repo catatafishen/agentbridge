@@ -75,6 +75,37 @@ describe('renderMarkdown inline links', () => {
     });
 });
 
+describe('renderMarkdown tables', () => {
+    const count = (html, tag) => (html.match(new RegExp(`<${tag}>`, 'g')) ?? []).length;
+
+    it('keeps all rows of a table in one table, with only the first as a header', () => {
+        const html = renderMarkdown('| A | B |\n|---|:-:|\n| 1 | 2 |\n| 3 | 4 |');
+        expect(count(html, 'table')).toBe(1);
+        expect(count(html, 'th')).toBe(2);
+        expect(count(html, 'td')).toBe(4);
+        expect(html).toBe('<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr>'
+            + '<tr><td>3</td><td>4</td></tr></table>');
+    });
+
+    it('ends a list where a table starts', () => {
+        const html = renderMarkdown('- item\n| A | B |\n|---|---|\n| 1 | 2 |');
+        expect(html).toBe('<ul><li>item</li></ul><table><tr><th>A</th><th>B</th></tr>'
+            + '<tr><td>1</td><td>2</td></tr></table>');
+    });
+
+    it('ends a table where a list or a paragraph starts', () => {
+        expect(renderMarkdown('| A | B |\n| 1 | 2 |\n- item'))
+            .toBe('<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><ul><li>item</li></ul>');
+        expect(renderMarkdown('| A | B |\ntext')).toBe('<table><tr><th>A</th><th>B</th></tr></table><p>text</p>');
+    });
+
+    it('starts a new table, with its own header, after a blank line', () => {
+        const html = renderMarkdown('| A |  |\n\n| B |  |\n| 1 |  |');
+        expect(count(html, 'table')).toBe(2);
+        expect(count(html, 'th')).toBe(4);
+    });
+});
+
 describe('renderMarkdown pathological input', () => {
     // Guards against super-linear regex backtracking: with the previous patterns each of these
     // took seconds at this size, now they are linear and finish in a few milliseconds.
