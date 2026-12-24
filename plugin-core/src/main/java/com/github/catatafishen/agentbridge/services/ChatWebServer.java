@@ -10,12 +10,14 @@ import com.github.catatafishen.agentbridge.psi.review.EditApprovalDiffTabs;
 import com.github.catatafishen.agentbridge.psi.review.ReviewItem;
 import com.github.catatafishen.agentbridge.psi.review.ReviewSessionTopic;
 import com.github.catatafishen.agentbridge.services.web.IdeActivitySource;
+import com.github.catatafishen.agentbridge.services.web.IdeHistorySource;
 import com.github.catatafishen.agentbridge.services.web.PasswordSafeSessionPersistence;
 import com.github.catatafishen.agentbridge.services.web.WebActivityRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebAppRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebAuth;
 import com.github.catatafishen.agentbridge.services.web.WebChatFeed;
 import com.github.catatafishen.agentbridge.services.web.WebEventBus;
+import com.github.catatafishen.agentbridge.services.web.WebHistoryRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebPairingCodes;
 import com.github.catatafishen.agentbridge.services.web.WebReviewRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
@@ -178,6 +180,7 @@ public final class ChatWebServer implements Disposable {
     private final WebChatFeed chatFeed;
     private final WebReviewRoutes reviewRoutes;
     private final WebActivityRoutes activityRoutes;
+    private final WebHistoryRoutes historyRoutes;
 
     public ChatWebServer(@NotNull Project project) {
         this.project = project;
@@ -199,6 +202,7 @@ public final class ChatWebServer implements Disposable {
         LiveToolCallService toolCalls = LiveToolCallService.getInstance(project);
         toolCalls.addChangeListener(toolCallListener);
         Disposer.register(this, () -> toolCalls.removeChangeListener(toolCallListener));
+        historyRoutes = new WebHistoryRoutes(new IdeHistorySource(project));
     }
 
     /** {@link WebReviewRoutes.Review} over the project's {@link AgentEditSession}. */
@@ -555,6 +559,7 @@ public final class ChatWebServer implements Disposable {
         webApp.register((path, handler) -> route(server, path, handler));
         reviewRoutes.register((path, handler) -> route(server, path, handler));
         activityRoutes.register((path, handler) -> route(server, path, handler));
+        historyRoutes.register((path, handler) -> route(server, path, handler));
         route(server, "/", this::handleRoot);
         route(server, "/chat.css", ex -> serveClasspath(ex, "/chat/chat.css", "text/css; charset=utf-8"));
         route(server, "/chat.bundle.js", ex -> serveClasspath(ex, "/chat/chat-components.js", JS_CONTENT_TYPE));
