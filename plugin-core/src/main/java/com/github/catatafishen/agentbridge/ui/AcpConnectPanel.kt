@@ -2,8 +2,11 @@ package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.BuildInfo
 import com.github.catatafishen.agentbridge.psi.PsiBridgeService
-import com.github.catatafishen.agentbridge.services.*
-import com.github.catatafishen.agentbridge.session.SessionSwitchService
+import com.github.catatafishen.agentbridge.services.ActiveAgentManager
+import com.github.catatafishen.agentbridge.services.AgentProfile
+import com.github.catatafishen.agentbridge.services.McpHttpServer
+import com.github.catatafishen.agentbridge.services.McpServerControl
+import com.github.catatafishen.agentbridge.session.SessionResumer
 import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.github.catatafishen.agentbridge.settings.McpServerSettings
 import com.github.catatafishen.agentbridge.ui.sessions.SessionPickerDialog
@@ -725,47 +728,24 @@ class AcpConnectPanel(
      * stays.
      */
     private fun applySessionChoice(profileId: String): Boolean {
-        val settings = GenericSettings(profileId, project)
-        val sameAgent = agentManager.activeProfileId == profileId
-        val sessionSwitch = SessionSwitchService.getInstance(project)
-        val conversations = ConversationService.getInstance(project)
-
+        val resumer = SessionResumer(project)
         return when (val choice = sessionCombo.selectedItem as? SessionChoice) {
             is SessionChoice.None -> {
-                settings.resumeSessionId = null
-                // Clear Claude CLI resume state so it starts fresh (no --resume). An agent switch exports nothing
-                // to replace it, since the current session id is reset below.
-                sessionSwitch.clearClaudeResumeState()
-                // Delete the session ID file so restoreConversation() finds nothing and
-                // the chat pane opens empty rather than restoring the previous session.
-                conversations.resetCurrentSessionId(project.basePath)
+                resumer.startFresh(profileId)
                 true
             }
 
             is SessionChoice.Latest, is SessionChoice.Older -> {
-                val target = choice.switchTarget(conversations.findCurrentSessionId(project.basePath))
-                val switched = target != null && switchCurrentSession(target)
-                if (switched) settings.resumeSessionId = null
-                // For an agent switch, onAgentSwitch() prepares the session instead.
-                if (sameAgent) sessionSwitch.prepareSession(profileId)
-                switched
+                val current = ConversationService.getInstance(project).findCurrentSessionId(project.basePath)
+                try {
+                    resumer.resume(profileId, choice.switchTarget(current), agentManager.activeProfileId == profileId)
+                } catch (e: java.io.IOException) {
+                    statusBanner.showError("Failed to switch session: ${e.message}")
+                    false
+                }
             }
 
             null -> false // no selection — keep defaults
-        }
-    }
-
-    /** Makes [sessionId] the current session; false (with an error banner) when the id file cannot be written. */
-    private fun switchCurrentSession(sessionId: String): Boolean {
-        val sessionsDir = com.github.catatafishen.agentbridge.session.exporters.ExportUtils.sessionsDir(project)
-        val currentIdFile = java.io.File(sessionsDir, ".current-session-id")
-        return try {
-            sessionsDir.mkdirs()
-            currentIdFile.writeText(sessionId)
-            true
-        } catch (e: Exception) {
-            statusBanner.showError("Failed to switch session: ${e.message}")
-            false
         }
     }
 

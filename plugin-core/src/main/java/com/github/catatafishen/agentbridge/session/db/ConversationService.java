@@ -44,11 +44,15 @@ public final class ConversationService implements Disposable {
 
     private static final String CURRENT_SESSION_FILE = ".current-session-id";
     private static final int MAX_SESSION_NAME_LENGTH = 60;
-    /** Turns loaded when a conversation is restored; older ones load on demand. */
+    /**
+     * Turns loaded when a conversation is restored; older ones load on demand.
+     */
     private static final int RECENT_TURNS_LIMIT = 50;
 
     private final Project project;
-    /** Set only by the test constructor; production code reaches the database through {@link #project}. */
+    /**
+     * Set only by the test constructor; production code reaches the database through {@link #project}.
+     */
     private final @Nullable ConversationDatabase injectedDatabase;
     private final AgentSessionStore agentSessions =
         new AgentSessionStore(this::agentSessionDatabase, this::enqueueWrite);
@@ -146,7 +150,9 @@ public final class ConversationService implements Disposable {
         return PlatformApiCompat.getService(project, ConversationService.class);
     }
 
-    /** Each agent's own session per conversation. */
+    /**
+     * Each agent's own session per conversation.
+     */
     @NotNull
     public AgentSessionStore agentSessions() {
         return agentSessions;
@@ -549,7 +555,9 @@ public final class ConversationService implements Disposable {
         return new SessionSearch(db).listBranches();
     }
 
-    /** The turns whose work produced the given commit (hash prefix of at least 4 characters). */
+    /**
+     * The turns whose work produced the given commit (hash prefix of at least 4 characters).
+     */
     @NotNull
     public List<SessionSearch.CommitTurn> turnsForCommit(@NotNull String hashPrefix) {
         ConversationDatabase db = getInitializedDbOrNull();
@@ -627,6 +635,17 @@ public final class ConversationService implements Disposable {
      */
     public void archive() {
         // Intentional no-op: the session ID file must survive for restoreConversation() to read.
+    }
+
+    /**
+     * Makes {@code sessionId} the current session, the one the chat restores and continues.
+     *
+     * @throws IOException when the {@code .current-session-id} file cannot be written
+     */
+    public void setCurrentSessionId(@Nullable String basePath, @NotNull String sessionId) throws IOException {
+        File idFile = currentSessionIdFile(basePath);
+        Files.createDirectories(idFile.getParentFile().toPath());
+        Files.writeString(idFile.toPath(), sessionId, StandardCharsets.UTF_8);
     }
 
     /**
