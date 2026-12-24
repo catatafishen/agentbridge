@@ -6,9 +6,7 @@ import com.google.gson.JsonObject;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -20,9 +18,9 @@ import java.util.function.Supplier;
  *
  * <p>The chat panel reports every change here after it has updated its own entry store. Entries
  * are sent whole ({@value #ENTRY_EVENT}) except streamed text, which is sent as the appended part
- * ({@value #DELTA_EVENT}). Whatever waits for the user (permission requests, a question, nudges
- * not yet delivered) is tracked here and sent as one object ({@value #PENDING_EVENT}) each time it
- * changes, so a browser never has to reconstruct it from individual events.</p>
+ * ({@value #DELTA_EVENT}). Whatever waits for the user or for the turn to end (see
+ * {@link WebChatPending}) is sent as one object ({@value #PENDING_EVENT}) each time it changes, so a
+ * browser never has to reconstruct it from individual events.</p>
  *
  * <p>Nothing is serialised or published while the web server is not running.</p>
  */
@@ -58,10 +56,13 @@ public final class WebChatFeed {
     public record Option(@NotNull String label, @NotNull String text) {
     }
 
-    private record Permission(String tool, String description) {
-    }
-
-    private record Question(String reqId, String text, List<Option> options, long deadline) {
+    /**
+     * A question button that runs an IDE tool and answers with its result. The browser picks it
+     * by its position in the question's list of actions.
+     *
+     * @param style the button's style name ({@code default}, {@code primary}, {@code danger}, ...)
+     */
+    public record Action(@NotNull String label, @NotNull String tool, @NotNull String style) {
     }
 
     private final WebEventBus events;
@@ -70,9 +71,7 @@ public final class WebChatFeed {
     private final LongSupplier clock;
     private final Consumer<WebNotifier.Kind> attention;
 
-    private final Map<String, Permission> permissions = new LinkedHashMap<>();
-    private final Map<String, String> nudges = new LinkedHashMap<>();
-    private @Nullable Question question;
+    private final WebChatPending pending = new WebChatPending();
     private @Nullable Supplier<List<EntryData>> entries;
 
     private @Nullable String deltaId;
@@ -101,11 +100,7 @@ public final class WebChatFeed {
      */
     public synchronized void attach(@Nullable Supplier<List<EntryData>> entries) {
         this.entries = entries;
-        if (entries == null) {
-            permissions.clear();
-            nudges.clear();
-            question = null;
-        }
+        if (entries == null) pending.clear();
         reset();
     }
 
@@ -175,47 +170,66 @@ public final class WebChatFeed {
 
     public synchronized void permissionRequested(@NotNull String reqId, @NotNull String tool,
                                                  @NotNull String description) {
-        boolean isNew = permissions.put(reqId, new Permission(tool, description)) == null;
+        boolean isNew = pending.addPermission(reqId, tool, description);
         publishPending();
         if (isNew && active.getAsBoolean()) attention.accept(WebNotifier.Kind.PERMISSION);
     }
 
     public synchronized void permissionResolved(@NotNull String reqId) {
-        if (permissions.remove(reqId) != null) publishPending();
+        if (pending.removePermission(reqId)) publishPending();
     }
 
     /**
      * A question replaces the one before it: the panel only ever waits for one answer.
+     *
+     * @param actions buttons that run an IDE tool, in the order the browser refers to them by
      */
     public synchronized void questionAsked(@NotNull String reqId, @NotNull String text,
-                                           @NotNull List<Option> options, long deadlineEpochMillis) {
-        boolean isNew = question == null || !question.reqId().equals(reqId);
-        question = new Question(reqId, text, List.copyOf(options), deadlineEpochMillis);
+                                           @NotNull List<Option> options, @NotNull List<Action> actions,
+                                           long deadlineEpochMillis) {
+        boolean isNew = pending.ask(new WebChatPending.Question(
+            reqId, text, List.copyOf(options), List.copyOf(actions), deadlineEpochMillis));
         publishPending();
         if (isNew && active.getAsBoolean()) attention.accept(WebNotifier.Kind.QUESTION);
     }
 
     public synchronized void questionExtended(@NotNull String reqId, long deadlineEpochMillis) {
-        Question current = question;
-        if (current == null || !current.reqId().equals(reqId)) return;
-        question = new Question(reqId, current.text(), current.options(), deadlineEpochMillis);
-        publishPending();
+        if (pending.extendQuestion(reqId, deadlineEpochMillis)) publishPending();
     }
 
     public synchronized void questionResolved(@NotNull String reqId) {
-        Question current = question;
-        if (current == null || !current.reqId().equals(reqId)) return;
-        question = null;
-        publishPending();
+        if (pending.resolveQuestion(reqId)) publishPending();
     }
 
     public synchronized void nudgeQueued(@NotNull String id, @NotNull String text) {
-        nudges.put(id, text);
+        pending.addNudge(id, text);
         publishPending();
     }
 
     public synchronized void nudgeDone(@NotNull String id) {
-        if (nudges.remove(id) != null) publishPending();
+        if (pending.removeNudge(id)) publishPending();
+    }
+
+    /**
+     * A message waits to be sent when the current turn ends.
+     *
+     * @param caption shown above it, such as the countdown of a scheduled send
+     */
+    public synchronized void messageQueued(@NotNull String id, @NotNull String text, @Nullable String caption) {
+        pending.queue(id, text, caption);
+        publishPending();
+    }
+
+    public synchronized void queuedCaptionChanged(@NotNull String id, @NotNull String caption) {
+        if (pending.captionQueued(id, caption)) publishPending();
+    }
+
+    public synchronized void queuedMessageRemoved(@NotNull String id) {
+        if (pending.unqueue(id)) publishPending();
+    }
+
+    public synchronized void queuedMessageRemovedByText(@NotNull String text) {
+        if (pending.unqueueText(text)) publishPending();
     }
 
     /**
@@ -230,63 +244,14 @@ public final class WebChatFeed {
         JsonObject snapshot = new JsonObject();
         snapshot.add("entries", array);
         snapshot.addProperty("truncated", from > 0);
-        snapshot.add("pending", pending());
+        snapshot.add("pending", pending.toJson(clock.getAsLong()));
         return snapshot;
     }
 
     private void publishPending() {
         if (!active.getAsBoolean()) return;
         flushDelta();
-        events.publish(PENDING_EVENT, pending());
-    }
-
-    private JsonObject pending() {
-        JsonArray permissionArray = new JsonArray();
-        permissions.forEach((reqId, permission) -> {
-            JsonObject item = new JsonObject();
-            item.addProperty("reqId", reqId);
-            item.addProperty("tool", permission.tool());
-            item.addProperty("description", permission.description());
-            permissionArray.add(item);
-        });
-        JsonArray nudgeArray = new JsonArray();
-        nudges.forEach((id, text) -> {
-            JsonObject item = new JsonObject();
-            item.addProperty("id", id);
-            item.addProperty("text", text);
-            nudgeArray.add(item);
-        });
-        JsonObject pending = new JsonObject();
-        pending.add("permissions", permissionArray);
-        pending.add("question", questionJson());
-        pending.add("nudges", nudgeArray);
-        return pending;
-    }
-
-    /**
-     * The open question, or JSON null. One whose deadline has passed is dropped: the IDE retires
-     * its card without telling anyone, and the tool that asked has stopped waiting.
-     */
-    private @Nullable JsonObject questionJson() {
-        Question current = question;
-        if (current == null) return null;
-        if (current.deadline() <= clock.getAsLong()) {
-            question = null;
-            return null;
-        }
-        JsonArray options = new JsonArray();
-        for (Option option : current.options()) {
-            JsonObject item = new JsonObject();
-            item.addProperty("label", option.label());
-            item.addProperty("text", option.text());
-            options.add(item);
-        }
-        JsonObject json = new JsonObject();
-        json.addProperty("reqId", current.reqId());
-        json.addProperty("question", current.text());
-        json.add("options", options);
-        json.addProperty("deadline", current.deadline());
-        return json;
+        events.publish(PENDING_EVENT, pending.toJson(clock.getAsLong()));
     }
 
     private synchronized void flushScheduledDelta() {

@@ -2890,10 +2890,8 @@ class ChatToolWindowContent(
                     promptTextArea.text = text
                     return@invokeLater
                 }
+                unqueueMessage(id, text)
                 promptTextArea.text = text
-                val idx = queuedTexts.lastIndexOf(text)
-                if (idx >= 0) queuedTexts.removeAt(idx)
-                refreshShortcutHints()
             }
         }
         Disposer.register(toolWindow.disposable, consolePanel)
@@ -3033,17 +3031,55 @@ class ChatToolWindowContent(
         ws.setOnSelectModel { modelId ->
             ApplicationManager.getApplication().invokeLater { modelSelector.selectModelById(modelId) }
         }
+        ws.setOnQueue { text ->
+            ApplicationManager.getApplication().invokeLater {
+                // Queueing only makes sense while a turn runs; otherwise the message goes now.
+                if (isSending) queueMessage(text) else sendPromptDirectly(text)
+            }
+        }
+        ws.setOnCancelQueued { id ->
+            ApplicationManager.getApplication().invokeLater {
+                if (id == SCHEDULED_SEND_ID) {
+                    scheduledSend.cancel()
+                } else {
+                    broadcastPanel.nativePanel.queuedMessageText(id)?.let { unqueueMessage(id, it) }
+                }
+            }
+        }
+        ws.setOnQuestionAction { reqId, index ->
+            broadcastPanel.pressQuestionAction(reqId, index)
+        }
     }
 
     private fun onQueueMessageClicked() {
         val rawText = promptTextArea.text.trim()
         if (rawText.isEmpty()) return
         if (authService.pendingAuthError != null) return
-        val id = System.currentTimeMillis().toString()
         promptTextArea.text = ""
+        queueMessage(rawText)
+    }
+
+    /** Queues [text] to be sent when the current turn ends. Must be called on the EDT. */
+    private fun queueMessage(text: String) {
+        val rawText = text.trim()
+        if (rawText.isEmpty()) return
+        if (authService.pendingAuthError != null) return
+        val id = System.currentTimeMillis().toString()
         consolePanel.showQueuedMessage(id, rawText)
         AgentNudgeService.getInstance(project).enqueueMessage(rawText)
         queuedTexts.addLast(rawText)
+        refreshShortcutHints()
+    }
+
+    /**
+     * Takes a queued message back: out of the send queue, the panel and the recall stack, so it is
+     * not also sent when the turn ends. Must be called on the EDT.
+     */
+    private fun unqueueMessage(id: String, text: String) {
+        AgentNudgeService.getInstance(project).removeQueuedMessage(text)
+        consolePanel.removeQueuedMessage(id)
+        val idx = queuedTexts.lastIndexOf(text)
+        if (idx >= 0) queuedTexts.removeAt(idx)
         refreshShortcutHints()
     }
 

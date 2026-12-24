@@ -30,6 +30,7 @@ const JSON_TYPE = 'application/json; charset=utf-8';
  * the web UI posts to.
  */
 const ACTIONS = new Set(['/prompt', '/nudge', '/stop', '/permission', '/cancel-nudge', '/connect', '/disconnect',
+    '/queue', '/cancel-queued', '/question-action',
     '/set-model',
     '/api/v1/review/approve', '/api/v1/review/unapprove', '/api/v1/review/approve-all', '/api/v1/review/revert',
     '/api/v1/history/resume', '/api/v1/push/subscribe', '/api/v1/push/unsubscribe']);

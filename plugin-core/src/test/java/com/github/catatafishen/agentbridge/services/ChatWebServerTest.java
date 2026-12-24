@@ -34,4 +34,22 @@ class ChatWebServerTest {
     void jsonString_convertsNumberToString() {
         assertEquals("42.0", ChatWebServer.jsonString("{\"key\":42}", "key"));
     }
+
+    @Test
+    void jsonIndex_readsAWholeNumber() {
+        assertEquals(0, ChatWebServer.jsonIndex("{\"index\":0}"));
+        assertEquals(3, ChatWebServer.jsonIndex("{\"index\":3}"));
+    }
+
+    @Test
+    void jsonIndex_refusesWhatIsNotANonNegativeWholeNumber() {
+        assertNull(ChatWebServer.jsonIndex("{\"index\":-1}"));
+        assertNull(ChatWebServer.jsonIndex("{\"index\":1.5}"));
+        assertNull(ChatWebServer.jsonIndex("{\"index\":\"1\"}"));
+        assertNull(ChatWebServer.jsonIndex("{\"index\":99999999999}"));
+        assertNull(ChatWebServer.jsonIndex("{\"other\":1}"));
+        assertNull(ChatWebServer.jsonIndex("[1]"));
+        assertNull(ChatWebServer.jsonIndex("not json"));
+        assertNull(ChatWebServer.jsonIndex(""));
+    }
 }
