@@ -76,9 +76,18 @@ ab-chat-view {
     outline-offset: -2px;
 }
 
-.chat-list {
-    display: grid;
-    gap: var(--space-3);
+/*
+ * Block flow rather than a grid: consecutive tool chips are inline and share rows like words, as
+ * in the IDE, while messages and notes are blocks that start a row of their own.
+ */
+.chat-list,
+.subagent-transcript {
+    display: flow-root;
+}
+
+.chat-list > * + *,
+.subagent-transcript > * + * {
+    margin-top: var(--space-3);
 }
 
 .chat-list:empty {
@@ -89,14 +98,22 @@ ab-chat-view {
     display: grid;
     gap: var(--space-1);
     min-width: 0;
-}
-
-.msg-user {
-    justify-self: end;
-    max-width: 85%;
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius);
-    background: var(--accent-soft);
+}
+
+/* Bubble tints and borders as the IDE draws them, in the accents picked in its settings. */
+.msg-user {
+    width: fit-content;
+    max-width: 85%;
+    margin-inline-start: auto;
+    border: 1px solid color-mix(in srgb, var(--accent-user) 18%, transparent);
+    background: color-mix(in srgb, var(--accent-user) 10%, transparent);
+}
+
+.msg-agent {
+    border: 1px solid color-mix(in srgb, var(--accent-agent) 14%, transparent);
+    background: color-mix(in srgb, var(--accent-agent) 5%, transparent);
 }
 
 .msg-meta {
@@ -159,6 +176,114 @@ ab-chat-view {
     padding: var(--space-1) var(--space-2);
     border: 1px solid var(--border);
     text-align: left;
+    vertical-align: top;
+}
+
+.markdown th {
+    background: var(--surface);
+    font-weight: 600;
+}
+
+/*
+ * A tool call, sub-agent or thinking step: the status mark and a short label in the colour of the
+ * tool's kind. Inline, so a run of them fills rows; opened, it takes the whole width for its details.
+ */
+.tool-chip {
+    --chip-kind: var(--kind-other);
+
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: top;
+}
+
+.tool-chip[data-kind="read"] {
+    --chip-kind: var(--kind-read);
+}
+
+.tool-chip[data-kind="search"] {
+    --chip-kind: var(--kind-search);
+}
+
+.tool-chip[data-kind="edit"] {
+    --chip-kind: var(--kind-edit);
+}
+
+.tool-chip[data-kind="execute"] {
+    --chip-kind: var(--kind-execute);
+}
+
+/* Chips in a row sit closer than the blocks around them. */
+.chat-list > .tool-chip,
+.subagent-transcript > .tool-chip {
+    margin-top: var(--space-2);
+    margin-inline-end: var(--space-1);
+}
+
+.tool-chip[open] {
+    display: block;
+}
+
+.tool-chip-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    width: fit-content;
+    max-width: 100%;
+    min-height: 1.75rem;
+    padding: 0 var(--space-3) 0 var(--space-1);
+    border: 1px solid color-mix(in srgb, var(--chip-kind) 22%, transparent);
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--chip-kind) 10%, transparent);
+    /* The kind's colour, darkened (or lightened) towards the text so it stays readable. */
+    color: color-mix(in srgb, var(--chip-kind) 60%, var(--text));
+    font-size: var(--text-sm);
+    list-style: none;
+    cursor: pointer;
+}
+
+.tool-chip-summary::-webkit-details-marker {
+    display: none;
+}
+
+.tool-chip-summary:hover {
+    border-color: color-mix(in srgb, var(--chip-kind) 32%, transparent);
+    background: color-mix(in srgb, var(--chip-kind) 18%, transparent);
+}
+
+.tool-chip-mark {
+    flex: none;
+    color: var(--chip-kind);
+}
+
+.tool-chip-mark[data-mark="spinner"] {
+    animation: tool-chip-spin 1s linear infinite;
+}
+
+@keyframes tool-chip-spin {
+    to {
+        transform: rotate(1turn);
+    }
+}
+
+.tool-chip-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tool-chip-body {
+    display: grid;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid color-mix(in srgb, var(--chip-kind) 22%, transparent);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+
+.tool-chip-heading {
+    font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
 .chip {
@@ -230,8 +355,6 @@ ab-chat-view {
 
 /* A sub-agent's own steps, set in from the main transcript. */
 .subagent-transcript {
-    display: grid;
-    gap: var(--space-2);
     padding: var(--space-3);
     border-top: 1px solid var(--border);
     border-inline-start: 3px solid var(--border);

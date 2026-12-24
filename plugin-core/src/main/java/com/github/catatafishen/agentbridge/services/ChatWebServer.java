@@ -10,11 +10,13 @@ import com.github.catatafishen.agentbridge.psi.review.EditApprovalDiffTabs;
 import com.github.catatafishen.agentbridge.psi.review.ReviewItem;
 import com.github.catatafishen.agentbridge.psi.review.ReviewSessionTopic;
 import com.github.catatafishen.agentbridge.services.web.IdeActivitySource;
+import com.github.catatafishen.agentbridge.services.web.IdeAppearance;
 import com.github.catatafishen.agentbridge.services.web.IdeHistorySource;
 import com.github.catatafishen.agentbridge.services.web.IdeSettingsSource;
 import com.github.catatafishen.agentbridge.services.web.PasswordSafeSessionPersistence;
 import com.github.catatafishen.agentbridge.services.web.WebActivityRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebAppRoutes;
+import com.github.catatafishen.agentbridge.services.web.WebAppearanceRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebAuth;
 import com.github.catatafishen.agentbridge.services.web.WebChatFeed;
 import com.github.catatafishen.agentbridge.services.web.WebCommandRoutes;
@@ -151,6 +153,7 @@ public final class ChatWebServer implements Disposable {
     private final WebSettingsRoutes settingsRoutes;
     private final WebPushRoutes pushRoutes;
     private final WebCommandRoutes commandRoutes;
+    private final WebAppearanceRoutes appearanceRoutes;
     private final WebPromptRoutes promptRoutes;
     private final WebNotifier notifier;
 
@@ -195,6 +198,7 @@ public final class ChatWebServer implements Disposable {
         });
         settingsRoutes = new WebSettingsRoutes(new IdeSettingsSource(project));
         commandRoutes = new WebCommandRoutes(this::slashCommands);
+        appearanceRoutes = new WebAppearanceRoutes(new IdeAppearance(project));
         promptRoutes = new WebPromptRoutes(new WebPromptRoutes.Host() {
             @Override
             public @NotNull Path attachmentDirectory() throws IOException {
@@ -567,6 +571,7 @@ public final class ChatWebServer implements Disposable {
         settingsRoutes.register(registrar);
         pushRoutes.register(registrar);
         commandRoutes.register(registrar);
+        appearanceRoutes.register(registrar);
         promptRoutes.register(registrar);
         WebIcons.register(registrar);
         route(server, "/", ChatWebServer::handleRoot);

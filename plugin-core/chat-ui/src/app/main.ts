@@ -3,6 +3,7 @@
  * registers the custom elements. Everything visible is rendered by `<ab-app>`.
  */
 import {ActivityStore} from './activity/ActivityStore';
+import {loadAppearance} from './appearance';
 import {ChatStore} from './chat/ChatStore';
 import {AppShell} from './components/AppShell';
 import {APP_BASE, DEFAULT_PATH, ROUTES, setAppContext} from './context';
@@ -48,6 +49,11 @@ router.start();
 // Defined last: the shell renders the current route as soon as it upgrades.
 customElements.define('ab-app', AppShell);
 void store.connect();
+const appearance = {fetch: (url: string) => fetch(url)};
+void loadAppearance(appearance);
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void loadAppearance(appearance);
+});
 // The service worker shows notifications and an explanation when the IDE cannot be reached. It
 // is registered once the page has loaded, so it does not compete with it.
 if (browser.secure && 'serviceWorker' in navigator) {

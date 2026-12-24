@@ -335,29 +335,62 @@ describe('renderEntry', () => {
         expect(renderEntry({id: 'k', type: 'thinking', ts: '', text: ''})).toBeNull();
     });
 
-    it('draws a tool call closed, with its status and details inside', () => {
+    it('draws a tool call as a closed chip, with its status and details inside', () => {
         const node = renderEntry({
-            id: 'c', type: 'tool', ts: '', title: 'Read file', status: 'complete',
+            id: 'c', type: 'tool', ts: '', title: 'Read file', kind: 'read', status: 'complete', tool: 'read_file',
             arguments: '{"a":1}', result: 'content', resultTruncated: true,
         });
         expect(node.tagName).toBe('DETAILS');
+        expect(node.className).toBe('tool-chip');
         expect(node.open).toBe(false);
-        expect(node.querySelector('.badge').textContent).toBe('Done');
+        expect(node.dataset.kind).toBe('read');
+        expect(node.querySelector('.tool-chip-label').textContent).toBe('Read file');
+        expect(node.querySelector('summary .visually-hidden').textContent).toBe(', Done');
         expect([...node.querySelectorAll('pre')].map(pre => pre.textContent)).toEqual(['{"a":1}', 'content']);
         expect(node.textContent).toContain('Shortened');
+    });
+
+    it('fills the mark of a tool the plugin ran and outlines one the agent ran itself', () => {
+        const own = renderEntry({id: 'c', type: 'tool', ts: '', title: 'Read', status: 'complete', tool: 'read_file'});
+        const other = renderEntry({id: 'd', type: 'tool', ts: '', title: 'Bash', status: 'complete', tool: null});
+        expect(own.querySelector('.tool-chip-mark').dataset.mark).toBe('filled');
+        expect(other.querySelector('.tool-chip-mark').dataset.mark).toBe('outline');
+    });
+
+    it('puts the description in the tooltip and the opened chip, not the label', () => {
+        const node = renderEntry({
+            id: 'c', type: 'tool', ts: '', title: 'Read file', description: 'src/A.java', status: 'running',
+        });
+        expect(node.querySelector('.tool-chip-label').textContent).toBe('Read file');
+        expect(node.querySelector('summary').title).toBe('Read file: src/A.java (Running)');
+        expect(node.querySelector('.tool-chip-body').textContent).toContain('src/A.java');
     });
 
     it('shows a denied tool call as denied whatever its status, with the reason', () => {
         const node = renderEntry({
             id: 'c', type: 'tool', ts: '', title: 'Run', status: 'failed', denied: true, denialReason: 'Not allowed',
         });
-        expect(node.querySelector('.badge').dataset.status).toBe('denied');
+        expect(node.querySelector('summary .visually-hidden').textContent).toBe(', Denied');
+        expect(node.querySelector('.tool-chip-mark').dataset.mark).toBe('outline-broken');
         expect(node.textContent).toContain('Not allowed');
     });
 
     it('shows a status it has no label for as the server named it', () => {
         const node = renderEntry({id: 'c', type: 'tool', ts: '', title: 'Run', status: 'paused'});
-        expect(node.querySelector('.badge').textContent).toBe('paused');
+        expect(node.querySelector('summary .visually-hidden').textContent).toBe(', paused');
+    });
+
+    it('draws a sub-agent and thinking as chips too', () => {
+        const agent = renderEntry({
+            id: 'a', type: 'subagent', ts: '', agentType: 'Explore', description: 'Find clocks', status: 'running',
+        });
+        const thinking = renderEntry({id: 'k', type: 'thinking', ts: '', text: 'Hmm'});
+        expect(agent.dataset.type).toBe('subagent');
+        expect(agent.querySelector('.tool-chip-label').textContent).toBe('Sub-agent: Find clocks');
+        expect(agent.querySelector('.tool-chip-mark').dataset.mark).toBe('spinner');
+        expect(thinking.dataset.type).toBe('thinking');
+        expect(thinking.querySelector('.tool-chip-mark')).toBeNull();
+        expect(thinking.querySelector('.tool-chip-body').textContent).toBe('Hmm');
     });
 
     it('tells a steering message from an automatic correction', () => {
@@ -388,7 +421,7 @@ describe('Transcript', () => {
         transcript.update(chatWith(a), true, false);
         const first = listOf(transcript)[0];
         transcript.update(chatWith(a, tool('b', 'running')), true, false);
-        expect(listOf(transcript).map(node => node.querySelector('.chip-title').textContent)).toEqual(['a', 'b']);
+        expect(listOf(transcript).map(node => node.querySelector('.tool-chip-label').textContent)).toEqual(['a', 'b']);
         expect(listOf(transcript)[0]).toBe(first);
     });
 
@@ -398,7 +431,7 @@ describe('Transcript', () => {
         listOf(transcript)[0].open = true;
         transcript.update(chatWith(tool('a', 'complete'), tool('b', 'running')), true, false);
         expect(listOf(transcript)[0].open).toBe(true);
-        expect(listOf(transcript)[0].querySelector('.badge').textContent).toBe('Done');
+        expect(listOf(transcript)[0].querySelector('.tool-chip-mark').dataset.mark).toBe('outline');
         expect(listOf(transcript)).toHaveLength(2);
     });
 
@@ -408,7 +441,7 @@ describe('Transcript', () => {
         const c = tool('c', 'complete');
         transcript.update(chatWith(a, tool('gone', 'complete'), c), true, false);
         transcript.update(chatWith(a, tool('b', 'complete'), c), true, false);
-        expect(listOf(transcript).map(node => node.querySelector('.chip-title').textContent)).toEqual(['a', 'b', 'c']);
+        expect(listOf(transcript).map(node => node.querySelector('.tool-chip-label').textContent)).toEqual(['a', 'b', 'c']);
     });
 
     it('draws an entry once its text is no longer empty, in its place', () => {
@@ -417,7 +450,7 @@ describe('Transcript', () => {
         transcript.update(chatWith(text('t', ''), c), true, false);
         expect(listOf(transcript)).toHaveLength(1);
         transcript.update(chatWith(text('t', 'Hello'), c), true, false);
-        expect(listOf(transcript).map(node => node.className)).toEqual(['msg msg-agent', 'chip']);
+        expect(listOf(transcript).map(node => node.className)).toEqual(['msg msg-agent', 'tool-chip']);
     });
 
     it('says so when there are no messages, and when older ones are left out', () => {

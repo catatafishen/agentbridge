@@ -31,20 +31,32 @@ object ToolKindColors {
     val DEFAULT_EXECUTE_KEY: ThemeColor = ThemeColor.GREEN
 
     @JvmStatic
-    fun readColor(settings: McpServerSettings?): JBColor =
-        ThemeColor.fromKey(settings?.kindReadColorKey)?.color ?: DEFAULT_READ_KEY.color
+    fun readTheme(settings: McpServerSettings?): ThemeColor =
+        ThemeColor.fromKey(settings?.kindReadColorKey) ?: DEFAULT_READ_KEY
 
     @JvmStatic
-    fun searchColor(settings: McpServerSettings?): JBColor =
-        ThemeColor.fromKey(settings?.kindSearchColorKey)?.color ?: DEFAULT_SEARCH_KEY.color
+    fun searchTheme(settings: McpServerSettings?): ThemeColor =
+        ThemeColor.fromKey(settings?.kindSearchColorKey) ?: DEFAULT_SEARCH_KEY
 
     @JvmStatic
-    fun editColor(settings: McpServerSettings?): JBColor =
-        ThemeColor.fromKey(settings?.kindEditColorKey)?.color ?: DEFAULT_EDIT_KEY.color
+    fun editTheme(settings: McpServerSettings?): ThemeColor =
+        ThemeColor.fromKey(settings?.kindEditColorKey) ?: DEFAULT_EDIT_KEY
 
     @JvmStatic
-    fun executeColor(settings: McpServerSettings?): JBColor =
-        ThemeColor.fromKey(settings?.kindExecuteColorKey)?.color ?: DEFAULT_EXECUTE_KEY.color
+    fun executeTheme(settings: McpServerSettings?): ThemeColor =
+        ThemeColor.fromKey(settings?.kindExecuteColorKey) ?: DEFAULT_EXECUTE_KEY
+
+    @JvmStatic
+    fun readColor(settings: McpServerSettings?): JBColor = readTheme(settings).color
+
+    @JvmStatic
+    fun searchColor(settings: McpServerSettings?): JBColor = searchTheme(settings).color
+
+    @JvmStatic
+    fun editColor(settings: McpServerSettings?): JBColor = editTheme(settings).color
+
+    @JvmStatic
+    fun executeColor(settings: McpServerSettings?): JBColor = executeTheme(settings).color
 
     /**
      * Returns a tinted background by blending [alpha] proportion of [color] into the

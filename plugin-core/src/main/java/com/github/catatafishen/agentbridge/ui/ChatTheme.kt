@@ -32,28 +32,37 @@ object ChatTheme {
     fun sanitizeBubbleStyle(raw: String?): String =
         if (raw != null && raw in ALLOWED_BUBBLE_STYLES) raw else DEFAULT_BUBBLE_STYLE
 
-    val USER_COLOR: JBColor = JBColor(Color(0x28, 0x6B, 0xC0), Color(86, 156, 214))
-    val AGENT_COLOR: JBColor = JBColor(Color(0x2A, 0x80, 0x2A), Color(150, 200, 150))
+    // The pairs are what the web UI reads (it has a light and a dark theme of its own); Swing uses the JBColors.
+    val USER_PAIR = ColorPair(Color(0x28, 0x6B, 0xC0), Color(86, 156, 214))
+    val AGENT_PAIR = ColorPair(Color(0x2A, 0x80, 0x2A), Color(150, 200, 150))
+    val THINK_PAIR = ColorPair(Gray._104, Gray._176)
+    val ERROR_PAIR = ColorPair(Color(0xC7, 0x22, 0x22), Color(199, 34, 34))
+    val NESTED_PAIR = ColorPair(Color(0x5B, 0x3F, 0xD9), Color(0x9A, 0x86, 0xFF))
+
+    val USER_COLOR: JBColor = USER_PAIR.jb
+    val AGENT_COLOR: JBColor = AGENT_PAIR.jb
     val TOOL_COLOR: JBColor = JBColor(Color(0x6A, 0x4C, 0xB0), Color(180, 160, 220))
-    val THINK_COLOR: JBColor = JBColor(Gray._104, Gray._176)
-    val ERROR_COLOR: JBColor = JBColor(Color(0xC7, 0x22, 0x22), Color(199, 34, 34))
+    val THINK_COLOR: JBColor = THINK_PAIR.jb
+    val ERROR_COLOR: JBColor = ERROR_PAIR.jb
 
     /**
      * Accent of a nested session's entry. It is not one of [SA_COLORS], so no sub-agent and no main agent
      * shares it and the entry stands out from them.
      */
-    val NESTED_COLOR: JBColor = JBColor(Color(0x5B, 0x3F, 0xD9), Color(0x9A, 0x86, 0xFF))
+    val NESTED_COLOR: JBColor = NESTED_PAIR.jb
 
-    val SA_COLORS: Array<JBColor> = arrayOf(
-        JBColor(Color(0x1E, 0x88, 0x7E), Color(38, 166, 154)),
-        JBColor(Color(0xC8, 0x8E, 0x32), Color(240, 173, 78)),
-        JBColor(Color(0x7B, 0x5D, 0xAE), Color(156, 120, 216)),
-        JBColor(Color(0xB8, 0x58, 0x78), Color(216, 112, 147)),
-        JBColor(Color(0x3B, 0x9F, 0xB8), Color(91, 192, 222)),
-        JBColor(Color(0x68, 0x9F, 0x30), Color(139, 195, 74)),
-        JBColor(Color(0xC6, 0x50, 0x50), Color(229, 115, 115)),
-        JBColor(Color(0x28, 0x6B, 0xC0), Color(86, 156, 214)),
+    val SA_PAIRS: List<ColorPair> = listOf(
+        ColorPair(Color(0x1E, 0x88, 0x7E), Color(38, 166, 154)),
+        ColorPair(Color(0xC8, 0x8E, 0x32), Color(240, 173, 78)),
+        ColorPair(Color(0x7B, 0x5D, 0xAE), Color(156, 120, 216)),
+        ColorPair(Color(0xB8, 0x58, 0x78), Color(216, 112, 147)),
+        ColorPair(Color(0x3B, 0x9F, 0xB8), Color(91, 192, 222)),
+        ColorPair(Color(0x68, 0x9F, 0x30), Color(139, 195, 74)),
+        ColorPair(Color(0xC6, 0x50, 0x50), Color(229, 115, 115)),
+        ColorPair(Color(0x28, 0x6B, 0xC0), Color(86, 156, 214)),
     )
+
+    val SA_COLORS: Array<JBColor> = SA_PAIRS.map { it.jb }.toTypedArray()
 
     // Tool kind chip colors — semantic categories (kept for external API compatibility)
     // "think" and "other" use the shared grey THINK_COLOR; only the four configurable
@@ -91,13 +100,24 @@ object ChatTheme {
                 )
             };--fg-muted:${rgba(fg, 0.55)};--bg:${rgb(bg)};"
         )
-        sb.append("--user:${rgb(userAccent)};--user-a06:${rgba(userAccent, 0.06)};--user-a08:${
-            rgba(userAccent, 0.08)
-        };")
-        sb.append("--user-a12:${rgba(userAccent, 0.12)};--user-a15:${rgba(userAccent, 0.15)};--user-a16:${
-            rgba(userAccent, 0.16)
-        };")
-        sb.append("--user-a18:${rgba(userAccent, 0.18)};--user-a25:${rgba(userAccent, 0.25)};--user-a40:${rgba(userAccent, 0.40)};")
+        sb.append(
+            "--user:${rgb(userAccent)};--user-a06:${rgba(userAccent, 0.06)};--user-a08:${
+                rgba(userAccent, 0.08)
+            };"
+        )
+        sb.append(
+            "--user-a12:${rgba(userAccent, 0.12)};--user-a15:${rgba(userAccent, 0.15)};--user-a16:${
+                rgba(userAccent, 0.16)
+            };"
+        )
+        sb.append(
+            "--user-a18:${rgba(userAccent, 0.18)};--user-a25:${rgba(userAccent, 0.25)};--user-a40:${
+                rgba(
+                    userAccent,
+                    0.40
+                )
+            };"
+        )
         sb.append(
             "--agent:${rgb(AGENT_COLOR)};--agent-a06:${rgba(AGENT_COLOR, 0.06)};--agent-a08:${
                 rgba(
@@ -106,7 +126,14 @@ object ChatTheme {
                 )
             };"
         )
-        sb.append("--agent-a10:${rgba(AGENT_COLOR, 0.10)};--agent-a16:${rgba(AGENT_COLOR, 0.16)};--agent-a25:${rgba(AGENT_COLOR, 0.25)};")
+        sb.append(
+            "--agent-a10:${rgba(AGENT_COLOR, 0.10)};--agent-a16:${rgba(AGENT_COLOR, 0.16)};--agent-a25:${
+                rgba(
+                    AGENT_COLOR,
+                    0.25
+                )
+            };"
+        )
         sb.append(
             "--think:${rgb(THINK_COLOR)};--think-a04:${rgba(THINK_COLOR, 0.04)};--think-a06:${
                 rgba(
