@@ -25,7 +25,9 @@ import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
 import com.github.catatafishen.agentbridge.services.web.WebSettingsRoutes;
 import com.github.catatafishen.agentbridge.settings.ChatWebServerSettings;
 import com.google.gson.Gson;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
@@ -59,6 +61,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.ObjIntConsumer;
 
 /**
  * Optional HTTP(S) server that serves the AgentBridge web UI to a browser on the LAN, such as a phone.
@@ -122,6 +125,12 @@ public final class ChatWebServer implements Disposable {
     private final AtomicReference<Consumer<String>> onConnect = new AtomicReference<>();
     private final AtomicReference<BiConsumer<String, String>> onResumeSession = new AtomicReference<>();
     private final AtomicReference<Consumer<String>> onSelectModel = new AtomicReference<>();
+    private final AtomicReference<Consumer<String>> onQueue = new AtomicReference<>();
+    private final AtomicReference<Consumer<String>> onCancelQueued = new AtomicReference<>();
+    /**
+     * Called with {@code (reqId, index)} when a question's action button is pressed in a browser.
+     */
+    private final AtomicReference<ObjIntConsumer<String>> onQuestionAction = new AtomicReference<>();
 
     private final WebAuth webAuth;
     private final WebAppRoutes webApp;
@@ -285,6 +294,24 @@ public final class ChatWebServer implements Disposable {
 
     public void setOnSelectModel(Consumer<String> onSelectModel) {
         this.onSelectModel.set(onSelectModel);
+    }
+
+    /**
+     * Called with a message to send when the current turn ends.
+     */
+    public void setOnQueue(Consumer<String> onQueue) {
+        this.onQueue.set(onQueue);
+    }
+
+    /**
+     * Called with the id of a queued message the user took back.
+     */
+    public void setOnCancelQueued(Consumer<String> onCancelQueued) {
+        this.onCancelQueued.set(onCancelQueued);
+    }
+
+    public void setOnQuestionAction(ObjIntConsumer<String> onQuestionAction) {
+        this.onQuestionAction.set(onQuestionAction);
     }
 
     // ── State setters (called by ChatToolWindowContent) ───────────────────────
@@ -500,6 +527,14 @@ public final class ChatWebServer implements Disposable {
         textAction(registrar, "/cancel-nudge", "id", onCancelNudge);
         textAction(registrar, "/connect", "profileId", onConnect);
         textAction(registrar, "/set-model", "modelId", onSelectModel);
+        textAction(registrar, "/queue", "text", onQueue);
+        textAction(registrar, "/cancel-queued", "id", onCancelQueued);
+        registrar.route("/question-action", ex -> handleAction(ex, body -> {
+            String reqId = jsonString(body, "reqId");
+            Integer index = jsonIndex(body);
+            ObjIntConsumer<String> callback = onQuestionAction.get();
+            if (reqId != null && index != null && callback != null) callback.accept(reqId, index);
+        }));
         runAction(registrar, "/stop", onStop);
         runAction(registrar, "/disconnect", onDisconnect);
         registrar.route("/permission", ex -> handleAction(ex, body -> {
@@ -688,6 +723,22 @@ public final class ChatWebServer implements Disposable {
             Object v = map.get(key);
             return v != null ? v.toString() : null;
         } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * The body's {@code index} field when it is a non-negative whole number, else null.
+     */
+    static @Nullable Integer jsonIndex(String body) {
+        try {
+            JsonElement root = JsonParser.parseString(body);
+            if (!root.isJsonObject()) return null;
+            JsonElement field = root.getAsJsonObject().get("index");
+            if (field == null || !field.isJsonPrimitive() || !field.getAsJsonPrimitive().isNumber()) return null;
+            int index = field.getAsBigDecimal().intValueExact();
+            return index >= 0 ? index : null;
+        } catch (JsonParseException | ArithmeticException | NumberFormatException e) {
             return null;
         }
     }

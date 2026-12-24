@@ -18,7 +18,7 @@ const baseState = {
     project: 'demo-project', version: '0.0.0-fixture', seq: 1, agent: 'Claude Code', model: 'model-large', models,
     profiles,
 };
-const noPending = {permissions: [], question: null, nudges: []};
+const noPending = {permissions: [], question: null, nudges: [], queued: []};
 const emptyChat = {entries: [], truncated: false, pending: noPending, seq: 1};
 
 /** A finished turn with one of everything the transcript draws. */
@@ -81,10 +81,12 @@ const waitingForUser = {
     question: {
         reqId: 'q-1', question: 'Should the clock also be injected into `AuditLog`?',
         options: [{label: 'Yes', text: 'Yes'}, {label: 'No, only SessionService', text: 'No, only SessionService'}],
+        actions: [{label: 'Run the tests first', tool: 'run_tests', style: 'primary'}],
         // Far in the future: the page shows the time of day, which must not depend on the run.
         deadline: Date.UTC(2099, 0, 1, 12, 0),
     },
     nudges: [{id: 'nudge-1', text: 'Use a fixed clock, not an offset one.'}],
+    queued: [{id: 'queued-1', text: 'Then update the changelog.'}],
 };
 
 /** The files the agent changed while fixing the login test. */

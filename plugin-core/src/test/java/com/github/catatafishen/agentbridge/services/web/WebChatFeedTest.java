@@ -39,10 +39,10 @@ class WebChatFeedTest {
 
     @Test
     void aNewQuestionCallsForAttentionButARepeatOfTheSameOneDoesNot() {
-        feed.questionAsked("q1", "Which?", List.of(), 5_000);
-        feed.questionAsked("q1", "Which?", List.of(), 5_000);
+        feed.questionAsked("q1", "Which?", List.of(), List.of(), 5_000);
+        feed.questionAsked("q1", "Which?", List.of(), List.of(), 5_000);
         feed.questionExtended("q1", 9_000);
-        feed.questionAsked("q2", "And now?", List.of(), 9_000);
+        feed.questionAsked("q2", "And now?", List.of(), List.of(), 9_000);
         assertEquals(List.of(WebNotifier.Kind.QUESTION, WebNotifier.Kind.QUESTION), attention);
     }
 
@@ -50,7 +50,7 @@ class WebChatFeedTest {
     void nothingCallsForAttentionWhileTheServerIsStopped() {
         active = false;
         feed.permissionRequested("r1", "edit_text", "Edit Foo.java");
-        feed.questionAsked("q1", "Which?", List.of(), 5_000);
+        feed.questionAsked("q1", "Which?", List.of(), List.of(), 5_000);
         assertTrue(attention.isEmpty());
     }
 
@@ -176,27 +176,77 @@ class WebChatFeedTest {
     }
 
     @Test
-    void aQuestionCarriesItsOptionsAndDeadline() {
-        feed.questionAsked("q1", "Proceed?", List.of(new WebChatFeed.Option("Yes", "yes please")), 5_000);
+    void aQuestionCarriesItsOptionsActionsAndDeadline() {
+        feed.questionAsked("q1", "Proceed?", List.of(new WebChatFeed.Option("Yes", "yes please")),
+            List.of(new WebChatFeed.Action("Force push", "git_push", "danger")), 5_000);
         JsonObject question = lastPending().getAsJsonObject("question");
         assertEquals("Proceed?", question.get("question").getAsString());
         assertEquals(5_000, question.get("deadline").getAsLong());
         JsonObject option = question.getAsJsonArray("options").get(0).getAsJsonObject();
         assertEquals("Yes", option.get("label").getAsString());
         assertEquals("yes please", option.get("text").getAsString());
+        JsonObject action = question.getAsJsonArray("actions").get(0).getAsJsonObject();
+        assertEquals("Force push", action.get("label").getAsString());
+        assertEquals("git_push", action.get("tool").getAsString());
+        assertEquals("danger", action.get("style").getAsString());
+    }
+
+    @Test
+    void extendingAQuestionKeepsItsActions() {
+        feed.questionAsked("q1", "Proceed?", List.of(),
+            List.of(new WebChatFeed.Action("Push", "git_push", "default")), 5_000);
+        feed.questionExtended("q1", 9_000);
+        assertEquals(1, lastPending().getAsJsonObject("question").getAsJsonArray("actions").size());
+    }
+
+    @Test
+    void aQueuedMessageIsPendingWithItsCaptionUntilItIsSentOrTakenBack() {
+        feed.messageQueued("m1", "then run the tests", null);
+        JsonObject queued = lastPending().getAsJsonArray("queued").get(0).getAsJsonObject();
+        assertEquals("m1", queued.get("id").getAsString());
+        assertEquals("then run the tests", queued.get("text").getAsString());
+        assertFalse(queued.has("caption"));
+
+        feed.queuedCaptionChanged("m1", "Sends in 5s");
+        assertEquals("Sends in 5s",
+            lastPending().getAsJsonArray("queued").get(0).getAsJsonObject().get("caption").getAsString());
+
+        feed.queuedMessageRemoved("m1");
+        assertEquals(0, lastPending().getAsJsonArray("queued").size());
+    }
+
+    @Test
+    void aQueuedMessageIsRemovedByItsTextOnceWhenItIsSent() {
+        feed.messageQueued("m1", "same", null);
+        feed.messageQueued("m2", "same", null);
+        feed.queuedMessageRemovedByText("same");
+        JsonObject left = lastPending().getAsJsonArray("queued").get(0).getAsJsonObject();
+        assertEquals(1, lastPending().getAsJsonArray("queued").size());
+        assertEquals("m2", left.get("id").getAsString());
+    }
+
+    @Test
+    void changesToQueuedMessagesThatAreNotThereOrDoNotChangeAnythingPublishNothing() {
+        feed.messageQueued("m1", "x", "Sends in 5s");
+        int before = received.size();
+        feed.queuedCaptionChanged("m1", "Sends in 5s");
+        feed.queuedCaptionChanged("nope", "Sends in 1s");
+        feed.queuedMessageRemoved("nope");
+        feed.queuedMessageRemovedByText("other");
+        assertEquals(before, received.size());
     }
 
     @Test
     void extendingAQuestionMovesItsDeadline() {
-        feed.questionAsked("q1", "Proceed?", List.of(), 5_000);
+        feed.questionAsked("q1", "Proceed?", List.of(), List.of(), 5_000);
         feed.questionExtended("q1", 9_000);
         assertEquals(9_000, lastPending().getAsJsonObject("question").get("deadline").getAsLong());
     }
 
     @Test
     void anAnswerToAnEarlierQuestionDoesNotCloseTheCurrentOne() {
-        feed.questionAsked("q1", "First?", List.of(), 5_000);
-        feed.questionAsked("q2", "Second?", List.of(), 5_000);
+        feed.questionAsked("q1", "First?", List.of(), List.of(), 5_000);
+        feed.questionAsked("q2", "Second?", List.of(), List.of(), 5_000);
         int before = received.size();
         feed.questionResolved("q1");
         feed.questionExtended("q1", 9_000);
@@ -207,14 +257,14 @@ class WebChatFeedTest {
 
     @Test
     void aResolvedQuestionIsNull() {
-        feed.questionAsked("q1", "Proceed?", List.of(), 5_000);
+        feed.questionAsked("q1", "Proceed?", List.of(), List.of(), 5_000);
         feed.questionResolved("q1");
         assertTrue(lastPending().get("question").isJsonNull());
     }
 
     @Test
     void aQuestionPastItsDeadlineIsNoLongerPending() {
-        feed.questionAsked("q1", "Proceed?", List.of(), 5_000);
+        feed.questionAsked("q1", "Proceed?", List.of(), List.of(), 5_000);
         now = 5_000;
         assertTrue(feed.snapshot().getAsJsonObject("pending").get("question").isJsonNull());
     }
@@ -271,13 +321,15 @@ class WebChatFeedTest {
     @Test
     void detachingThePanelDropsWhatWasWaitingForTheUser() {
         feed.permissionRequested("r1", "Run command", "ls");
-        feed.questionAsked("q1", "Proceed?", List.of(), 5_000);
+        feed.questionAsked("q1", "Proceed?", List.of(), List.of(), 5_000);
         feed.nudgeQueued("n1", "x");
+        feed.messageQueued("m1", "y", null);
         feed.attach(null);
 
         JsonObject pending = feed.snapshot().getAsJsonObject("pending");
         assertEquals(0, pending.getAsJsonArray("permissions").size());
         assertEquals(0, pending.getAsJsonArray("nudges").size());
+        assertEquals(0, pending.getAsJsonArray("queued").size());
         assertTrue(pending.get("question").isJsonNull());
     }
 }

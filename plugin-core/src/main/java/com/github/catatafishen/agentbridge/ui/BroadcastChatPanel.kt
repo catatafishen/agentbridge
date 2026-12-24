@@ -415,16 +415,25 @@ class BroadcastChatPanel(
         dispatchUi { nativePanel.addNudgeEntry(id, text, source) }
     }
 
-    override fun showQueuedMessage(id: String, text: String, caption: String?) =
+    override fun showQueuedMessage(id: String, text: String, caption: String?) {
+        webFeed?.messageQueued(id, text, caption)
         dispatchUi { nativePanel.showQueuedMessage(id, text, caption) }
+    }
 
-    override fun updateQueuedMessageCaption(id: String, caption: String) =
+    override fun updateQueuedMessageCaption(id: String, caption: String) {
+        webFeed?.queuedCaptionChanged(id, caption)
         dispatchUi { nativePanel.updateQueuedMessageCaption(id, caption) }
+    }
 
-    override fun removeQueuedMessage(id: String) = dispatchUi { nativePanel.removeQueuedMessage(id) }
+    override fun removeQueuedMessage(id: String) {
+        webFeed?.queuedMessageRemoved(id)
+        dispatchUi { nativePanel.removeQueuedMessage(id) }
+    }
 
-    override fun removeQueuedMessageByText(text: String) =
+    override fun removeQueuedMessageByText(text: String) {
+        webFeed?.queuedMessageRemovedByText(text)
         dispatchUi { nativePanel.removeQueuedMessageByText(text) }
+    }
 
     override fun showPermissionRequest(
         reqId: String,
@@ -511,8 +520,9 @@ class BroadcastChatPanel(
     )
 
     /**
-     * The web UI is offered the reply buttons only. An action button runs an IDE tool and answers
-     * with its result, which has to happen in the IDE.
+     * The web UI gets the reply buttons and the action buttons. An action button runs an IDE tool
+     * and answers with its result; a browser asks for it with [pressQuestionAction], which clicks
+     * the panel's own button so both run the same code.
      */
     override fun showAskUserButtons(
         reqId: String,
@@ -525,7 +535,10 @@ class BroadcastChatPanel(
     ) {
         val feed = webFeed
         feed?.questionAsked(
-            reqId, question, strip.replies.map { WebChatFeed.Option(it.label, it.text) }, deadlineEpochMs
+            reqId, question,
+            strip.replies.map { WebChatFeed.Option(it.label, it.text) },
+            strip.actions.map { WebChatFeed.Action(it.label, it.tool, it.style.name.lowercase()) },
+            deadlineEpochMs
         )
         dispatchUi {
             nativePanel.showAskUserButtons(
@@ -544,6 +557,13 @@ class BroadcastChatPanel(
     }
 
     override fun resolvePendingAskUser(answer: String): Boolean = nativePanel.resolvePendingAskUser(answer)
+
+    /**
+     * Presses the open question's action button at [index], as a click in the panel would. Does
+     * nothing when [reqId] is no longer the open question or the button is already pressed.
+     */
+    fun pressQuestionAction(reqId: String, index: Int) =
+        dispatchUi { nativePanel.pressAskUserAction(reqId, index) }
 
     override fun showSleepRequest(reqId: String, deadlineEpochMs: Long, controls: SleepControls) = dispatchUi {
         nativePanel.showSleepRequest(reqId, deadlineEpochMs, controls)

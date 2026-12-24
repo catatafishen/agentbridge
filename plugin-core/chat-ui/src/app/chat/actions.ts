@@ -67,6 +67,21 @@ export class ChatActions {
         return this.post('/cancel-nudge', {id});
     }
 
+    /** Sends `text` when the current turn ends, as the IDE's Queue does; at once if none runs. */
+    queueMessage(text: string): Promise<void> {
+        return this.post('/queue', {text});
+    }
+
+    /** Takes a queued message back so it is not sent. */
+    cancelQueued(id: string): Promise<void> {
+        return this.post('/cancel-queued', {id});
+    }
+
+    /** Presses the open question's action button at `index`; the IDE runs its tool. */
+    runQuestionAction(reqId: string, index: number): Promise<void> {
+        return this.post('/question-action', {reqId, index});
+    }
+
     connect(profileId: string): Promise<void> {
         return this.post('/connect', {profileId});
     }

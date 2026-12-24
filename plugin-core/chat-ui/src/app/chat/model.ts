@@ -68,10 +68,21 @@ export interface QuestionOption {
     readonly text: string;
 }
 
+/** A question button that runs an IDE tool and answers with its result. */
+export interface QuestionAction {
+    readonly label: string;
+    /** The IDE tool it runs. */
+    readonly tool: string;
+    /** default, primary, success, warning or danger */
+    readonly style: string;
+}
+
 export interface Question {
     readonly reqId: string;
     readonly question: string;
     readonly options: readonly QuestionOption[];
+    /** Referred to by position when one is pressed. */
+    readonly actions: readonly QuestionAction[];
     /** Epoch milliseconds after which the agent stops waiting. */
     readonly deadline: number;
 }
@@ -81,11 +92,20 @@ export interface QueuedNudge {
     readonly text: string;
 }
 
-/** Everything that waits for the user. */
+/** A message that is sent when the current turn ends. */
+export interface QueuedMessage {
+    readonly id: string;
+    readonly text: string;
+    /** Shown above it, such as the countdown of a scheduled send. */
+    readonly caption?: string;
+}
+
+/** Everything that waits for the user, or for the turn to end. */
 export interface Pending {
     readonly permissions: readonly PermissionRequest[];
     readonly question: Question | null;
     readonly nudges: readonly QueuedNudge[];
+    readonly queued: readonly QueuedMessage[];
 }
 
 export interface ChatState {
@@ -95,7 +115,7 @@ export interface ChatState {
     readonly pending: Pending;
 }
 
-export const NO_PENDING: Pending = {permissions: [], question: null, nudges: []};
+export const NO_PENDING: Pending = {permissions: [], question: null, nudges: [], queued: []};
 export const EMPTY_CHAT: ChatState = {entries: [], truncated: false, pending: NO_PENDING};
 
 /** The stream events that change the chat. */
@@ -115,10 +135,15 @@ export function parseEntry(value: unknown): ChatEntry {
 
 export function parsePending(value: unknown): Pending {
     const v = value as Partial<Pending> | null;
-    if (!v || !Array.isArray(v.permissions) || !Array.isArray(v.nudges) || v.question === undefined) {
+    if (!v || !Array.isArray(v.permissions) || !Array.isArray(v.nudges) || !Array.isArray(v.queued)
+        || v.question === undefined) {
         fail('pending state', value);
     }
-    return {permissions: v.permissions, question: v.question, nudges: v.nudges};
+    const question = v.question;
+    if (question !== null && (!Array.isArray(question.options) || !Array.isArray(question.actions))) {
+        fail('question', question);
+    }
+    return {permissions: v.permissions, question, nudges: v.nudges, queued: v.queued};
 }
 
 export function parseSnapshot(value: unknown): { chat: ChatState; seq: number } {

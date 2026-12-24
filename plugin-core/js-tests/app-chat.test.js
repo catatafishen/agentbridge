@@ -4,13 +4,7 @@ import {ChatStore} from '../chat-ui/src/app/chat/ChatStore.ts';
 import {ChatActions, messageEndpoint, postJson, sendLabel} from '../chat-ui/src/app/chat/actions.ts';
 import {enterSends} from '../chat-ui/src/app/chat/Composer.ts';
 import {Transcript} from '../chat-ui/src/app/chat/Transcript.ts';
-import {
-    formatCount,
-    formatDuration,
-    markdown,
-    renderEntry,
-    statsParts,
-} from '../chat-ui/src/app/chat/renderEntry.ts';
+import {formatCount, formatDuration, markdown, renderEntry, statsParts,} from '../chat-ui/src/app/chat/renderEntry.ts';
 
 function jsonResponse(status, body) {
     return {status, ok: status >= 200 && status < 300, json: async () => body};
@@ -63,7 +57,9 @@ describe('applyChatEvent', () => {
     });
 
     it('replaces the pending state as a whole', () => {
-        const pending = {permissions: [{reqId: 'r', tool: 'Run', description: 'ls'}], question: null, nudges: []};
+        const pending = {
+            permissions: [{reqId: 'r', tool: 'Run', description: 'ls'}], question: null, nudges: [], queued: [],
+        };
         expect(applyChatEvent(EMPTY_CHAT, 'chat.pending', pending).pending).toEqual(pending);
     });
 

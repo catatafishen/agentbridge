@@ -1,6 +1,6 @@
 import {el} from '../dom';
 import type {ChatActions, PermissionChoice} from './actions';
-import type {Pending, PermissionRequest, Question, QueuedNudge} from './model';
+import type {Pending, PermissionRequest, Question, QuestionAction, QueuedMessage, QueuedNudge} from './model';
 import {formatTime, markdown} from './renderEntry';
 
 const PERMISSION_CHOICES: ReadonlyArray<{ value: PermissionChoice; label: string; primary?: boolean }> = [
@@ -10,9 +10,16 @@ const PERMISSION_CHOICES: ReadonlyArray<{ value: PermissionChoice; label: string
     {value: 'always', label: 'Always allow'},
 ];
 
+/** The button class for an action's style; danger and primary stand out, the rest stay quiet. */
+export function actionButtonClass(style: string): string {
+    if (style === 'danger') return 'button button-danger';
+    if (style === 'primary' || style === 'success') return 'button';
+    return 'button button-quiet';
+}
+
 /**
- * What waits for the user, above the composer: permission requests, the agent's question, and
- * messages that have not reached the agent yet.
+ * What waits for the user, above the composer: permission requests, the agent's question,
+ * messages that have not reached the agent yet, and messages queued for after the turn.
  */
 export class PendingPanel {
     /** Announced when its content changes, since the agent is blocked until the user acts. */
@@ -31,6 +38,7 @@ export class PendingPanel {
             ...pending.permissions.map(request => this.permission(request)),
             ...(pending.question ? [this.question(pending.question)] : []),
             ...pending.nudges.map(nudge => this.nudge(nudge)),
+            ...pending.queued.map(message => this.queued(message)),
         );
     }
 
@@ -82,12 +90,45 @@ export class PendingPanel {
                 'Could not send your answer. Check the connection and try again.'));
             buttons.append(button);
         }
+        question.actions.forEach((action, index) =>
+            buttons.append(this.questionAction(card, question.reqId, action, index)));
+        return card;
+    }
+
+    /** A button that runs an IDE tool; its result becomes the answer, as in the IDE. */
+    private questionAction(card: HTMLElement, reqId: string, action: QuestionAction, index: number): HTMLElement {
+        const button = el('button', {
+            type: 'button', class: actionButtonClass(action.style),
+            title: `Runs ${action.tool} in the IDE`,
+        }, action.label);
+        button.addEventListener('click', () => this.run(card,
+            () => this.actions.runQuestionAction(reqId, index),
+            `Could not run ${action.label}. Check the connection and try again.`));
+        return button;
+    }
+
+    private queued(message: QueuedMessage): HTMLElement {
+        const takeBack = el('button', {type: 'button', class: 'button button-quiet'}, 'Take back');
+        const card = el('section', {
+                class: 'card pending-card pending-nudge',
+                'aria-label': 'Message queued for after this turn'
+            },
+            el('div', {},
+                el('p', {class: 'detail-label'}, message.caption ?? 'Sent when this turn ends'),
+                el('p', {class: 'msg-text'}, message.text)),
+            takeBack);
+        takeBack.addEventListener('click', () => this.run(card,
+            () => this.actions.cancelQueued(message.id),
+            'Could not take the message back. Check the connection and try again.'));
         return card;
     }
 
     private nudge(nudge: QueuedNudge): HTMLElement {
         const cancel = el('button', {type: 'button', class: 'button button-quiet'}, 'Cancel');
-        const card = el('section', {class: 'card pending-card pending-nudge', 'aria-label': 'Message waiting to be read'},
+        const card = el('section', {
+                class: 'card pending-card pending-nudge',
+                'aria-label': 'Message waiting to be read'
+            },
             el('div', {},
                 el('p', {class: 'detail-label'}, 'The agent reads this at its next step'),
                 el('p', {class: 'msg-text'}, nudge.text)),
