@@ -34,8 +34,7 @@ export class SettingsView extends HTMLElement {
                     el('h2', {id: 'settings-about'}, 'About'),
                     el('dl', {class: 'facts'},
                         el('dt', {}, 'Project'), this.project,
-                        el('dt', {}, 'Plugin version'), this.version),
-                    el('p', {}, el('a', {href: '/', target: '_self'}, 'Open the classic web UI'))));
+                        el('dt', {}, 'Plugin version'), this.version)));
             this.append(el('section', {class: 'view'}, el('h1', {}, 'Settings'), this.content));
         }
         const agent = this.agent;

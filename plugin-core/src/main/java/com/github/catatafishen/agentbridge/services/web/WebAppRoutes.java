@@ -29,7 +29,7 @@ public final class WebAppRoutes {
 
     public static final String STATE_EVENT = "state";
 
-    static final String APP_PATH = "/app";
+    public static final String APP_PATH = "/app";
     // S1075 is about locations that differ between deployments; this is a route of this server.
     @SuppressWarnings("java:S1075")
     private static final String ASSETS_PATH = "/assets/";

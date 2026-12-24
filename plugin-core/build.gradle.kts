@@ -310,9 +310,9 @@ val buildChatUi by tasks.registering {
 
         // Sync to generated resources directory
         copy {
-            from("chat-ui/dist")              // chat-components.js, web-app.js, sw.js
+            from("chat-ui/dist")              // chat-components.js, sw.js and the web UI (app.*, pair.html)
             from("chat-ui/src/chat.css")      // chat component styles
-            from("chat-ui/src/web-app.css")   // web app layout styles
+            from("chat-ui/src/web-app.css")   // tool-call panel layout styles (ToolCallsWebPanel)
             from("chat-ui/src/manifest.json") // PWA manifest
             into(outputDir)
         }

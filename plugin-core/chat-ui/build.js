@@ -32,19 +32,7 @@ async function build() {
         banner: jsBanner,
     });
 
-    // 2. Web app — PWA page logic (loaded after chat-components)
-    await esbuild.build({
-        entryPoints: ['src/web-app.ts'],
-        bundle: true,
-        format: 'iife',
-        globalName: '__webApp',
-        outfile: 'dist/web-app.js',
-        target: 'es2022',
-        sourcemap: sourcemaps ? 'inline' : false,
-        banner: jsBanner,
-    });
-
-    // 3. Service worker — runs in SW context, no DOM
+    // 2. Service worker — runs in SW context, no DOM
     await esbuild.build({
         entryPoints: ['src/sw.ts'],
         bundle: true,
@@ -55,7 +43,7 @@ async function build() {
         banner: jsBanner,
     });
 
-    // 4. Redesigned web UI (src/app) — app shell, pre-paint theme script and stylesheet.
+    // 3. Web UI (src/app) — app shell, pre-paint theme script and stylesheet.
     //    Minified: this is what the browser downloads and what Lighthouse measures.
     await esbuild.build({
         entryPoints: {
@@ -80,7 +68,7 @@ async function build() {
         await copyFile(`src/app/${page}`, `dist/${page}`);
     }
 
-    console.log('✓ Built: chat-components.js, web-app.js, sw.js, app.js, theme-init.js, app.css, app.html, pair.html');
+    console.log('✓ Built: chat-components.js, sw.js, app.js, theme-init.js, app.css, app.html, pair.html');
 }
 
 build().catch(error => {

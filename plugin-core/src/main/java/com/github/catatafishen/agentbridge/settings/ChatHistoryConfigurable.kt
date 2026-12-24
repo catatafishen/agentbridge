@@ -83,19 +83,6 @@ class ChatHistoryConfigurable(private val project: Project) :
                 )
         }
         group("History Limits") {
-            row("Web event log size:") {
-                spinner(100..10_000, 100)
-                    .comment("Maximum number of JS events buffered for web/PWA clients")
-                    .bindIntValue({ histSettings.eventLogSize }, { histSettings.eventLogSize = it })
-            }
-            row("DOM message limit:") {
-                spinner(10..1000, 10)
-                    .comment("Maximum chat messages visible in the DOM before older ones are trimmed")
-                    .bindIntValue(
-                        { histSettings.domMessageLimit },
-                        { histSettings.domMessageLimit = it }
-                    )
-            }
             row("Recent turns on restore:") {
                 spinner(1..100, 1)
                     .comment("Number of recent turns loaded immediately when restoring a session")
