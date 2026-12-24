@@ -8,6 +8,7 @@ import type {HistoryApi} from './history/HistoryApi';
 import type {IconName} from './icons';
 import type {ReviewStore} from './review/ReviewStore';
 import {type RouteDefinition, Router} from './router';
+import type {SettingsApi} from './settings/SettingsApi';
 import type {AppStore} from './store';
 
 export const APP_BASE = '/app';
@@ -23,7 +24,7 @@ export const ROUTES: readonly NavRoute[] = [
     {path: '/changes', title: 'Changes', view: 'ab-changes-view', icon: 'changes'},
     {path: '/activity', title: 'Activity', view: 'ab-activity-view', icon: 'activity'},
     {path: '/history', title: 'History', view: 'ab-history-view', icon: 'history'},
-    {path: '/more', title: 'More', view: 'ab-more-view', icon: 'more'},
+    {path: '/settings', title: 'Settings', view: 'ab-settings-view', icon: 'settings'},
 ];
 
 export interface AppContext {
@@ -33,6 +34,7 @@ export interface AppContext {
     readonly review: ReviewStore;
     readonly activity: ActivityStore;
     readonly history: HistoryApi;
+    readonly settings: SettingsApi;
 }
 
 let context: AppContext | null = null;

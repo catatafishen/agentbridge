@@ -90,9 +90,14 @@
     "fixture": "disconnected"
   },
   {
-    "name": "more",
-    "path": "/app/more",
+    "name": "settings",
+    "path": "/app/settings",
     "fixture": "running"
+  },
+  {
+    "name": "settings-disconnected",
+    "path": "/app/settings",
+    "fixture": "disconnected"
   },
   {
     "name": "not-found",

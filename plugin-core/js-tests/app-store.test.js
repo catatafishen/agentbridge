@@ -1,10 +1,10 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AppStore, parseState} from '../chat-ui/src/app/store.ts';
 import {describeStatus} from '../chat-ui/src/app/components/AppShell.ts';
-import {unpairDevice} from '../chat-ui/src/app/views/MoreView.ts';
+import {unpairDevice} from '../chat-ui/src/app/settings/DeviceCard.ts';
 
 const STATE = {
-    project: 'demo', version: '1.2.3', connected: true, running: false,
+    project: 'demo', version: '1.2.3', connected: true, agent: 'Agent One', running: false,
     model: 'm1', models: [{id: 'm1', name: 'Model One'}], profiles: [{id: 'p1', name: 'Agent One'}],
 };
 

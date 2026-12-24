@@ -238,7 +238,7 @@ describe('SessionPage', () => {
     });
 
     const state = (overrides = {}) => ({
-        project: 'p', version: '1', connected: false, running: false, model: '', models: [],
+        project: 'p', version: '1', connected: false, agent: '', running: false, model: '', models: [],
         profiles: [{id: 'copilot', name: 'Copilot'}, {id: 'claude', name: 'Claude Code'}], ...overrides,
     });
 

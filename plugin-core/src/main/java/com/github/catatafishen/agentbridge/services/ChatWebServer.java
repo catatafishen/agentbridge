@@ -11,6 +11,7 @@ import com.github.catatafishen.agentbridge.psi.review.ReviewItem;
 import com.github.catatafishen.agentbridge.psi.review.ReviewSessionTopic;
 import com.github.catatafishen.agentbridge.services.web.IdeActivitySource;
 import com.github.catatafishen.agentbridge.services.web.IdeHistorySource;
+import com.github.catatafishen.agentbridge.services.web.IdeSettingsSource;
 import com.github.catatafishen.agentbridge.services.web.PasswordSafeSessionPersistence;
 import com.github.catatafishen.agentbridge.services.web.WebActivityRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebAppRoutes;
@@ -21,6 +22,7 @@ import com.github.catatafishen.agentbridge.services.web.WebHistoryRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebPairingCodes;
 import com.github.catatafishen.agentbridge.services.web.WebReviewRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
+import com.github.catatafishen.agentbridge.services.web.WebSettingsRoutes;
 import com.github.catatafishen.agentbridge.session.db.ConversationService;
 import com.github.catatafishen.agentbridge.settings.ChatHistorySettings;
 import com.github.catatafishen.agentbridge.settings.ChatWebServerSettings;
@@ -183,6 +185,7 @@ public final class ChatWebServer implements Disposable {
     private final WebReviewRoutes reviewRoutes;
     private final WebActivityRoutes activityRoutes;
     private final WebHistoryRoutes historyRoutes;
+    private final WebSettingsRoutes settingsRoutes;
 
     public ChatWebServer(@NotNull Project project) {
         this.project = project;
@@ -220,6 +223,7 @@ public final class ChatWebServer implements Disposable {
                 handler.accept(profileId, sessionId);
             }
         });
+        settingsRoutes = new WebSettingsRoutes(new IdeSettingsSource(project));
     }
 
     /** {@link WebReviewRoutes.Review} over the project's {@link AgentEditSession}. */
@@ -354,6 +358,9 @@ public final class ChatWebServer implements Disposable {
         state.addProperty("project", projectName);
         state.addProperty("version", BuildInfo.getVersion());
         state.addProperty("connected", connected);
+        // Which agent is connected, by the name the connect card lists it under; empty while none is.
+        state.addProperty("agent", connected ? ActiveAgentManager.getInstance(project).getActiveProfile()
+            .getDisplayName() : "");
         state.addProperty("running", agentRunning);
         state.addProperty("model", currentModel);
         // Lists of {id, name}: the models the connected agent offers, and the agents to connect to.
@@ -582,6 +589,7 @@ public final class ChatWebServer implements Disposable {
         reviewRoutes.register((path, handler) -> route(server, path, handler));
         activityRoutes.register((path, handler) -> route(server, path, handler));
         historyRoutes.register((path, handler) -> route(server, path, handler));
+        settingsRoutes.register((path, handler) -> route(server, path, handler));
         route(server, "/", this::handleRoot);
         route(server, "/chat.css", ex -> serveClasspath(ex, "/chat/chat.css", "text/css; charset=utf-8"));
         route(server, "/chat.bundle.js", ex -> serveClasspath(ex, "/chat/chat-components.js", JS_CONTENT_TYPE));

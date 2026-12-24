@@ -1,4 +1,5 @@
 import {el} from '../dom';
+import {SETTINGS_PATH} from '../settings/model';
 import type {AppState, Choice} from '../store';
 
 /**
@@ -40,7 +41,7 @@ export class ResumeCard {
     private readonly form: HTMLFormElement;
     private readonly title = el('h2', {id: 'resume-title'}, 'Resume this session');
     private readonly note = el('p', {class: 'detail-note'});
-    private readonly chatLink: HTMLElement;
+    private readonly nextStep: HTMLElement;
     private profiles: readonly Choice[] = [];
     private session: { id: string; agent: string; current: boolean } | null = null;
     private state: AppState | null = null;
@@ -52,9 +53,9 @@ export class ResumeCard {
             event.preventDefault();
             void this.resume();
         });
-        this.chatLink = el('a', {href: deps.href('/chat')}, 'Open Chat');
+        this.nextStep = el('a', {href: deps.href('/chat')}, 'Open Chat');
         this.element = el('section', {class: 'card resume-card', 'aria-labelledby': 'resume-title'},
-            this.title, this.note, this.form, this.chatLink, this.message);
+            this.title, this.note, this.form, this.nextStep, this.message);
         this.element.hidden = true;
     }
 
@@ -77,15 +78,19 @@ export class ResumeCard {
         const offer = this.session ? resumeOffer(this.state, this.session.current) : 'hidden';
         this.element.hidden = offer === 'hidden';
         this.form.hidden = offer !== 'offer';
-        this.chatLink.hidden = offer === 'offer';
+        this.nextStep.hidden = offer === 'offer';
         this.title.textContent = offer === 'current' ? 'Continued in Chat' : 'Resume this session';
         if (offer === 'offer') {
             this.note.textContent = 'Connect an agent that continues where this session left off.';
             this.showProfiles(this.state?.profiles ?? []);
         } else if (offer === 'current') {
             this.note.textContent = 'The connected agent continues this session.';
+            this.nextStep.textContent = 'Open Chat';
+            this.nextStep.setAttribute('href', this.deps.href('/chat'));
         } else if (offer === 'busy') {
-            this.note.textContent = 'An agent is connected to another session. Disconnect it in Chat to resume this one.';
+            this.note.textContent = 'An agent is connected to another session. Disconnect it in Settings to resume this one.';
+            this.nextStep.textContent = 'Open Settings';
+            this.nextStep.setAttribute('href', this.deps.href(SETTINGS_PATH));
         }
     }
 

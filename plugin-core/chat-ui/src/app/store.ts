@@ -14,6 +14,8 @@ export interface AppState {
     readonly version: string;
     /** Whether an agent is connected in the IDE. */
     readonly connected: boolean;
+    /** The connected agent's name, as the agents to connect list it; empty while none is connected. */
+    readonly agent: string;
     /** Whether the agent is working on a turn. */
     readonly running: boolean;
     /** Id of the model the agent runs; empty when unknown. */
@@ -71,13 +73,15 @@ function parseChoices(value: unknown, what: string): Choice[] {
 export function parseState(value: unknown): AppState {
     const v = value as Partial<Record<keyof AppState, unknown>> | null;
     if (!v || typeof v.project !== 'string' || typeof v.version !== 'string'
-        || typeof v.connected !== 'boolean' || typeof v.running !== 'boolean' || typeof v.model !== 'string') {
+        || typeof v.connected !== 'boolean' || typeof v.agent !== 'string' || typeof v.running !== 'boolean'
+        || typeof v.model !== 'string') {
         throw new Error('Malformed app state: ' + JSON.stringify(value));
     }
     return {
         project: v.project,
         version: v.version,
         connected: v.connected,
+        agent: v.agent,
         running: v.running,
         model: v.model,
         models: parseChoices(v.models, 'models'),

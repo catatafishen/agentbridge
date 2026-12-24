@@ -14,7 +14,10 @@ const profiles = [
     {id: 'claude', name: 'Claude Code'},
     {id: 'copilot', name: 'GitHub Copilot'},
 ];
-const baseState = {project: 'demo-project', version: '0.0.0-fixture', seq: 1, model: 'model-large', models, profiles};
+const baseState = {
+    project: 'demo-project', version: '0.0.0-fixture', seq: 1, agent: 'Claude Code', model: 'model-large', models,
+    profiles,
+};
 const noPending = {permissions: [], question: null, nudges: []};
 const emptyChat = {entries: [], truncated: false, pending: noPending, seq: 1};
 
@@ -221,6 +224,21 @@ const history = list => ({
     turns: turnTranscripts,
 });
 
+/** The connected agent's options, as `GET /api/v1/settings/options` lists them. */
+const settings = {
+    options: [
+        {
+            key: 'effort', label: 'Effort', current: 'high',
+            values: [{id: '', label: 'Default'}, {id: 'low', label: 'Low'}, {id: 'medium', label: 'Medium'},
+                {id: 'high', label: 'High'}],
+        },
+        {
+            key: 'mode', label: 'Mode', current: 'agent',
+            values: [{id: 'agent', label: 'Agent'}, {id: 'plan', label: 'Plan'}, {id: 'ask', label: 'Ask'}],
+        },
+    ],
+};
+
 const activity = (calls, sessionContent) => ({
     tools: {tools: calls.map(summary), seq: 1},
     calls,
@@ -235,6 +253,7 @@ export const FIXTURES = {
         diffs,
         activity: activity(toolCalls, session),
         history: history(sessions),
+        settings,
     },
     running: {
         state: {...baseState, connected: true, running: true},
@@ -244,6 +263,7 @@ export const FIXTURES = {
         diffs,
         activity: activity([...toolCalls, runningCall], session),
         history: history(sessions),
+        settings,
     },
     empty: {
         state: {...baseState, connected: true, running: false},
@@ -252,14 +272,16 @@ export const FIXTURES = {
         diffs: {},
         activity: activity([], {...session, plan: undefined, todos: [], files: []}),
         history: history([]),
+        settings,
     },
     disconnected: {
-        state: {...baseState, connected: false, running: false, model: '', models: []},
+        state: {...baseState, connected: false, agent: '', running: false, model: '', models: []},
         chat: emptyChat,
         review: review([]),
         diffs: {},
         activity: activity([], noSession),
         history: history([]),
+        settings: {options: []},
     },
 };
 
