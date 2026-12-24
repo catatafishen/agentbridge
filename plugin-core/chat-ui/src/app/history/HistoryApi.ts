@@ -1,7 +1,8 @@
 /**
- * Reads earlier sessions. History only changes when a turn ends, so nothing is streamed: each view
- * asks when it is shown.
+ * Reads earlier sessions and resumes one. History only changes when a turn ends, so nothing is
+ * streamed: each view asks when it is shown.
  */
+import {type Post, postJson} from '../chat/actions';
 import {getJson, type GetJsonDeps} from '../http';
 import {
     parseSessionDetail,
@@ -17,7 +18,16 @@ import {
 const NO_PAGE: SessionPage = {sessions: [], hasMore: false, branches: []};
 
 export class HistoryApi {
-    constructor(readonly deps: GetJsonDeps) {
+    constructor(readonly deps: GetJsonDeps, private readonly post: Post = postJson) {
+    }
+
+    /**
+     * Connects the agent with this profile, continuing the session. Resolves once the IDE has
+     * accepted; the connection itself arrives through the event stream. Rejects while an agent is
+     * connected.
+     */
+    resume(sessionId: string, profileId: string): Promise<void> {
+        return this.post('/api/v1/history/resume', {sessionId, profileId});
     }
 
     /** One page of sessions; rejects when they cannot be read. */

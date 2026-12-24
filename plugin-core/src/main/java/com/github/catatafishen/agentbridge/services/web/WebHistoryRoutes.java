@@ -20,6 +20,7 @@ import java.util.List;
  *       first, with whether more follow, and the branches to filter by.</li>
  *   <li>{@code GET /api/v1/history/session?id=}: one session with its turns.</li>
  *   <li>{@code GET /api/v1/history/turn?id=}: the transcript of one turn.</li>
+ *   <li>{@code POST /api/v1/history/resume}: connects an agent that continues a session.</li>
  * </ul>
  *
  * <p>History changes only when a turn ends, so it is read on request rather than streamed.</p>
@@ -60,10 +61,27 @@ public final class WebHistoryRoutes {
         @Nullable String currentSessionId();
     }
 
-    private final Source source;
+    /**
+     * Connects an agent that continues a session from the history, as the IDE's connect panel does.
+     */
+    public interface Resumer {
+        /**
+         * A session is chosen when an agent connects, so none can be resumed while one is connected.
+         */
+        boolean agentConnected();
 
-    public WebHistoryRoutes(@NotNull Source source) {
+        /**
+         * Connects the agent with {@code profileId}, continuing {@code sessionId}; returns at once.
+         */
+        void resume(@NotNull String profileId, @NotNull String sessionId);
+    }
+
+    private final Source source;
+    private final Resumer resumer;
+
+    public WebHistoryRoutes(@NotNull Source source, @NotNull Resumer resumer) {
         this.source = source;
+        this.resumer = resumer;
     }
 
     public void register(@NotNull WebAppRoutes.Registrar registrar) {
@@ -72,8 +90,13 @@ public final class WebHistoryRoutes {
 
     void handle(@NotNull HttpExchange exchange) throws IOException {
         // The JDK server matches contexts by prefix, so every path below the base arrives here.
+        String path = exchange.getRequestURI().getPath();
+        if ((BASE_PATH + "/resume").equals(path)) {
+            if (!WebHttp.rejectUnlessPost(exchange)) handleResume(exchange);
+            return;
+        }
         if (WebHttp.rejectUnlessGet(exchange)) return;
-        switch (exchange.getRequestURI().getPath()) {
+        switch (path) {
             case BASE_PATH -> handleSearch(exchange);
             case BASE_PATH + "/session" -> handleSession(exchange);
             case BASE_PATH + "/turn" -> handleTurn(exchange);
@@ -127,6 +150,29 @@ public final class WebHistoryRoutes {
         }
         WebHttp.sendJson(exchange, 200,
             WebHistorySerializer.sessionHead(session, source.turns(session.id()), source.currentSessionId()));
+    }
+
+    /**
+     * {@code POST /resume {sessionId, profileId}}: connects an agent that continues the session.
+     */
+    private void handleResume(HttpExchange exchange) throws IOException {
+        JsonObject body = WebHttp.readJsonObject(exchange);
+        String sessionId = body == null ? null : WebHttp.stringField(body, "sessionId");
+        String profileId = body == null ? null : WebHttp.stringField(body, "profileId");
+        if (sessionId == null || sessionId.isEmpty() || profileId == null || profileId.isEmpty()) {
+            WebHttp.sendError(exchange, 400, "sessionId and profileId are required");
+            return;
+        }
+        if (resumer.agentConnected()) {
+            WebHttp.sendError(exchange, 409, "An agent is connected. Disconnect it to resume another session.");
+            return;
+        }
+        if (source.session(sessionId) == null) {
+            WebHttp.sendError(exchange, 404, "no session has this id");
+            return;
+        }
+        resumer.resume(profileId, sessionId);
+        WebHttp.sendStatus(exchange, 202);
     }
 
     private void handleTurn(HttpExchange exchange) throws IOException {

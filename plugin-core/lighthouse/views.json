@@ -85,6 +85,11 @@
     "fixture": "default"
   },
   {
+    "name": "history-resume",
+    "path": "/app/history/sess-login",
+    "fixture": "disconnected"
+  },
+  {
     "name": "more",
     "path": "/app/more",
     "fixture": "running"

@@ -41,6 +41,8 @@ class WebHistoryRoutesTest {
     private final List<SessionSearch.Params> searches = new ArrayList<>();
     private Map<String, List<EntryData>> turnEntries = Map.of();
     private String currentSessionId;
+    private final List<String> resumes = new ArrayList<>();
+    private boolean agentConnected;
     private HttpServer server;
     private HttpClient client;
     private String origin;
@@ -84,7 +86,18 @@ class WebHistoryRoutesTest {
             }
         };
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        new WebHistoryRoutes(source).register((path, handler) -> server.createContext(path, handler));
+        WebHistoryRoutes.Resumer resumer = new WebHistoryRoutes.Resumer() {
+            @Override
+            public boolean agentConnected() {
+                return agentConnected;
+            }
+
+            @Override
+            public void resume(@NotNull String profileId, @NotNull String sessionId) {
+                resumes.add(profileId + ":" + sessionId);
+            }
+        };
+        new WebHistoryRoutes(source, resumer).register((path, handler) -> server.createContext(path, handler));
         server.start();
         origin = "http://127.0.0.1:" + server.getAddress().getPort();
         client = HttpClient.newHttpClient();
@@ -194,6 +207,36 @@ class WebHistoryRoutesTest {
         JsonObject body = getJson("/api/v1/history/turn?id=t1");
         assertEquals(WebHistorySerializer.MAX_TURN_ENTRIES, body.getAsJsonArray("entries").size());
         assertTrue(body.get("truncated").getAsBoolean());
+    }
+
+    private HttpResponse<String> postResume(String json) throws IOException, InterruptedException {
+        return client.send(HttpRequest.newBuilder(URI.create(origin + "/api/v1/history/resume"))
+            .POST(HttpRequest.BodyPublishers.ofString(json)).header("Content-Type", "application/json").build(),
+            HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void resumingASessionConnectsTheChosenAgent() throws Exception {
+        assertEquals(202, postResume("{\"sessionId\":\"s1\",\"profileId\":\"claude\"}").statusCode());
+        assertEquals(List.of("claude:s1"), resumes);
+    }
+
+    @Test
+    void noSessionIsResumedWhileAnAgentIsConnected() throws Exception {
+        agentConnected = true;
+        HttpResponse<String> response = postResume("{\"sessionId\":\"s1\",\"profileId\":\"claude\"}");
+        assertEquals(409, response.statusCode());
+        assertTrue(response.body().contains("Disconnect"), response.body());
+        assertTrue(resumes.isEmpty());
+    }
+
+    @Test
+    void anUnknownSessionOrAMissingFieldIsNotResumed() throws Exception {
+        assertEquals(404, postResume("{\"sessionId\":\"nope\",\"profileId\":\"claude\"}").statusCode());
+        assertEquals(400, postResume("{\"sessionId\":\"s1\"}").statusCode());
+        assertEquals(400, postResume("{\"profileId\":\"claude\",\"sessionId\":\"\"}").statusCode());
+        assertTrue(resumes.isEmpty());
+        assertEquals(405, get("/api/v1/history/resume").statusCode());
     }
 
     @Test

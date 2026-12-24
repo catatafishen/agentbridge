@@ -79,6 +79,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -172,6 +173,7 @@ public final class ChatWebServer implements Disposable {
     private volatile Consumer<String> onPermissionResponse;
     private volatile Runnable onDisconnect;
     private volatile Consumer<String> onConnect;
+    private volatile BiConsumer<String, String> onResumeSession;
     private volatile Consumer<String> onSelectModel;
     private volatile Runnable onLoadMore;
 
@@ -202,7 +204,22 @@ public final class ChatWebServer implements Disposable {
         LiveToolCallService toolCalls = LiveToolCallService.getInstance(project);
         toolCalls.addChangeListener(toolCallListener);
         Disposer.register(this, () -> toolCalls.removeChangeListener(toolCallListener));
-        historyRoutes = new WebHistoryRoutes(new IdeHistorySource(project));
+        historyRoutes = new WebHistoryRoutes(new IdeHistorySource(project), new WebHistoryRoutes.Resumer() {
+            @Override
+            public boolean agentConnected() {
+                return connected;
+            }
+
+            @Override
+            public void resume(@NotNull String profileId, @NotNull String sessionId) {
+                BiConsumer<String, String> handler = onResumeSession;
+                if (handler == null) {
+                    LOG.warn("Resume requested from the web UI before the chat tool window registered a handler");
+                    return;
+                }
+                handler.accept(profileId, sessionId);
+            }
+        });
     }
 
     /** {@link WebReviewRoutes.Review} over the project's {@link AgentEditSession}. */
@@ -306,6 +323,11 @@ public final class ChatWebServer implements Disposable {
 
     public void setOnConnect(Consumer<String> onConnect) {
         this.onConnect = onConnect;
+    }
+
+    /** Called with {@code (profileId, sessionId)} when the History view asks to continue a session. */
+    public void setOnResumeSession(BiConsumer<String, String> onResumeSession) {
+        this.onResumeSession = onResumeSession;
     }
 
     public void setOnSelectModel(Consumer<String> onSelectModel) {
