@@ -349,9 +349,56 @@ ab-chat-view {
     padding: 0 var(--space-4);
 }
 
-.composer-input {
+/* Holds the box and, above it, the slash command list. */
+.composer-field {
+    position: relative;
+    display: flex;
     flex: 1 1 7rem;
-    width: auto;
+    min-width: 0;
+}
+
+.command-list {
+    position: absolute;
+    inset-inline: 0;
+    bottom: calc(100% + var(--space-1));
+    z-index: 5;
+    max-height: 14rem;
+    margin: 0;
+    padding: var(--space-1);
+    overflow-y: auto;
+    list-style: none;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.command-option {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    min-height: var(--target);
+    align-items: center;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius);
+    cursor: pointer;
+}
+
+.command-option[aria-selected="true"] {
+    background: var(--accent-soft);
+}
+
+.command-name {
+    font-family: var(--font-mono);
+}
+
+.command-description {
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+
+.composer-input {
+    flex: 1 1 auto;
+    width: 100%;
     max-height: 12rem;
     padding-block: 0.6875rem;
     line-height: 1.5;
