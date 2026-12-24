@@ -6,6 +6,7 @@ import type {ActivityStore} from './activity/ActivityStore';
 import type {ChatStore} from './chat/ChatStore';
 import type {HistoryApi} from './history/HistoryApi';
 import type {IconName} from './icons';
+import type {DevicePush} from './push/DevicePush';
 import type {ReviewStore} from './review/ReviewStore';
 import {type RouteDefinition, Router} from './router';
 import type {SettingsApi} from './settings/SettingsApi';
@@ -35,6 +36,7 @@ export interface AppContext {
     readonly activity: ActivityStore;
     readonly history: HistoryApi;
     readonly settings: SettingsApi;
+    readonly push: DevicePush;
 }
 
 let context: AppContext | null = null;

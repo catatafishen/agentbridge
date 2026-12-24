@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -67,6 +68,7 @@ public final class WebChatFeed {
     private final BooleanSupplier active;
     private final Scheduler scheduler;
     private final LongSupplier clock;
+    private final Consumer<WebNotifier.Kind> attention;
 
     private final Map<String, Permission> permissions = new LinkedHashMap<>();
     private final Map<String, String> nudges = new LinkedHashMap<>();
@@ -80,15 +82,18 @@ public final class WebChatFeed {
     private boolean flushScheduled;
 
     /**
-     * @param active whether anything can be listening, i.e. the web server is running
-     * @param clock  current time in epoch milliseconds
+     * @param active    whether anything can be listening, i.e. the web server is running
+     * @param clock     current time in epoch milliseconds
+     * @param attention told when a new permission request or question starts waiting for the user
      */
     public WebChatFeed(@NotNull WebEventBus events, @NotNull BooleanSupplier active,
-                       @NotNull Scheduler scheduler, @NotNull LongSupplier clock) {
+                       @NotNull Scheduler scheduler, @NotNull LongSupplier clock,
+                       @NotNull Consumer<WebNotifier.Kind> attention) {
         this.events = events;
         this.active = active;
         this.scheduler = scheduler;
         this.clock = clock;
+        this.attention = attention;
     }
 
     /**
@@ -170,8 +175,9 @@ public final class WebChatFeed {
 
     public synchronized void permissionRequested(@NotNull String reqId, @NotNull String tool,
                                                  @NotNull String description) {
-        permissions.put(reqId, new Permission(tool, description));
+        boolean isNew = permissions.put(reqId, new Permission(tool, description)) == null;
         publishPending();
+        if (isNew && active.getAsBoolean()) attention.accept(WebNotifier.Kind.PERMISSION);
     }
 
     public synchronized void permissionResolved(@NotNull String reqId) {
@@ -183,8 +189,10 @@ public final class WebChatFeed {
      */
     public synchronized void questionAsked(@NotNull String reqId, @NotNull String text,
                                            @NotNull List<Option> options, long deadlineEpochMillis) {
+        boolean isNew = question == null || !question.reqId().equals(reqId);
         question = new Question(reqId, text, List.copyOf(options), deadlineEpochMillis);
         publishPending();
+        if (isNew && active.getAsBoolean()) attention.accept(WebNotifier.Kind.QUESTION);
     }
 
     public synchronized void questionExtended(@NotNull String reqId, long deadlineEpochMillis) {

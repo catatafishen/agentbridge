@@ -1344,7 +1344,7 @@ public final class AgentEditSession implements Disposable, PersistentStateCompon
 
         ChatWebServer webServer = ChatWebServer.getInstance(project);
         if (webServer != null) {
-            webServer.pushNotification(title);
+            webServer.notifyReviewRequired();
         }
     }
 

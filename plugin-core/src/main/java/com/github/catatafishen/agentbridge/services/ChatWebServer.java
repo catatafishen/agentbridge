@@ -17,7 +17,9 @@ import com.github.catatafishen.agentbridge.services.web.WebChatFeed;
 import com.github.catatafishen.agentbridge.services.web.WebEventBus;
 import com.github.catatafishen.agentbridge.services.web.WebHistoryRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebIcons;
+import com.github.catatafishen.agentbridge.services.web.WebNotifier;
 import com.github.catatafishen.agentbridge.services.web.WebPairingCodes;
+import com.github.catatafishen.agentbridge.services.web.WebPushRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebReviewRoutes;
 import com.github.catatafishen.agentbridge.services.web.WebSessionStore;
 import com.github.catatafishen.agentbridge.services.web.WebSettingsRoutes;
@@ -47,8 +49,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.security.KeyPair;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -72,7 +72,6 @@ import java.util.function.Consumer;
  *   <li>{@code GET /}: redirects to the web UI at {@code /app}</li>
  *   <li>{@code POST /prompt}, {@code /nudge}, {@code /stop}, {@code /cancel-nudge}, {@code /permission},
  *       {@code /connect}, {@code /disconnect}, {@code /set-model}: chat actions, answered with 204</li>
- *   <li>{@code POST /push-subscribe}, {@code /push-unsubscribe}: Web Push subscriptions</li>
  *   <li>{@code GET /cert.crt}: the CA certificate, for installing on a device</li>
  *   <li>{@code GET /manifest.json}, {@code /sw.js} and the icons: what installing the UI needs</li>
  * </ul>
@@ -83,7 +82,7 @@ public final class ChatWebServer implements Disposable {
     private static final Logger LOG = Logger.getInstance(ChatWebServer.class);
     private static final Gson GSON = new Gson();
     private static final String JS_CONTENT_TYPE = "text/javascript; charset=utf-8";
-    private static final String JSON_CONTENT_TYPE = "application/json; charset=utf-8";
+    private static final String MANIFEST_CONTENT_TYPE = "application/manifest+json; charset=utf-8";
     private static final String HDR_CONTENT_TYPE = "Content-Type";
     private static final String HDR_CACHE_CONTROL = "Cache-Control";
     private static final String CACHE_NO_CACHE = "no-cache";
@@ -99,11 +98,6 @@ public final class ChatWebServer implements Disposable {
      */
     private volatile String caCertPem;
 
-    private final AtomicReference<WebPushSender> webPush = new AtomicReference<>();
-    /**
-     * Held while creating {@link #webPush}, which generates and saves VAPID keys only once.
-     */
-    private final Object webPushLock = new Object();
     private ExecutorService serverExecutor;
 
     // ── State shown by the web UI ─────────────────────────────────────────────
@@ -136,6 +130,8 @@ public final class ChatWebServer implements Disposable {
     private final WebActivityRoutes activityRoutes;
     private final WebHistoryRoutes historyRoutes;
     private final WebSettingsRoutes settingsRoutes;
+    private final WebPushRoutes pushRoutes;
+    private final WebNotifier notifier;
 
     public ChatWebServer(@NotNull Project project) {
         this.project = project;
@@ -147,7 +143,10 @@ public final class ChatWebServer implements Disposable {
         WebEventBus events = new WebEventBus();
         WebChatFeed.Scheduler scheduler = (task, delayMillis) -> AppExecutorUtil.getAppScheduledExecutorService()
             .schedule(task, delayMillis, TimeUnit.MILLISECONDS);
-        chatFeed = new WebChatFeed(events, this::isRunning, scheduler, System::currentTimeMillis);
+        WebPushService push = new WebPushService(project);
+        pushRoutes = new WebPushRoutes(push);
+        notifier = new WebNotifier(push);
+        chatFeed = new WebChatFeed(events, this::isRunning, scheduler, System::currentTimeMillis, notifier::notify);
         webApp = new WebAppRoutes(webAuth, events, this::isRunning, this::buildWebState, chatFeed::snapshot);
         reviewRoutes = new WebReviewRoutes(events, this::isRunning, new SessionReview(project),
             task -> ApplicationManager.getApplication().invokeLater(task));
@@ -295,9 +294,10 @@ public final class ChatWebServer implements Disposable {
         webApp.publishState();
     }
 
-    public void setAgentRunning(boolean running) {
-        agentRunning = running;
+    public void setAgentRunning(boolean value) {
+        agentRunning = value;
         webApp.publishState();
+        if (running) notifier.runningChanged(value);
     }
 
     public void setModelsJson(String json) {
@@ -349,82 +349,11 @@ public final class ChatWebServer implements Disposable {
         }
     }
 
-    // ── Web Push ──────────────────────────────────────────────────────────────
-
     /**
-     * Returns (creating if needed) the {@link WebPushSender}, or {@code null} if key gen fails.
+     * Tells subscribed devices that agent edits wait for review before the agent can go on.
      */
-    private @Nullable WebPushSender getOrCreateWebPush() {
-        WebPushSender existing = webPush.get();
-        if (existing != null) return existing;
-        synchronized (webPushLock) {
-            existing = webPush.get();
-            if (existing != null) return existing;
-            try {
-                ChatWebServerSettings settings = ChatWebServerSettings.getInstance(project);
-                KeyPair kp = WebPushSender.deserializeKeyPair(
-                    settings.getVapidPrivateKey(), settings.getVapidPublicKey());
-                if (kp == null) {
-                    kp = WebPushSender.generateVapidKeyPair();
-                    String[] serialized = WebPushSender.serializeKeyPair(kp);
-                    settings.setVapidPrivateKey(serialized[0]);
-                    settings.setVapidPublicKey(serialized[1]);
-                    LOG.info("[ChatWebServer] Generated new VAPID key pair");
-                }
-                String basePath = project.getBasePath();
-                Path subscriptionsFile = basePath != null
-                    ? Path.of(basePath, ".idea", "push-subscriptions.json")
-                    : null;
-                WebPushSender created = new WebPushSender(kp, subscriptionsFile);
-                webPush.set(created);
-                return created;
-            } catch (Exception e) {
-                LOG.warn("[ChatWebServer] Failed to initialise WebPushSender: " + e.getMessage());
-                return null;
-            }
-        }
-    }
-
-    /**
-     * Parses a Web Push subscription JSON into a {@link WebPushSender.PushSubscription}.
-     */
-    static @Nullable WebPushSender.PushSubscription parseSubscription(@NotNull String json) {
-        try {
-            var map = GSON.fromJson(json, Map.class);
-            Object endpointVal = map.get("endpoint");
-            if (endpointVal == null) return null;
-            String endpoint = endpointVal.toString();
-
-            Object keysObj = map.get("keys");
-            if (!(keysObj instanceof Map<?, ?> keys)) return null;
-
-            Object p256dhVal = keys.get("p256dh");
-            Object authVal = keys.get("auth");
-            if (p256dhVal == null || authVal == null) return null;
-
-            return new WebPushSender.PushSubscription(endpoint, p256dhVal.toString(), authVal.toString());
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /**
-     * Sends a Web Push to the subscribed devices, which may have the browser closed.
-     *
-     * <p><b>Security:</b> the payload is a short, fixed title, never details. Push payloads travel
-     * through third-party push services (Google FCM, Apple APNs, Mozilla autopush), and details may
-     * hold code, file paths or error messages.</p>
-     */
-    public void pushNotification(@NotNull String title) {
-        if (!running) return;
-        WebPushSender wp = webPush.get(); // null until a device subscribes
-        if (wp == null) {
-            LOG.debug("[Chat] Web Push not initialized yet for: " + title);
-        } else if (!wp.hasSubscriptions()) {
-            LOG.debug("[Chat] Web Push configured but no subscriptions registered for: " + title);
-        } else {
-            wp.sendToAll("{\"title\":" + GSON.toJson(title) + "}");
-        }
+    public void notifyReviewRequired() {
+        if (running) notifier.notify(WebNotifier.Kind.REVIEW);
     }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -556,23 +485,13 @@ public final class ChatWebServer implements Disposable {
         activityRoutes.register(registrar);
         historyRoutes.register(registrar);
         settingsRoutes.register(registrar);
+        pushRoutes.register(registrar);
         WebIcons.register(registrar);
         route(server, "/", ChatWebServer::handleRoot);
-        route(server, "/manifest.json", ex -> serveClasspath(ex, "/chat/manifest.json", JSON_CONTENT_TYPE));
+        route(server, "/manifest.json", ex -> serveClasspath(ex, "/chat/manifest.json", MANIFEST_CONTENT_TYPE));
         route(server, "/sw.js", ex -> serveClasspath(ex, "/chat/sw.js", JS_CONTENT_TYPE));
         route(server, "/cert.crt", this::handleCert);
         registerChatActions(registrar);
-        route(server, "/push-subscribe", ex -> handleAction(ex, body -> {
-            WebPushSender wp = getOrCreateWebPush();
-            if (wp == null) return;
-            WebPushSender.PushSubscription sub = parseSubscription(body);
-            if (sub != null) wp.addSubscription(sub);
-        }));
-        route(server, "/push-unsubscribe", ex -> handleAction(ex, body -> {
-            String endpoint = jsonString(body, "endpoint");
-            WebPushSender wp = webPush.get();
-            if (endpoint != null && wp != null) wp.removeSubscription(endpoint);
-        }));
     }
 
     private void registerChatActions(WebAppRoutes.Registrar registrar) {
