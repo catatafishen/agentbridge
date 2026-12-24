@@ -11,6 +11,7 @@ import com.github.catatafishen.agentbridge.psi.review.AgentEditSession
 import com.github.catatafishen.agentbridge.services.*
 import com.github.catatafishen.agentbridge.session.ContextUsageService
 import com.github.catatafishen.agentbridge.session.ModelSessionOptions
+import com.github.catatafishen.agentbridge.session.SessionOptionChoices
 import com.github.catatafishen.agentbridge.session.SessionResumer
 import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.github.catatafishen.agentbridge.settings.ChatInputSettings
@@ -2610,18 +2611,10 @@ class ChatToolWindowContent(
         }
         if (options.isEmpty()) return false
         val settings = agentManager.settings
-        for (option in options) {
-            group.addSeparator(option.displayName)
-            // The value the selected model gets: for effort its own pick (saved per model), else the agent's.
-            val stored = ModelSessionOptions.valueFor(option, settings.selectedModel, settings)
-            // Prefer the agent-reported live value over the stored pick: the
-            // set_config_option echo (the only state channel on OpenCode v2)
-            // carries cross-effects such as effort resetting to the model
-            // default after a model switch — the stored pick would keep
-            // tick-marking the stale pre-switch value.
-            val current = option.effectiveValue(stored)
-            for (value in option.values) {
-                group.add(createSessionOptionValueAction(option, value, current))
+        for (choice in SessionOptionChoices.choices(options, settings.selectedModel, settings)) {
+            group.addSeparator(choice.option.displayName)
+            for (value in choice.option.values) {
+                group.add(createSessionOptionValueAction(choice.option, value, choice.current))
             }
         }
         return true
@@ -2638,10 +2631,7 @@ class ChatToolWindowContent(
         }
 
         override fun actionPerformed(e: AnActionEvent) {
-            ModelSessionOptions.remember(option, agentManager.settings.selectedModel, value, agentManager.settings)
-            if (option.key == "agent") {
-                agentManager.settings.setSelectedAgent(value)
-            }
+            SessionOptionChoices.remember(option, agentManager.settings.selectedModel, value, agentManager.settings)
             applySessionOptionRemotely(option.key, value)
         }
     }
