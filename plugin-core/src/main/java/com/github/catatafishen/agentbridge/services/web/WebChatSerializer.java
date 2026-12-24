@@ -8,6 +8,8 @@ import com.google.gson.JsonObject;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
+
 /**
  * Turns conversation entries into the JSON the web UI renders its transcript from.
  *
@@ -18,6 +20,10 @@ import org.jetbrains.annotations.Nullable;
 public final class WebChatSerializer {
 
     public static final int MAX_DETAIL_CHARS = 4000;
+    /**
+     * How many entries of a sub-agent's own conversation are sent: the newest, which end in its result.
+     */
+    public static final int MAX_SUBAGENT_CHILDREN = 200;
 
     private static final String TEXT = "text";
     private static final String STATUS = "status";
@@ -97,6 +103,12 @@ public final class WebChatSerializer {
         addDetail(json, "result", tool.getResult());
     }
 
+    /**
+     * A sub-agent with its own conversation ({@code children}: its text, thinking and tool calls,
+     * in the same format as top-level entries). The conversation is attached when the sub-agent
+     * finishes, so a running one has none yet. Only the newest {@link #MAX_SUBAGENT_CHILDREN} are
+     * sent, marked with {@code childrenTruncated}.
+     */
     private static void subAgent(JsonObject json, EntryData.SubAgent subAgent) {
         json.addProperty("type", "subagent");
         json.addProperty("agentType", subAgent.getAgentType());
@@ -104,6 +116,12 @@ public final class WebChatSerializer {
         json.addProperty(STATUS, subAgent.getStatus());
         addDetail(json, "prompt", subAgent.getPrompt());
         addDetail(json, "result", subAgent.getResult());
+        List<EntryData> children = subAgent.getChildren();
+        int from = Math.max(0, children.size() - MAX_SUBAGENT_CHILDREN);
+        JsonArray array = new JsonArray();
+        for (EntryData child : children.subList(from, children.size())) array.add(entry(child));
+        json.add("children", array);
+        if (from > 0) json.addProperty("childrenTruncated", true);
     }
 
     private static void turnStats(JsonObject json, EntryData.TurnStats stats) {

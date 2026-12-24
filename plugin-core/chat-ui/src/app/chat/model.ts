@@ -37,6 +37,10 @@ export interface ChatEntry {
     readonly agentType?: string;
     readonly prompt?: string | null;
     readonly promptTruncated?: boolean;
+    /** subagent: its own text, thinking and tool calls, once it has finished */
+    readonly children?: readonly ChatEntry[];
+    /** subagent: whether older children were left out */
+    readonly childrenTruncated?: boolean;
     /** stats */
     readonly durationMs?: number;
     readonly inputTokens?: number;

@@ -228,6 +228,15 @@ ab-chat-view {
     border-top: 1px solid var(--border);
 }
 
+/* A sub-agent's own steps, set in from the main transcript. */
+.subagent-transcript {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-top: 1px solid var(--border);
+    border-inline-start: 3px solid var(--border);
+}
+
 .detail {
     display: grid;
     gap: var(--space-1);

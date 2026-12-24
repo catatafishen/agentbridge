@@ -106,7 +106,34 @@ function subAgent(entry: ChatEntry): HTMLElement {
         el('div', {class: 'chip-body'},
             detail('Task', entry.prompt, entry.promptTruncated),
             entry.result ? markdown(entry.result, 'markdown') : el('p', {class: 'detail-note'}, 'No result yet.'),
-            entry.resultTruncated && el('p', {class: 'detail-note'}, 'Shortened. The full text is in the IDE.')));
+            entry.resultTruncated && el('p', {class: 'detail-note'}, 'Shortened. The full text is in the IDE.'),
+            subAgentTranscript(entry)));
+}
+
+/**
+ * What the sub-agent itself said and did, folded: it can be long, and its result above is what the
+ * main agent got. Drawn only when opened. Absent while it runs: the IDE attaches it when it finishes.
+ */
+function subAgentTranscript(entry: ChatEntry): HTMLElement | null {
+    const children = entry.children ?? [];
+    if (children.length === 0) return null;
+    const body = el('div', {class: 'subagent-transcript'});
+    const section = el('details', {class: 'chip', 'data-kind': 'transcript'},
+        el('summary', {class: 'chip-summary'},
+            el('span', {class: 'chip-title'}, 'Its conversation'),
+            el('span', {class: 'chip-description'}, children.length === 1 ? '1 step' : `${children.length} steps`)),
+        body);
+    section.addEventListener('toggle', () => {
+        if (!section.open || body.firstChild) return;
+        if (entry.childrenTruncated) {
+            body.append(el('p', {class: 'detail-note'}, 'Only the latest steps are shown. The rest is in the IDE.'));
+        }
+        for (const child of children) {
+            const element = renderEntry(child);
+            if (element) body.append(element);
+        }
+    });
+    return section;
 }
 
 function fileChips(entry: ChatEntry): HTMLElement | null {
