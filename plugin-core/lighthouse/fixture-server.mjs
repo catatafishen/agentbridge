@@ -6,7 +6,7 @@
  *   FIXTURE=running npm run serve
  *
  * It mirrors the routes and response headers of WebAppRoutes.java, WebReviewRoutes.java,
- * WebActivityRoutes.java and WebAuth.java; keep them
+ * WebActivityRoutes.java, WebHistoryRoutes.java and WebAuth.java; keep them
  * in step, or Lighthouse measures something production does not serve.
  */
 import {createServer} from 'node:http';
@@ -44,6 +44,12 @@ function send(res, status, contentType, body) {
     if (contentType === HTML) headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY;
     res.writeHead(status, headers);
     res.end(body);
+}
+
+/** Sends `body` as JSON, or a 404 with `missing` when there is none. */
+function sendFound(res, body, missing) {
+    if (body) send(res, 200, JSON_TYPE, JSON.stringify(body));
+    else send(res, 404, JSON_TYPE, JSON.stringify({error: missing}));
 }
 
 /**
@@ -90,6 +96,12 @@ export function createFixtureServer(options = {}) {
                 const call = fixtureToolCall(FIXTURES[fixture], url.searchParams.get('id'));
                 if (call) send(res, 200, JSON_TYPE, JSON.stringify(call));
                 else send(res, 404, JSON_TYPE, JSON.stringify({error: 'No such tool call'}));
+            } else if (url.pathname === '/api/v1/history' && req.method === 'GET') {
+                send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].history.page));
+            } else if (url.pathname === '/api/v1/history/session' && req.method === 'GET') {
+                sendFound(res, FIXTURES[fixture].history.sessions[url.searchParams.get('id')], 'No such session');
+            } else if (url.pathname === '/api/v1/history/turn' && req.method === 'GET') {
+                sendFound(res, FIXTURES[fixture].history.turns[url.searchParams.get('id')], 'No such turn');
             } else if (req.method === 'POST' && ACTIONS.has(url.pathname)) {
                 // Accepted and ignored: nothing here changes state, so a click has no effect.
                 res.writeHead(204);

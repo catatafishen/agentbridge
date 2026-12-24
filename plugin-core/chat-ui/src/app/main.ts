@@ -6,14 +6,16 @@ import {ActivityStore} from './activity/ActivityStore';
 import {ChatStore} from './chat/ChatStore';
 import {AppShell} from './components/AppShell';
 import {APP_BASE, DEFAULT_PATH, ROUTES, setAppContext} from './context';
+import {HistoryApi} from './history/HistoryApi';
 import {ReviewStore} from './review/ReviewStore';
 import {Router} from './router';
 import {AppStore} from './store';
 import {ActivityView} from './views/ActivityView';
 import {ChangesView} from './views/ChangesView';
 import {ChatView} from './views/ChatView';
+import {HistoryView} from './views/HistoryView';
 import {MoreView} from './views/MoreView';
-import {HistoryView, NotFoundView} from './views/PlaceholderViews';
+import {NotFoundView} from './views/NotFoundView';
 
 const onUnauthorized = () => location.assign('/pair');
 const router = new Router(APP_BASE, ROUTES, DEFAULT_PATH);
@@ -26,7 +28,8 @@ const store = new AppStore({
 const chat = new ChatStore({fetch: url => fetch(url), events: store, onUnauthorized});
 const review = new ReviewStore({fetch: url => fetch(url), events: store, onUnauthorized});
 const activity = new ActivityStore({fetch: url => fetch(url), events: store, onUnauthorized});
-setAppContext({router, store, chat, review, activity});
+const historyApi = new HistoryApi({fetch: url => fetch(url), onUnauthorized});
+setAppContext({router, store, chat, review, activity, history: historyApi});
 
 customElements.define('ab-chat-view', ChatView);
 customElements.define('ab-changes-view', ChangesView);
