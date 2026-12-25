@@ -61,6 +61,8 @@ public final class WebReviewSerializer {
         json.add("hunks", hunks);
         json.addProperty("truncated", diff.truncated());
         json.addProperty("tooLarge", diff.tooLarge());
+        json.addProperty("oldLineCount", diff.oldLineCount());
+        json.addProperty("newLineCount", diff.newLineCount());
         return json;
     }
 }

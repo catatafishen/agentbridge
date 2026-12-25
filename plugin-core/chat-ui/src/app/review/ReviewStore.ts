@@ -56,9 +56,13 @@ export class ReviewStore {
         }
     }
 
-    /** The diff of one changed file, or null when the agent's changes no longer include it. */
-    async diff(path: string): Promise<FileDiff | null> {
-        const body = await getJson(this.deps, '/api/v1/review/diff?path=' + encodeURIComponent(path));
+    /**
+     * The diff of one changed file, or null when the agent's changes no longer include it.
+     * `whole` asks for every line of the file, the changes marked in their places.
+     */
+    async diff(path: string, whole = false): Promise<FileDiff | null> {
+        const query = '/api/v1/review/diff?path=' + encodeURIComponent(path) + (whole ? '&context=all' : '');
+        const body = await getJson(this.deps, query);
         return body === null ? null : parseDiff(body);
     }
 

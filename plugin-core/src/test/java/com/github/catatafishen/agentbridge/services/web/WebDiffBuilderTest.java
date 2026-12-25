@@ -95,6 +95,43 @@ class WebDiffBuilderTest {
     }
 
     @Test
+    void theLineCountsOfBothSidesAreSent() {
+        WebDiffBuilder.Result result = WebDiffBuilder.build(lines(10), lines(12));
+        assertEquals(10, result.oldLineCount());
+        assertEquals(12, result.newLineCount());
+    }
+
+    @Test
+    void theWholeFileIsOneHunkWithTheChangesInTheirPlaces() {
+        String after = lines(30).replace("line 2\n", "two\n").replace("line 20\n", "twenty\n");
+        List<WebDiffBuilder.Hunk> hunks = WebDiffBuilder.build(lines(30), after, true).hunks();
+        assertEquals(1, hunks.size());
+        WebDiffBuilder.Hunk hunk = hunks.getFirst();
+        assertEquals(1, hunk.oldStart());
+        assertEquals(1, hunk.newStart());
+        List<String> lines = unified(hunk);
+        assertEquals(32, lines.size());
+        assertEquals(List.of(" line 1", "-line 2", "+two", " line 3"), lines.subList(0, 4));
+        assertEquals(" line 30", lines.getLast());
+    }
+
+    @Test
+    void theWholeFileOfAnUnchangedTextIsAllUnchangedLines() {
+        WebDiffBuilder.Hunk hunk = WebDiffBuilder.build("a\nb\n", "a\nb\n", true).hunks().getFirst();
+        assertEquals(List.of(" a", " b"), unified(hunk));
+    }
+
+    @Test
+    void theWholeFileHasAHigherLimit() {
+        String text = lines(WebDiffBuilder.MAX_LINES + 50);
+        WebDiffBuilder.Result whole = WebDiffBuilder.build(text, text, true);
+        assertFalse(whole.truncated());
+        WebDiffBuilder.Result tooLong = WebDiffBuilder.build(null, lines(WebDiffBuilder.MAX_WHOLE_LINES + 1), true);
+        assertTrue(tooLong.truncated());
+        assertEquals(WebDiffBuilder.MAX_WHOLE_LINES, tooLong.hunks().getFirst().lines().size());
+    }
+
+    @Test
     void aLongDiffIsCutAndSaysSo() {
         WebDiffBuilder.Result result = WebDiffBuilder.build(null, lines(WebDiffBuilder.MAX_LINES + 50));
         assertTrue(result.truncated());

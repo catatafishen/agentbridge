@@ -103,6 +103,15 @@ class WebReviewRoutesTest {
     }
 
     @Test
+    void theWholeFileIsSentWhenAllContextIsAskedFor() throws Exception {
+        JsonObject body = json(get("/api/v1/review/diff?path=src%2FMain.java&context=all"));
+        assertEquals(1, body.getAsJsonArray("hunks").size());
+        assertEquals(1, body.getAsJsonArray("hunks").get(0).getAsJsonObject().get("oldStart").getAsInt());
+        assertEquals(3, body.get("oldLineCount").getAsInt());
+        assertEquals(3, body.get("newLineCount").getAsInt());
+    }
+
+    @Test
     void theDiffOfADeletedFileShowsItsOldTextRemoved() throws Exception {
         JsonObject body = json(get("/api/v1/review/diff?path=src/Gone.java"));
         assertEquals("[\"-old\"]",

@@ -176,6 +176,53 @@
     border-top: 1px solid var(--border);
 }
 
+.diff-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: calc(-1 * var(--space-2));
+}
+
+.diff-toolbar .button[aria-pressed="true"] {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+/* Unchanged lines left out between two hunks; tapping one shows them in its place. */
+.diff-gap {
+    display: block;
+    width: 100%;
+    min-height: var(--target);
+    padding: var(--space-1) var(--space-3);
+    border: 0;
+    border-block: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--accent);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.diff-gap:first-child {
+    border-top: 0;
+}
+
+.diff-gap:last-child {
+    border-bottom: 0;
+}
+
+.diff-gap:hover:not(:disabled) {
+    background: var(--accent-soft);
+}
+
+.diff-gap:focus-visible {
+    outline-offset: -2px;
+}
+
+.diff-gap:disabled {
+    color: var(--text-muted);
+    cursor: progress;
+}
+
 .diff-line {
     display: flex;
 }

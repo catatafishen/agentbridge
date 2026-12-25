@@ -1,7 +1,10 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
     changesPath,
+    diffGaps,
     EMPTY_REVIEW,
+    gapLabel,
+    gapLines,
     numberLines,
     parseDiff,
     parseReview,
@@ -21,7 +24,15 @@ const file = (path, overrides = {}) => ({
 });
 const diffOf = (path, overrides = {}) => ({
     ...file(path), hunks: [{oldStart: 4, newStart: 4, lines: [' a', '-b', '+B', ' c']}],
-    truncated: false, tooLarge: false, ...overrides,
+    truncated: false, tooLarge: false, oldLineCount: 20, newLineCount: 20, ...overrides,
+});
+/** A file of `count` lines named "line N", the change at line 5 as in diffOf. */
+const wholeOf = (path, count = 20) => diffOf(path, {
+    hunks: [{
+        oldStart: 1, newStart: 1,
+        lines: Array.from({length: count}, (_, i) => i === 4 ? '-b' : ' line ' + (i + 1))
+            .flatMap(line => line === '-b' ? ['-b', '+B'] : [line]),
+    }],
 });
 
 function jsonResponse(status, body) {
@@ -51,6 +62,112 @@ describe('parsing the review', () => {
         expect(() => parseDiff(diffOf('a', {hunks: [{oldStart: 1, newStart: 1, lines: ['x']}]})))
             .toThrow(/Malformed diff hunk/);
         expect(() => parseDiff({...file('a'), hunks: []})).toThrow(/Malformed diff/);
+    });
+
+    it('needs the line counts of both sides', () => {
+        expect(parseDiff(diffOf('a', {oldLineCount: 7, newLineCount: 8}))).toMatchObject({
+            oldLineCount: 7,
+            newLineCount: 8
+        });
+        expect(() => parseDiff(diffOf('a', {oldLineCount: undefined}))).toThrow(/Malformed diff/);
+        expect(() => parseDiff(diffOf('a', {newLineCount: -1}))).toThrow(/Malformed diff/);
+    });
+});
+
+describe('gaps between hunks', () => {
+    it('counts the unchanged lines before, between and after the hunks', () => {
+        const diff = diffOf('a', {
+            oldLineCount: 40,
+            hunks: [
+                {oldStart: 4, newStart: 4, lines: [' a', '-b', '+B', ' c']},
+                {oldStart: 20, newStart: 20, lines: [' x', '+y', ' z']},
+            ],
+        });
+        expect(diffGaps(diff)).toEqual([
+            {oldStart: 1, count: 3},
+            {oldStart: 7, count: 13},
+            {oldStart: 22, count: 19},
+        ]);
+    });
+
+    it('has empty gaps at a hunk that starts or ends the file', () => {
+        const diff = diffOf('a', {
+            oldLineCount: 4,
+            hunks: [{oldStart: 1, newStart: 1, lines: [' a', '-b', ' c', ' d']}]
+        });
+        expect(diffGaps(diff).map(g => g.count)).toEqual([0, 0]);
+    });
+
+    it('has no gaps in a file the agent created', () => {
+        const diff = diffOf('a', {
+            oldLineCount: 0,
+            newLineCount: 2,
+            hunks: [{oldStart: 1, newStart: 1, lines: ['+a', '+b']}]
+        });
+        expect(diffGaps(diff).map(g => g.count)).toEqual([0, 0]);
+    });
+
+    it('leaves out the end of a truncated diff, whose last hunk is cut short', () => {
+        expect(diffGaps(diffOf('a', {truncated: true}))).toEqual([{oldStart: 1, count: 3}]);
+    });
+
+    it('takes a gap’s lines from the whole file, numbered on both sides', () => {
+        const lines = gapLines(wholeOf('a'), {oldStart: 7, count: 3});
+        expect(lines.map(l => [l.oldLine, l.newLine, l.text])).toEqual([
+            [7, 7, 'line 7'], [8, 8, 'line 8'], [9, 9, 'line 9'],
+        ]);
+    });
+
+    it('returns fewer lines when the whole file was cut short', () => {
+        expect(gapLines(wholeOf('a', 10), {oldStart: 7, count: 10})).toHaveLength(4);
+    });
+
+    it('names the lines a gap stands for', () => {
+        expect(gapLabel({oldStart: 5, count: 12})).toBe('Show 12 unchanged lines (5–16)');
+        expect(gapLabel({oldStart: 3, count: 1})).toBe('Show unchanged line 3');
+    });
+});
+
+describe('renderDiff', () => {
+    beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {
+    }));
+    afterEach(() => vi.restoreAllMocks());
+
+    const texts = node => [...node.querySelectorAll('.diff-text')].map(t => t.textContent);
+
+    it('puts a gap button before and after the hunk that fills in from the whole file', async () => {
+        const wholeFile = vi.fn(async () => wholeOf('a'));
+        const node = renderDiff(diffOf('a'), {wholeFile});
+        document.body.append(node);
+        const gaps = [...node.querySelectorAll('button.diff-gap')];
+        expect(gaps.map(b => b.textContent)).toEqual(['Show 3 unchanged lines (1–3)', 'Show 14 unchanged lines (7–20)']);
+        gaps[0].click();
+        await vi.waitFor(() => expect(node.querySelectorAll('button.diff-gap')).toHaveLength(1));
+        expect(texts(node).slice(0, 4)).toEqual([' line 1', ' line 2', ' line 3', ' a']);
+        expect(document.activeElement).toBe(node.querySelector('.diff'));
+        node.remove();
+    });
+
+    it('keeps the gap to try again when the whole file cannot be loaded', async () => {
+        const wholeFile = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(wholeOf('a'));
+        const node = renderDiff(diffOf('a'), {wholeFile});
+        const gap = node.querySelector('button.diff-gap');
+        gap.click();
+        await vi.waitFor(() => expect(gap.textContent).toContain('try again'));
+        expect(gap.disabled).toBe(false);
+        gap.click();
+        await vi.waitFor(() => expect(gap.isConnected).toBe(false));
+    });
+
+    it('draws the whole file without hunk headers or gaps', () => {
+        const node = renderDiff(wholeOf('a', 6), {whole: true});
+        expect(node.querySelector('.diff-hunk')).toBeNull();
+        expect(node.querySelector('.diff-gap')).toBeNull();
+        expect(texts(node)).toHaveLength(7);
+    });
+
+    it('labels each hunk by its line without a whole file to fill gaps from', () => {
+        expect(renderDiff(diffOf('a')).querySelector('.diff-hunk').textContent).toBe('Line 4');
     });
 });
 
@@ -182,6 +299,12 @@ describe('ReviewStore', () => {
         expect(await store.diff('gone.java')).toBeNull();
     });
 
+    it('asks for the whole file with all context', async () => {
+        responses.push(Promise.resolve(jsonResponse(200, wholeOf('a.java'))));
+        await store.diff('a.java', true);
+        expect(store.deps.fetch).toHaveBeenCalledWith('/api/v1/review/diff?path=a.java&context=all');
+    });
+
     it('goes to the pairing page when the device is no longer recognised', async () => {
         responses.push(Promise.resolve(jsonResponse(401, {})));
         await store.load();
@@ -271,7 +394,7 @@ describe('FileReview', () => {
     beforeEach(() => {
         post = vi.fn(async () => {
         });
-        loadDiff = vi.fn(async path => diffOf(path));
+        loadDiff = vi.fn(async (path, whole) => whole ? wholeOf(path) : diffOf(path));
         back = vi.fn();
         view = new FileReview({actions: new ReviewActions(post), loadDiff, href: p => '/app' + p, back});
         document.body.append(view.element);
@@ -286,6 +409,21 @@ describe('FileReview', () => {
         expect(loadDiff).toHaveBeenCalledOnce();
         view.show('src/A.java', file('src/A.java', {lastEdited: 2000}), true, false);
         expect(loadDiff).toHaveBeenCalledTimes(2);
+    });
+
+    it('switches to the whole file and back, fetching it once for the switch and the gaps', async () => {
+        view.show('a.java', file('a.java'), true, false);
+        await vi.waitFor(() => expect(view.element.querySelector('.diff-gap')).not.toBeNull());
+        const toggle = button('Whole file');
+        toggle.click();
+        await vi.waitFor(() => expect(view.element.querySelector('.diff-gap')).toBeNull());
+        expect(toggle.getAttribute('aria-pressed')).toBe('true');
+        expect(view.element.querySelectorAll('.diff-line')).toHaveLength(21);
+        toggle.click();
+        await vi.waitFor(() => expect(view.element.querySelector('.diff-gap')).not.toBeNull());
+        view.element.querySelector('.diff-gap').click();
+        await vi.waitFor(() => expect(view.element.querySelectorAll('.diff-gap')).toHaveLength(1));
+        expect(loadDiff.mock.calls.filter(([, whole]) => whole)).toHaveLength(1);
     });
 
     it('approves a pending file and undoes the approval of an approved one', async () => {
@@ -313,7 +451,7 @@ describe('FileReview', () => {
         view.show('a.java', file('a.java'), true, true);
         button('Revert…').click();
         expect(buttons().map(b => b.textContent)).toEqual(
-            ['Approve', 'Revert and keep reviewing', 'Revert and send to agent now', 'Cancel']);
+            ['Approve', 'Revert and keep reviewing', 'Revert and send to agent now', 'Cancel', 'Whole file']);
     });
 
     it('says so when the file is no longer among the changes', () => {

@@ -12,7 +12,8 @@ const CONNECTION_HINT = 'Check the connection and try again.';
 
 export interface FileReviewDeps {
     readonly actions: ReviewActions;
-    readonly loadDiff: (path: string) => Promise<FileDiff | null>;
+    /** `whole` asks for every line of the file rather than the changes with some context. */
+    readonly loadDiff: (path: string, whole: boolean) => Promise<FileDiff | null>;
     /** The URL of an app path. */
     readonly href: (appPath: string) => string;
     /** Goes back to the list, after the file was reverted. */
@@ -42,11 +43,15 @@ export class FileReview {
         el('h2', {id: 'revert-title'}, 'Revert this file?'), this.revertHint,
         el('label', {for: 'revert-reason'}, 'What should the agent do differently? (optional)'),
         this.reason, this.revertButtons, this.revertError);
+    private readonly wholeToggle = el('button', {
+        type: 'button', class: 'button button-quiet', 'aria-pressed': 'false',
+    }, 'Whole file');
     private readonly diffBox = el('div', {class: 'diff-box'});
     private readonly missing = el('p', {class: 'notice', hidden: ''},
         'This file is no longer among the agent’s changes. It may have been reverted, or the session ended.');
     private readonly details = el('div', {class: 'file-details'},
-        this.meta, this.toolbar, this.error, this.revertForm, this.diffBox);
+        this.meta, this.toolbar, this.error, this.revertForm,
+        el('div', {class: 'diff-toolbar'}, this.wholeToggle), this.diffBox);
     readonly element: HTMLElement;
 
     private shownPath: string | null = null;
@@ -55,6 +60,10 @@ export class FileReview {
     /** Which edit of which file the diff on screen shows, so it is fetched once per edit. */
     private diffKey = '';
     private diffRequest = 0;
+    /** Every line of the file is shown, not only the changes; kept from file to file. */
+    private whole = false;
+    /** The whole file of the edit on screen, fetched once for both the switch and the gaps. */
+    private wholeDiff: Promise<FileDiff | null> | null = null;
 
     constructor(private readonly deps: FileReviewDeps) {
         this.element = el('section', {class: 'view file-review'},
@@ -65,6 +74,11 @@ export class FileReview {
             this.revertForm.hidden = false;
             this.openRevert.hidden = true;
             this.reason.focus();
+        });
+        this.wholeToggle.addEventListener('click', () => {
+            this.whole = !this.whole;
+            this.wholeToggle.setAttribute('aria-pressed', String(this.whole));
+            if (this.file) void this.loadDiff(this.file.path);
         });
     }
 
@@ -91,6 +105,7 @@ export class FileReview {
         const key = file.path + '\n' + file.lastEdited;
         if (key !== this.diffKey) {
             this.diffKey = key;
+            this.wholeDiff = null;
             void this.loadDiff(file.path);
         }
     }
@@ -148,10 +163,11 @@ export class FileReview {
         const request = ++this.diffRequest;
         if (!this.diffBox.firstChild) this.diffBox.replaceChildren(el('p', {class: 'detail-note'}, 'Loading the diff…'));
         try {
-            const diff = await this.deps.loadDiff(path);
+            const whole = this.whole;
+            const diff = whole ? await this.wholeFile(path) : await this.deps.loadDiff(path, false);
             if (request !== this.diffRequest) return;
             // Not found means the file left the review; the next review event says so.
-            this.diffBox.replaceChildren(diff ? renderDiff(diff) : '');
+            this.diffBox.replaceChildren(diff ? renderDiff(diff, {whole, wholeFile: () => this.wholeFile(path)}) : '');
         } catch (cause) {
             if (request !== this.diffRequest) return;
             console.error('[AgentBridge] could not load the diff', cause);
@@ -160,5 +176,17 @@ export class FileReview {
             this.diffBox.replaceChildren(el('div', {class: 'notice'},
                 el('p', {}, 'Could not load the diff. ' + CONNECTION_HINT), retry));
         }
+    }
+
+    private wholeFile(path: string): Promise<FileDiff | null> {
+        if (!this.wholeDiff) {
+            const loading = this.deps.loadDiff(path, true);
+            this.wholeDiff = loading;
+            // A failed fetch is not kept, so trying again fetches again.
+            loading.catch(() => {
+                if (this.wholeDiff === loading) this.wholeDiff = null;
+            });
+        }
+        return this.wholeDiff;
     }
 }

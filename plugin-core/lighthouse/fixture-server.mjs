@@ -134,7 +134,8 @@ export function createFixtureServer(options = {}) {
             } else if (url.pathname === '/api/v1/review' && req.method === 'GET') {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].review));
             } else if (url.pathname === '/api/v1/review/diff' && req.method === 'GET') {
-                const diff = fixtureDiff(FIXTURES[fixture], url.searchParams.get('path'));
+                const diff = fixtureDiff(FIXTURES[fixture], url.searchParams.get('path'),
+                    url.searchParams.get('context') === 'all');
                 if (diff) send(res, 200, JSON_TYPE, JSON.stringify(diff));
                 else send(res, 404, JSON_TYPE, JSON.stringify({error: 'Not a changed file'}));
             } else if (url.pathname === '/api/v1/activity' && req.method === 'GET') {

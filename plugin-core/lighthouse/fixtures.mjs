@@ -145,6 +145,26 @@ const diffs = {
     }],
 };
 
+/**
+ * The unchanged lines before each diff's first hunk, which `?context=all` adds; each diff ends
+ * the file, so its whole file is these lines and its one hunk.
+ */
+const unchangedHeads = {
+    'src/main/java/demo/SessionService.java': [
+        'package demo;',
+        '',
+        'import java.time.Clock;',
+        'import java.time.Instant;',
+        'import java.time.LocalDate;',
+        'import java.time.temporal.ChronoUnit;',
+        '',
+        '/**',
+        ' * When a signed-in session ends: at the first midnight after it starts.',
+        ' */',
+        '@SuppressWarnings("unused")',
+    ],
+};
+
 const review = items => ({items, gateActive: false, seq: 1});
 
 const at = seconds => Date.UTC(2026, 0, 5, 9, 0, seconds);
@@ -307,9 +327,23 @@ export function fixtureToolCall(fixture, id) {
     return fixture.activity.calls.find(call => String(call.id) === id) ?? null;
 }
 
-/** The diff of one changed file of a fixture, or null when it has none. */
-export function fixtureDiff(fixture, path) {
+/**
+ * The diff of one changed file of a fixture, or null when it has none; with `whole`, every line
+ * of the file in one hunk, as `WebDiffBuilder` sends it for `?context=all`.
+ */
+export function fixtureDiff(fixture, path, whole = false) {
     const file = fixture.review.items.find(item => item.path === path);
     if (!file) return null;
-    return {...file, hunks: fixture.diffs[path] ?? [], truncated: false, tooLarge: false};
+    const hunks = fixture.diffs[path] ?? [];
+    const head = (unchangedHeads[path] ?? []).map(line => ' ' + line);
+    const lines = hunks.flatMap(hunk => hunk.lines);
+    const count = side => head.length + lines.filter(line => line.charAt(0) !== side).length;
+    return {
+        ...file,
+        hunks: whole && hunks.length > 0 ? [{oldStart: 1, newStart: 1, lines: [...head, ...lines]}] : hunks,
+        truncated: false,
+        tooLarge: false,
+        oldLineCount: count('+'),
+        newLineCount: count('-'),
+    };
 }
