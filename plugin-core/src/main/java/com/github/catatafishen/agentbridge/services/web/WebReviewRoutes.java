@@ -15,7 +15,8 @@ import java.util.function.BooleanSupplier;
 
 /**
  * The Changes view's API: the files the agent changed ({@code GET /api/v1/review}, then
- * {@value #REVIEW_EVENT} events), the diff of one, and approving or reverting them.
+ * {@value #REVIEW_EVENT} events), the diff of one ({@code GET /api/v1/review/diff?path=}, with
+ * {@code &context=all} for the whole file), and approving or reverting them.
  *
  * <p>Actions only accept a file that is currently tracked, named by its project-relative path, so
  * the browser cannot reach any other file through them. They run on {@code ui}, as the IDE's own
@@ -32,19 +33,25 @@ public final class WebReviewRoutes {
 
     private static final String FIELD_PATH = "path";
 
-    /** What the browser's revert choices map to; they mirror the IDE's revert dialog. */
+    /**
+     * What the browser's revert choices map to; they mirror the IDE's revert dialog.
+     */
     private static final Map<String, RevertGateAction> REVERT_MODES = Map.of(
         "revert", RevertGateAction.DEFAULT,
         "continue", RevertGateAction.CONTINUE_REVIEWING,
         "send-now", RevertGateAction.SEND_NOW);
 
-    /** The review session as these routes use it; implemented over {@code AgentEditSession}. */
+    /**
+     * The review session as these routes use it; implemented over {@code AgentEditSession}.
+     */
     public interface Review {
         @NotNull List<ReviewItem> items();
 
         boolean gateActive();
 
-        /** The current text of a tracked file; see {@code AgentEditSession#currentContent}. */
+        /**
+         * The current text of a tracked file; see {@code AgentEditSession#currentContent}.
+         */
         @Nullable String currentContent(@NotNull String absolutePath);
 
         void approve(@NotNull String absolutePath);
@@ -77,7 +84,9 @@ public final class WebReviewRoutes {
         registrar.route(BASE_PATH, this::handle);
     }
 
-    /** Publishes the review list to every connected browser. Call whenever it changes. */
+    /**
+     * Publishes the review list to every connected browser. Call whenever it changes.
+     */
     public void publish() {
         if (!active.getAsBoolean()) return;
         events.publish(REVIEW_EVENT, snapshot());
@@ -114,7 +123,9 @@ public final class WebReviewRoutes {
             return;
         }
         String after = item.status() == ReviewItem.Status.DELETED ? null : review.currentContent(item.path());
-        WebHttp.sendJson(exchange, 200, WebReviewSerializer.diff(item, WebDiffBuilder.build(item.beforeContent(), after)));
+        boolean whole = "all".equals(WebHttp.queryParameter(exchange, "context"));
+        WebHttp.sendJson(exchange, 200,
+            WebReviewSerializer.diff(item, WebDiffBuilder.build(item.beforeContent(), after, whole)));
     }
 
     private interface FileAction {
@@ -168,7 +179,9 @@ public final class WebReviewRoutes {
         WebHttp.sendStatus(exchange, 204);
     }
 
-    /** The tracked file with this project-relative path, or {@code null}. */
+    /**
+     * The tracked file with this project-relative path, or {@code null}.
+     */
     private @Nullable ReviewItem find(@Nullable String relativePath) {
         if (relativePath == null) return null;
         for (ReviewItem item : review.items()) {

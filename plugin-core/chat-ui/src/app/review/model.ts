@@ -36,6 +36,15 @@ export interface FileDiff extends ReviewFile {
     readonly truncated: boolean;
     /** The file is too large to compare at all. */
     readonly tooLarge: boolean;
+    /** Lines of the text before the agent's edits, and of the current text. */
+    readonly oldLineCount: number;
+    readonly newLineCount: number;
+}
+
+/** Unchanged lines a diff of the changes leaves out, by their numbers in the old text. */
+export interface DiffGap {
+    readonly oldStart: number;
+    readonly count: number;
 }
 
 export type RevertMode = 'revert' | 'continue' | 'send-now';
@@ -88,11 +97,55 @@ function parseHunk(value: unknown): DiffHunk {
 }
 
 export function parseDiff(value: unknown): FileDiff {
-    const v = value as { hunks?: unknown; truncated?: unknown; tooLarge?: unknown } | null;
-    if (!v || !Array.isArray(v.hunks) || typeof v.truncated !== 'boolean' || typeof v.tooLarge !== 'boolean') {
+    const v = value as Partial<Record<keyof FileDiff, unknown>> | null;
+    if (!v || !Array.isArray(v.hunks) || typeof v.truncated !== 'boolean' || typeof v.tooLarge !== 'boolean'
+        || !isCount(v.oldLineCount) || !isCount(v.newLineCount)) {
         throw new TypeError('Malformed diff: ' + JSON.stringify(value));
     }
-    return {...parseFile(value), hunks: v.hunks.map(parseHunk), truncated: v.truncated, tooLarge: v.tooLarge};
+    return {
+        ...parseFile(value),
+        hunks: v.hunks.map(parseHunk),
+        truncated: v.truncated,
+        tooLarge: v.tooLarge,
+        oldLineCount: v.oldLineCount,
+        newLineCount: v.newLineCount,
+    };
+}
+
+function oldLinesOf(hunk: DiffHunk): number {
+    return hunk.lines.filter(line => line.charAt(0) !== '+').length;
+}
+
+/**
+ * The unchanged lines before each hunk and after the last, so `gaps[i]` comes before
+ * `hunks[i]` and the last entry ends the file. After a truncated diff the end is unknown, so
+ * there is no last gap; a gap without lines has a count of 0.
+ */
+export function diffGaps(diff: FileDiff): DiffGap[] {
+    const gaps: DiffGap[] = [];
+    let covered = 0;
+    for (const hunk of diff.hunks) {
+        gaps.push({oldStart: covered + 1, count: Math.max(0, hunk.oldStart - covered - 1)});
+        covered = hunk.oldStart + oldLinesOf(hunk) - 1;
+    }
+    if (!diff.truncated) gaps.push({oldStart: covered + 1, count: Math.max(0, diff.oldLineCount - covered)});
+    return gaps;
+}
+
+/**
+ * The lines of `gap` taken from the diff of the whole file, numbered on both sides. Fewer than
+ * `gap.count` come back when the whole file was too long to send in full.
+ */
+export function gapLines(whole: FileDiff, gap: DiffGap): NumberedLine[] {
+    const end = gap.oldStart + gap.count;
+    return whole.hunks.flatMap(numberLines).filter(line =>
+        line.kind === 'context' && line.oldLine !== null && line.oldLine >= gap.oldStart && line.oldLine < end);
+}
+
+/** "Show 12 unchanged lines (5–16)". */
+export function gapLabel(gap: DiffGap): string {
+    if (gap.count === 1) return `Show unchanged line ${gap.oldStart}`;
+    return `Show ${gap.count} unchanged lines (${gap.oldStart}–${gap.oldStart + gap.count - 1})`;
 }
 
 /**

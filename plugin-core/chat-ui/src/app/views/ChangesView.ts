@@ -29,7 +29,7 @@ export class ChangesView extends HTMLElement {
             this.list = new ChangesList(this.actions, href);
             this.file = new FileReview({
                 actions: this.actions,
-                loadDiff: path => review.diff(path),
+                loadDiff: (path, whole) => review.diff(path, whole),
                 href,
                 back: () => router.navigate(LIST_PATH),
             });
