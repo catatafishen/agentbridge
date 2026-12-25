@@ -1,0 +1,142 @@
+/* The Activity view: tool calls, sub-agents, and the agent's plan, tasks and files. */
+.activity-section {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.activity-section h2 {
+    margin: 0;
+}
+
+.activity > .activity-section,
+.activity-session {
+    margin-top: var(--space-6);
+}
+
+.activity-session {
+    display: grid;
+    gap: var(--space-6);
+}
+
+.activity-section h3 {
+    margin: var(--space-3) 0 var(--space-2);
+    font-size: var(--text-md);
+}
+
+.section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.activity-list {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.hook-list {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding-left: var(--space-6);
+    font-size: var(--text-sm);
+}
+
+.plan {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.plan-progress {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: var(--text-sm);
+}
+
+.plan-progress progress {
+    flex: 1 1 auto;
+    max-width: 16rem;
+    height: 0.5rem;
+    accent-color: var(--success);
+}
+
+.plan-text {
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+
+/* Task list items in the plan are drawn by the Markdown renderer as plain list items. */
+.plan-text ul {
+    padding-left: var(--space-6);
+}
+
+.todo-list,
+.file-list {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* A fixed badge column, so that the task titles line up whatever their status. */
+.todo {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--space-3);
+}
+
+.todo .badge {
+    justify-self: start;
+    margin-left: 0;
+    white-space: nowrap;
+}
+
+.todo-text {
+    display: grid;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Shared by tasks (pending, in_progress, blocked, done) and tool calls (running, complete, failed). */
+.badge[data-status="in_progress"],
+.badge[data-status="running"] {
+    color: var(--accent);
+}
+
+.badge[data-status="done"],
+.badge[data-status="complete"] {
+    color: var(--success);
+}
+
+.badge[data-status="blocked"],
+.badge[data-status="failed"] {
+    color: var(--danger);
+}
+
+.file-list li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.file-path {
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}

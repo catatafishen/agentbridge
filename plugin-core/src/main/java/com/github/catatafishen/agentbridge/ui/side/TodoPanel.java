@@ -32,8 +32,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Side-panel tab that renders the active agent session's plan file.
@@ -53,7 +51,6 @@ import java.util.regex.Pattern;
  */
 final class TodoPanel extends JPanel implements Disposable {
 
-    private static final Pattern CHECKBOX_LINE = Pattern.compile("^\\s*+[-*]\\s++\\[([ xX])]\\s++.++$");
     private static final String SESSION_DB_NAME = "session.db";
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
 
@@ -276,9 +273,9 @@ final class TodoPanel extends JPanel implements Disposable {
     }
 
     private void renderMarkdown(@NotNull String markdown) {
-        int[] progress = countCheckboxes(markdown);
-        int done = progress[0];
-        int total = progress[1];
+        PlanProgress progress = PlanProgress.of(markdown);
+        int done = progress.done();
+        int total = progress.total();
 
         boolean progressChanged = done != lastDone || total != lastTotal;
         lastDone = done;
@@ -318,22 +315,6 @@ final class TodoPanel extends JPanel implements Disposable {
             + fgHex + "; margin: 0; padding: 0;'>"
             + body
             + "</body></html>";
-    }
-
-    /**
-     * Counts markdown checkbox lines. Returns {@code [done, total]}. Both zero if none found.
-     */
-    private static int[] countCheckboxes(@NotNull String markdown) {
-        int done = 0;
-        int total = 0;
-        for (String line : markdown.split("\\R", -1)) {
-            Matcher m = CHECKBOX_LINE.matcher(line);
-            if (m.matches()) {
-                total++;
-                if (!" ".equals(m.group(1))) done++;
-            }
-        }
-        return new int[]{done, total};
     }
 
     /**

@@ -1,23 +1,21 @@
 package com.github.catatafishen.agentbridge.ui;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import javax.imageio.ImageIO;
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.Image;
+import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pure-logic tests for {@link PasteAttachmentHandler}'s static helpers. No IDE / Project
- * fixture is required — these cover the encoding, conversion, and naming logic that
- * runs on the pool thread when a paste is intercepted.
+ * fixture is required — these cover the encoding and conversion that runs on the pool thread
+ * when a paste is intercepted. Naming the saved file is covered by {@code PastedFilesTest}.
  */
 class PasteAttachmentHandlerTest {
 
@@ -58,50 +56,9 @@ class PasteAttachmentHandlerTest {
     @Test
     void toBufferedImage_convertsArbitraryImage() {
         Image volatileImage = new BufferedImage(5, 7, BufferedImage.TYPE_INT_RGB)
-                .getScaledInstance(5, 7, Image.SCALE_FAST);
+            .getScaledInstance(5, 7, Image.SCALE_FAST);
         BufferedImage result = PasteAttachmentHandler.Companion.toBufferedImage(volatileImage);
         assertEquals(5, result.getWidth());
         assertEquals(7, result.getHeight());
-    }
-
-    @Test
-    void uniqueTarget_returnsRequestedNameWhenFree(@TempDir Path dir) {
-        Path target = PasteAttachmentHandler.Companion.uniqueTarget(dir, "screenshot.png");
-        assertEquals(dir.resolve("screenshot.png"), target);
-    }
-
-    @Test
-    void uniqueTarget_appendsSuffixOnCollision(@TempDir Path dir) throws Exception {
-        Files.createFile(dir.resolve("screenshot.png"));
-        Path target = PasteAttachmentHandler.Companion.uniqueTarget(dir, "screenshot.png");
-        assertEquals(dir.resolve("screenshot-1.png"), target);
-    }
-
-    @Test
-    void uniqueTarget_incrementsSuffixUntilFree(@TempDir Path dir) throws Exception {
-        Files.createFile(dir.resolve("file.bin"));
-        Files.createFile(dir.resolve("file-1.bin"));
-        Files.createFile(dir.resolve("file-2.bin"));
-        Path target = PasteAttachmentHandler.Companion.uniqueTarget(dir, "file.bin");
-        assertEquals(dir.resolve("file-3.bin"), target);
-    }
-
-    @Test
-    void uniqueTarget_handlesNamesWithoutExtension(@TempDir Path dir) throws Exception {
-        Files.createFile(dir.resolve("README"));
-        Path target = PasteAttachmentHandler.Companion.uniqueTarget(dir, "README");
-        assertEquals(dir.resolve("README-1"), target);
-    }
-
-    @Test
-    void uniqueTarget_sanitizesUnsafeCharacters(@TempDir Path dir) {
-        Path target = PasteAttachmentHandler.Companion.uniqueTarget(dir, "weird name?*.png");
-        assertEquals(dir.resolve("weird_name__.png"), target);
-    }
-
-    @Test
-    void uniqueTarget_fallsBackToPastedForEmptyName(@TempDir Path dir) {
-        Path target = PasteAttachmentHandler.Companion.uniqueTarget(dir, "");
-        assertEquals(dir.resolve("pasted"), target);
     }
 }

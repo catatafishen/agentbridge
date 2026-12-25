@@ -1,14 +1,14 @@
 /**
  * Ambient type declarations for globals shared between bundles.
  *
- * chat-components.js (from index.ts) exposes ChatController on globalThis.
- * web-app.ts consumes it. This file lets TypeScript understand the cross-bundle link.
+ * chat-components.js (from index.ts) exposes ChatController on globalThis, and the IDE's chat
+ * panel calls it and installs {@link WebBridge} as window._bridge. This file types that link.
  */
 
 import type ChatControllerType from './ChatController';
 import type ToolCallsControllerType from './ToolCallsController';
 
-/** Extended bridge for the web app — adds methods not needed by the in-IDE panel. */
+/** The calls the chat components make back into the IDE. */
 export interface WebBridge {
     openFile(href: string): void;
 
@@ -42,22 +42,9 @@ declare global {
     // eslint-disable-next-line no-var
     var ToolCallsController: typeof ToolCallsControllerType;
 
-    // eslint-disable-next-line no-var
-    var ICON_SVG: string;
-
     interface Window {
-        ICON_SVG: string;
         _bridge?: WebBridge;
     }
-
-    /** POST helper exposed globally for SSE eval() calls. */
-    function webPost(path: string, body: Record<string, unknown>): Promise<Response>;
-
-    /** Called via SSE broadcastTransient when ACP connects. */
-    function handleConnected(modelsJsonStr: string, profilesJsonStr: string): void;
-
-    /** Called via SSE broadcastTransient when ACP disconnects. */
-    function handleDisconnected(profilesJsonStr: string): void;
 }
 
 export {};

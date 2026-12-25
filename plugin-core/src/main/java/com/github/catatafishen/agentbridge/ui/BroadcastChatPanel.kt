@@ -1,8 +1,10 @@
 package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.bridge.*
+import com.github.catatafishen.agentbridge.services.ChatWebServer
 import com.github.catatafishen.agentbridge.services.ToolCallRecord
 import com.github.catatafishen.agentbridge.services.ToolCallTracker
+import com.github.catatafishen.agentbridge.services.web.WebChatFeed
 import com.github.catatafishen.agentbridge.session.BackgroundSubAgentNotes
 import com.github.catatafishen.agentbridge.session.ConversationEntryStore
 import com.github.catatafishen.agentbridge.session.SubAgentTranscripts
@@ -74,6 +76,12 @@ class BroadcastChatPanel(
         }
     }
 
+    /**
+     * The conversation as the web UI sees it. Told about every change after [entryStore] has it;
+     * it does nothing while the web server is not running.
+     */
+    private val webFeed: WebChatFeed? = ChatWebServer.getInstance(project)?.chatFeed
+
     init {
         instances[project] = this
         PermissionPromptProviderHolder.register(project, this)
@@ -103,6 +111,10 @@ class BroadcastChatPanel(
 
     val entryStore = ConversationEntryStore()
 
+    init {
+        webFeed?.attach { entryStore.entriesSnapshot() }
+    }
+
     fun getEntries(): List<EntryData> = entryStore.getEntries()
 
     fun entriesSnapshot(): List<EntryData> = entryStore.entriesSnapshot()
@@ -123,11 +135,19 @@ class BroadcastChatPanel(
         val entryId = nativePanel.addPromptEntry(text, contextFiles, bubbleHtml)
         val ctxRefs = contextFiles?.map { (name, path, line) -> ContextFileRef(name, path, line) }
         entryStore.addPromptEntry(text, ctxRefs, entryId)
+        publishEntry(entryId)
         return entryId
+    }
+
+    /** Sends the stored entry with this id to the web UI, after a change to it. */
+    private fun publishEntry(entryId: String) {
+        val feed = webFeed ?: return
+        feed.entryChanged(entryStore.findEntry(entryId))
     }
 
     override fun removePromptEntry(entryId: String) {
         entryStore.removePromptEntry(entryId)
+        webFeed?.entryRemoved(entryId)
         dispatchUi { nativePanel.removePromptEntry(entryId) }
     }
 
@@ -137,12 +157,14 @@ class BroadcastChatPanel(
     }
 
     override fun appendText(text: String) {
-        entryStore.appendText(text)
+        val entry = entryStore.appendText(text)
+        webFeed?.textAppended(entry, text, entry.raw.length)
         dispatchUi { nativePanel.appendText(text) }
     }
 
     override fun appendThinkingText(text: String) {
-        entryStore.appendThinkingText(text)
+        val entry = entryStore.appendThinkingText(text)
+        webFeed?.textAppended(entry, text, entry.raw.length)
         dispatchUi { nativePanel.appendThinkingText(text) }
     }
 
@@ -160,7 +182,10 @@ class BroadcastChatPanel(
     override fun setCodeChangeStats(linesAdded: Int, linesRemoved: Int) =
         dispatchUi { nativePanel.setCodeChangeStats(linesAdded, linesRemoved) }
 
-    override fun setCurrentModel(modelId: String) = dispatchUi { nativePanel.setCurrentModel(modelId) }
+    override fun setCurrentModel(modelId: String) {
+        ChatWebServer.getInstance(project)?.setCurrentModel(modelId)
+        dispatchUi { nativePanel.setCurrentModel(modelId) }
+    }
 
     override fun setCurrentProfile(profileId: String) = dispatchUi { nativePanel.setCurrentProfile(profileId) }
 
@@ -186,6 +211,7 @@ class BroadcastChatPanel(
             ToolCallTracker.getInstance(project).findByRecordId(id)?.effectiveToolName ?: title
         } else null
         entryStore.addToolCallEntry(id, title, arguments, kind, pluginTool = pluginTool)
+        publishEntry(id)
         dispatchUi { nativePanel.addToolCallEntry(id, title, arguments, kind, isMcpHandled) }
     }
 
@@ -196,6 +222,7 @@ class BroadcastChatPanel(
 
     private fun storeToolCallUpdate(id: String, status: String, update: ChatPanelApi.ToolCallUpdate) {
         entryStore.updateToolCall(id, status, update)
+        publishEntry(id)
         // The call may already be saved as running, and saving the entry again does not update its row.
         if (status != MessageFormatter.ChipStatus.RUNNING) {
             ConversationService.getInstance(project).updateToolCallCompletionAsync(
@@ -222,6 +249,7 @@ class BroadcastChatPanel(
         initialState: ChatPanelApi.SubAgentInitialState
     ) {
         entryStore.addSubAgentEntry(id, agentType, description, prompt, initialState)
+        publishEntry(id)
         dispatchUi { nativePanel.addSubAgentEntry(id, agentType, description, prompt, initialState) }
     }
 
@@ -234,6 +262,7 @@ class BroadcastChatPanel(
         denialReason: String?
     ) {
         entryStore.updateSubAgentResult(id, status, result, description, autoDenied, denialReason)
+        publishEntry(id)
         if (status != MessageFormatter.ChipStatus.RUNNING) {
             val service = ConversationService.getInstance(project)
             service.updateSubAgentCompletionAsync(id, result, status, autoDenied, denialReason)
@@ -250,6 +279,7 @@ class BroadcastChatPanel(
 
     override fun updateSubAgentDetails(id: String, agentType: String?, description: String?, prompt: String?) {
         if (entryStore.updateSubAgentDetails(id, agentType, description, prompt)) {
+            publishEntry(id)
             // The row may already be persisted without them; this queued UPDATE follows its INSERT.
             ConversationService.getInstance(project).updateSubAgentDetailsAsync(
                 id,
@@ -294,12 +324,19 @@ class BroadcastChatPanel(
         }
     }
 
-    override fun addErrorEntry(message: String) = dispatchUi { nativePanel.addErrorEntry(message) }
+    override fun addErrorEntry(message: String) {
+        webFeed?.notice("error", message)
+        dispatchUi { nativePanel.addErrorEntry(message) }
+    }
 
-    override fun addInfoEntry(message: String) = dispatchUi { nativePanel.addInfoEntry(message) }
+    override fun addInfoEntry(message: String) {
+        webFeed?.notice("info", message)
+        dispatchUi { nativePanel.addInfoEntry(message) }
+    }
 
     override fun addSessionSeparator(timestamp: String, agent: String) {
-        entryStore.addSessionSeparator(timestamp, agent)
+        val entry = entryStore.addSessionSeparator(timestamp, agent)
+        webFeed?.entryChanged(entry)
         dispatchUi { nativePanel.addSessionSeparator(timestamp, agent) }
     }
 
@@ -307,6 +344,7 @@ class BroadcastChatPanel(
 
     override fun clear() {
         entryStore.clear()
+        webFeed?.reset()
         dispatchUi { nativePanel.clear() }
     }
 
@@ -316,7 +354,8 @@ class BroadcastChatPanel(
     }
 
     override fun emitTurnStats(stats: TurnStatsData) {
-        entryStore.emitTurnStats(stats)
+        val entry = entryStore.emitTurnStats(stats)
+        webFeed?.entryChanged(entry)
         dispatchUi { nativePanel.emitTurnStats(stats) }
     }
 
@@ -354,28 +393,47 @@ class BroadcastChatPanel(
             ?.let { (it as EntryData.Text).raw }
             ?: ""
 
-    override fun showNudgeBubble(id: String, text: String, source: NudgeSource) =
+    override fun showNudgeBubble(id: String, text: String, source: NudgeSource) {
+        webFeed?.nudgeQueued(id, text)
         dispatchUi { nativePanel.showNudgeBubble(id, text, source) }
+    }
 
-    override fun resolveNudgeBubble(id: String) = dispatchUi { nativePanel.resolveNudgeBubble(id) }
+    override fun resolveNudgeBubble(id: String) {
+        webFeed?.nudgeDone(id)
+        dispatchUi { nativePanel.resolveNudgeBubble(id) }
+    }
 
-    override fun removeNudgeBubble(id: String) = dispatchUi { nativePanel.removeNudgeBubble(id) }
+    override fun removeNudgeBubble(id: String) {
+        webFeed?.nudgeDone(id)
+        dispatchUi { nativePanel.removeNudgeBubble(id) }
+    }
 
     override fun addNudgeEntry(id: String, text: String, source: NudgeSource) {
-        entryStore.addNudgeEntry(id, text, source)
+        val entry = entryStore.addNudgeEntry(id, text, source)
+        webFeed?.nudgeDone(id)
+        webFeed?.entryChanged(entry)
         dispatchUi { nativePanel.addNudgeEntry(id, text, source) }
     }
 
-    override fun showQueuedMessage(id: String, text: String, caption: String?) =
+    override fun showQueuedMessage(id: String, text: String, caption: String?) {
+        webFeed?.messageQueued(id, text, caption)
         dispatchUi { nativePanel.showQueuedMessage(id, text, caption) }
+    }
 
-    override fun updateQueuedMessageCaption(id: String, caption: String) =
+    override fun updateQueuedMessageCaption(id: String, caption: String) {
+        webFeed?.queuedCaptionChanged(id, caption)
         dispatchUi { nativePanel.updateQueuedMessageCaption(id, caption) }
+    }
 
-    override fun removeQueuedMessage(id: String) = dispatchUi { nativePanel.removeQueuedMessage(id) }
+    override fun removeQueuedMessage(id: String) {
+        webFeed?.queuedMessageRemoved(id)
+        dispatchUi { nativePanel.removeQueuedMessage(id) }
+    }
 
-    override fun removeQueuedMessageByText(text: String) =
+    override fun removeQueuedMessageByText(text: String) {
+        webFeed?.queuedMessageRemovedByText(text)
         dispatchUi { nativePanel.removeQueuedMessageByText(text) }
+    }
 
     override fun showPermissionRequest(
         reqId: String,
@@ -384,9 +442,11 @@ class BroadcastChatPanel(
         onRespond: (PermissionResponse) -> Unit
     ) {
         _pendingPermissionCallbacks[reqId] = onRespond
+        webFeed?.permissionRequested(reqId, toolDisplayName, description)
         dispatchUi {
             nativePanel.showPermissionRequest(reqId, toolDisplayName, description) { response ->
                 _pendingPermissionCallbacks.remove(reqId)
+                webFeed?.permissionResolved(reqId)
                 PermissionRequestNotifier.expire(reqId)
                 onRespond(response)
             }
@@ -410,6 +470,7 @@ class BroadcastChatPanel(
         dispatchUi {
             PermissionRequestNotifier.expire(reqId)
             if (!nativePanel.resolvePermissionRequest(reqId, response)) {
+                webFeed?.permissionResolved(reqId)
                 _pendingPermissionCallbacks.remove(reqId)?.invoke(response)
             }
         }
@@ -421,6 +482,7 @@ class BroadcastChatPanel(
      * card so stale buttons can't act on an already-denied request. Safe for unknown ids.
      */
     override fun expirePermissionPrompt(reqId: String) {
+        webFeed?.permissionResolved(reqId)
         dispatchUi {
             PermissionRequestNotifier.expire(reqId)
             _pendingPermissionCallbacks.remove(reqId)
@@ -452,10 +514,16 @@ class BroadcastChatPanel(
         onRespond: (String) -> Unit,
         onExtend: () -> Long,
         onSuperseded: () -> Unit,
-    ) = dispatchUi {
-        nativePanel.showAskUserRequest(reqId, question, options, deadlineEpochMs, onRespond, onExtend, onSuperseded)
-    }
+    ) = showAskUserButtons(
+        reqId, question, ButtonStrip(null, options.map { ReplyButton(it, it) }, emptyList()),
+        deadlineEpochMs, onRespond, onExtend, onSuperseded
+    )
 
+    /**
+     * The web UI gets the reply buttons and the action buttons. An action button runs an IDE tool
+     * and answers with its result; a browser asks for it with [pressQuestionAction], which clicks
+     * the panel's own button so both run the same code.
+     */
     override fun showAskUserButtons(
         reqId: String,
         question: String,
@@ -464,11 +532,38 @@ class BroadcastChatPanel(
         onRespond: (String) -> Unit,
         onExtend: () -> Long,
         onSuperseded: () -> Unit,
-    ) = dispatchUi {
-        nativePanel.showAskUserButtons(reqId, question, strip, deadlineEpochMs, onRespond, onExtend, onSuperseded)
+    ) {
+        val feed = webFeed
+        feed?.questionAsked(
+            reqId, question,
+            strip.replies.map { WebChatFeed.Option(it.label, it.text) },
+            strip.actions.map { WebChatFeed.Action(it.label, it.tool, it.style.name.lowercase()) },
+            deadlineEpochMs
+        )
+        dispatchUi {
+            nativePanel.showAskUserButtons(
+                reqId, question, strip, deadlineEpochMs,
+                { answer ->
+                    feed?.questionResolved(reqId)
+                    onRespond(answer)
+                },
+                { onExtend().also { feed?.questionExtended(reqId, it) } },
+                {
+                    feed?.questionResolved(reqId)
+                    onSuperseded()
+                },
+            )
+        }
     }
 
     override fun resolvePendingAskUser(answer: String): Boolean = nativePanel.resolvePendingAskUser(answer)
+
+    /**
+     * Presses the open question's action button at [index], as a click in the panel would. Does
+     * nothing when [reqId] is no longer the open question or the button is already pressed.
+     */
+    fun pressQuestionAction(reqId: String, index: Int) =
+        dispatchUi { nativePanel.pressAskUserAction(reqId, index) }
 
     override fun showSleepRequest(reqId: String, deadlineEpochMs: Long, controls: SleepControls) = dispatchUi {
         nativePanel.showSleepRequest(reqId, deadlineEpochMs, controls)
@@ -502,11 +597,13 @@ class BroadcastChatPanel(
 
     fun appendEntries(entries: List<EntryData>, totalPromptCount: Int = -1) {
         entryStore.insertEntries(entries)
+        webFeed?.reset()
         dispatchUi { nativePanel.appendEntries(entries, totalPromptCount) }
     }
 
     fun prependEntries(entries: List<EntryData>) {
         entryStore.insertEntries(entries, index = 0)
+        webFeed?.reset()
         dispatchUi { nativePanel.prependEntries(entries) }
     }
 
@@ -523,6 +620,7 @@ class BroadcastChatPanel(
 
     override fun dispose() {
         disposed = true
+        webFeed?.attach(null)
         ToolCallTracker.getInstance(project).removeListener(trackerListener)
         instances.remove(project, this)
         PermissionPromptProviderHolder.unregister(project)

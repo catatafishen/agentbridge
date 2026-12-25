@@ -1,6 +1,6 @@
 package com.github.catatafishen.agentbridge.ui
 
-import com.github.catatafishen.agentbridge.settings.AgentBridgeStorageSettings
+import com.github.catatafishen.agentbridge.session.PastedFiles
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.ex.EditorEx
@@ -44,7 +44,7 @@ internal class PasteAttachmentHandler(
         return try {
             val buffered = toBufferedImage(image)
             val pngBytes = encodeAsPng(buffered)
-            val target = uniqueTarget(pastesDir(), defaultImageName())
+            val target = PastedFiles.uniqueTarget(PastedFiles.directory(project), defaultImageName())
             Files.write(target, pngBytes)
             refreshAndInsertChip(target, AttachmentKind.IMAGE)
             true
@@ -69,7 +69,7 @@ internal class PasteAttachmentHandler(
         var any = false
         for (source in files) {
             val saved = copySingleFile(source) ?: continue
-            val kind = if (isImageFile(source.name)) AttachmentKind.IMAGE else AttachmentKind.BINARY
+            val kind = if (PastedFiles.isImage(source.name)) AttachmentKind.IMAGE else AttachmentKind.BINARY
             refreshAndInsertChip(saved, kind)
             any = true
         }
@@ -82,20 +82,13 @@ internal class PasteAttachmentHandler(
                 log.warn("Pasted file does not exist or is not a regular file: ${source.path}")
                 return null
             }
-            val target = uniqueTarget(pastesDir(), source.name)
+            val target = PastedFiles.uniqueTarget(PastedFiles.directory(project), source.name)
             Files.copy(source.toPath(), target, StandardCopyOption.REPLACE_EXISTING)
             target
         } catch (e: IOException) {
             log.warn("Failed to copy pasted file ${source.path}", e)
             null
         }
-    }
-
-    private fun pastesDir(): Path {
-        val root = AgentBridgeStorageSettings.getInstance().getProjectStorageDir(project)
-        val pastes = root.resolve(PASTES_SUBDIR)
-        Files.createDirectories(pastes)
-        return pastes
     }
 
     private fun refreshAndInsertChip(file: Path, kind: AttachmentKind) {
@@ -122,18 +115,9 @@ internal class PasteAttachmentHandler(
         return "screenshot-$ts.png"
     }
 
-    private fun isImageFile(name: String): Boolean {
-        val lower = name.lowercase()
-        return IMAGE_EXTENSIONS.any { lower.endsWith(it) }
-    }
-
     companion object {
-        private const val PASTES_SUBDIR = "pastes"
         private val TIMESTAMP_FORMAT: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
-        private val IMAGE_EXTENSIONS = setOf(
-            ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tiff", ".tif",
-        )
 
         /**
          * Convert any [Image] (e.g. the one returned by `Toolkit.systemClipboard`) into a
@@ -165,33 +149,6 @@ internal class PasteAttachmentHandler(
                 throw IOException("No PNG writer available for the given image")
             }
             return baos.toByteArray()
-        }
-
-        /**
-         * Resolve a non-colliding target path in [dir] for [requestedName]. If a file with
-         * the same name already exists, appends `-1`, `-2`, ... before the extension until
-         * an unused name is found. Visible for testing.
-         */
-        fun uniqueTarget(dir: Path, requestedName: String): Path {
-            val safe = sanitizeFileName(requestedName)
-            val first = dir.resolve(safe)
-            if (!Files.exists(first)) return first
-            val dot = safe.lastIndexOf('.')
-            val (stem, ext) = if (dot > 0) safe.substring(0, dot) to safe.substring(dot)
-            else safe to ""
-            var i = 1
-            while (true) {
-                val candidate = dir.resolve("$stem-$i$ext")
-                if (!Files.exists(candidate)) return candidate
-                i++
-            }
-        }
-
-        private fun sanitizeFileName(name: String): String {
-            val cleaned = name.map { c ->
-                if (c.isLetterOrDigit() || c == '.' || c == '-' || c == '_') c else '_'
-            }.joinToString("")
-            return cleaned.ifEmpty { "pasted" }
         }
     }
 }

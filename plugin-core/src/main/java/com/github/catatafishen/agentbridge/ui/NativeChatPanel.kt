@@ -189,31 +189,19 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
      * is what sub-agent color allocation relies on to skip the parent's slot.
      */
     private fun resolveAgentAccent(clientType: String, profileId: String): Pair<Color, Int> {
-        val perClient = if (clientType.isNotEmpty())
-            ThemeColor.fromKey(AcpClient.loadAgentBubbleColorKey(clientType))?.color else null
-        if (perClient != null) return perClient to -1
-
-        val projectDefault = ThemeColor.fromKey(
-            McpServerSettings.getInstance(project).agentBubbleColorKey
-        )?.color
-        if (projectDefault != null) return projectDefault to -1
-
-        if (profileId.isNotEmpty()) {
-            val idx = ChatTheme.agentColorIndex(profileId)
-            return ChatTheme.SA_COLORS[idx] to idx
-        }
-        return ChatTheme.AGENT_COLOR to -1
+        val clientKey = if (clientType.isNotEmpty()) AcpClient.loadAgentBubbleColorKey(clientType) else null
+        val accent = ChatAccents.agent(
+            clientKey, McpServerSettings.getInstance(project).agentBubbleColorKey, profileId
+        )
+        return accent.pair.jb to accent.slot
     }
 
     /**
      * Resolves the user bubble accent color from project settings, falling back
      * to the default [ChatTheme.USER_COLOR].
      */
-    private fun userAccent(): Color {
-        val settings = McpServerSettings.getInstance(project)
-        val key = settings.userBubbleColorKey
-        return ThemeColor.fromKey(key)?.color ?: ChatTheme.USER_COLOR
-    }
+    private fun userAccent(): Color =
+        ChatAccents.user(McpServerSettings.getInstance(project).userBubbleColorKey).jb
 
     private fun userBg(): Color = NativeChatColors.userBubbleBg(userAccent())
     private fun userBorder(): Color = NativeChatColors.userBubbleBorder(userAccent())
@@ -1830,6 +1818,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         currentModelLabel = null
         if (spinTimer.isRunning) spinTimer.stop()
         pendingAskUserRespond.set(null)
+        pendingAskUserActions = null
         pendingPermissionResolvers.clear()
         pendingPermissionExpiries.clear()
         placeholderLabel = null
@@ -2357,6 +2346,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         val completeOnce: (String, String) -> Unit = { bubbleText, answer ->
             if (resolved.compareAndSet(false, true)) {
                 pendingAskUserRespond.set(null)
+                pendingAskUserActions = null
                 stopWaitingMode()
                 allButtons.forEach { it.isEnabled = false }
                 controlsRow?.let { contentPanel.remove(it) }
@@ -2376,6 +2366,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         val markTimedOut = {
             if (resolved.compareAndSet(false, true)) {
                 pendingAskUserRespond.set(null)
+                pendingAskUserActions = null
                 if (indicatorOnlyForCountdown) {
                     // No turn is left to end and take the row down, so it goes with the countdown.
                     hideWorkingIndicator()
@@ -2406,6 +2397,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
             allButtons.add(btn)
             buttonsPanel.add(btn)
         }
+        val actionButtons = mutableListOf<JButton>()
         strip.actions.forEach { action ->
             val btn = createStyledButton(action.label, action.style, false).apply {
                 toolTipText = actionTooltip(action)
@@ -2423,8 +2415,10 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
                 }
             }
             allButtons.add(btn)
+            actionButtons.add(btn)
             buttonsPanel.add(btn)
         }
+        pendingAskUserActions = if (actionButtons.isEmpty()) null else reqId to actionButtons
 
         if (allButtons.isNotEmpty()) {
             val bottomRow = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
@@ -2442,6 +2436,21 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
     override fun resolvePendingAskUser(answer: String): Boolean {
         val respond = pendingAskUserRespond.get() ?: return false
         respond(answer)
+        return true
+    }
+
+    /**
+     * Clicks the pending ask-user request's action button at [index], so a press from elsewhere
+     * (the web UI) runs exactly what a click in this panel runs. Must be called on the EDT.
+     *
+     * @return false when [reqId] is not the pending request, there is no such button, or the
+     *         buttons are already disabled because one was pressed
+     */
+    fun pressAskUserAction(reqId: String, index: Int): Boolean {
+        val (pendingId, buttons) = pendingAskUserActions ?: return false
+        val button = buttons.getOrNull(index)
+        if (pendingId != reqId || button == null || !button.isEnabled) return false
+        button.doClick()
         return true
     }
 
@@ -2523,7 +2532,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         // Queued messages live below the working indicator — append to the very end.
         placeholderLabel?.let { contentPanel.remove(it); placeholderLabel = null }
         val container = rowContainer(row)
-        container.putClientProperty("queuedText", text)
+        container.putClientProperty(QUEUED_TEXT_KEY, text)
         contentPanel.add(container)
         contentPanel.revalidate()
         if (autoScrollEnabled) scrollToBottom()
@@ -2545,15 +2554,21 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
 
     override fun removeQueuedMessageByText(text: String) {
         val entry = queuedMessages.entries.firstOrNull { (_, row) ->
-            row.getClientProperty("queuedText") == text
+            row.getClientProperty(QUEUED_TEXT_KEY) == text
         } ?: return
         removeQueuedMessage(entry.key)
     }
+
+    /** The text of the queued message shown with [id], or null when none is shown. */
+    fun queuedMessageText(id: String): String? = queuedMessages[id]?.getClientProperty(QUEUED_TEXT_KEY) as? String
 
     private var currentModelLabel: JBLabel? = null
 
     /** The completion callback for the currently pending ask-user request; null when idle. */
     private val pendingAskUserRespond = java.util.concurrent.atomic.AtomicReference<((String) -> Unit)?>(null)
+
+    /** The pending ask-user request's id and its action buttons, in order; null when there are none. EDT only. */
+    private var pendingAskUserActions: Pair<String, List<JButton>>? = null
 
     /**
      * Resolution hooks for permission cards currently shown in this panel, keyed by
@@ -2851,6 +2866,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
     companion object {
         private val LOG = Logger.getInstance(NativeChatPanel::class.java)
         private const val BUTTON_LABEL_MAX_CHARS = 40
+        private const val QUEUED_TEXT_KEY = "queuedText"
         private const val ROW_SPACING = 8
 
         /** Component name of the state icon in a nested session's header, so it can be told apart from the gauge. */

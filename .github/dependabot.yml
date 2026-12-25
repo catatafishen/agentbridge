@@ -61,3 +61,17 @@ updates:
     cooldown:
       default-days: 7
       semver-major-days: 30
+
+  - package-ecosystem: "npm"
+    directory: "/plugin-core/lighthouse"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+    groups:
+      lighthouse-npm:
+        patterns:
+          - "*"
+    cooldown:
+      default-days: 7
+      semver-major-days: 30

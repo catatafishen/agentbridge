@@ -1,0 +1,112 @@
+[
+  {
+    "name": "pair",
+    "path": "/pair",
+    "fixture": "default"
+  },
+  {
+    "name": "pair-error",
+    "path": "/pair?error=invalid",
+    "fixture": "default"
+  },
+  {
+    "name": "chat",
+    "path": "/app/chat",
+    "fixture": "default"
+  },
+  {
+    "name": "chat-waiting",
+    "path": "/app/chat",
+    "fixture": "running"
+  },
+  {
+    "name": "chat-empty",
+    "path": "/app/chat",
+    "fixture": "empty"
+  },
+  {
+    "name": "chat-disconnected",
+    "path": "/app/chat",
+    "fixture": "disconnected"
+  },
+  {
+    "name": "chat-files",
+    "path": "/app/chat/files",
+    "fixture": "default"
+  },
+  {
+    "name": "changes",
+    "path": "/app/changes",
+    "fixture": "default"
+  },
+  {
+    "name": "changes-gate",
+    "path": "/app/changes",
+    "fixture": "running"
+  },
+  {
+    "name": "changes-empty",
+    "path": "/app/changes",
+    "fixture": "empty"
+  },
+  {
+    "name": "changes-file",
+    "path": "/app/changes/src/main/java/demo/SessionService.java",
+    "fixture": "default"
+  },
+  {
+    "name": "activity",
+    "path": "/app/activity",
+    "fixture": "default"
+  },
+  {
+    "name": "activity-running",
+    "path": "/app/activity",
+    "fixture": "running"
+  },
+  {
+    "name": "activity-empty",
+    "path": "/app/activity",
+    "fixture": "empty"
+  },
+  {
+    "name": "activity-no-session",
+    "path": "/app/activity",
+    "fixture": "disconnected"
+  },
+  {
+    "name": "history",
+    "path": "/app/history",
+    "fixture": "default"
+  },
+  {
+    "name": "history-empty",
+    "path": "/app/history",
+    "fixture": "empty"
+  },
+  {
+    "name": "history-session",
+    "path": "/app/history/sess-login",
+    "fixture": "default"
+  },
+  {
+    "name": "history-resume",
+    "path": "/app/history/sess-login",
+    "fixture": "disconnected"
+  },
+  {
+    "name": "settings",
+    "path": "/app/settings",
+    "fixture": "running"
+  },
+  {
+    "name": "settings-disconnected",
+    "path": "/app/settings",
+    "fixture": "disconnected"
+  },
+  {
+    "name": "not-found",
+    "path": "/app/nowhere",
+    "fixture": "disconnected"
+  }
+]

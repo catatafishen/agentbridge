@@ -1,13 +1,18 @@
 package com.github.catatafishen.agentbridge.session;
 
 import com.github.catatafishen.agentbridge.client.nested.NestedSessionPolicy;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -32,6 +37,7 @@ public final class ContextUsageService {
 
     private final AtomicReference<@Nullable Usage> chatUsage = new AtomicReference<>();
     private final Map<String, Usage> nestedUsage = new ConcurrentHashMap<>();
+    private final List<Runnable> chatListeners = new CopyOnWriteArrayList<>();
 
     public static @NotNull ContextUsageService getInstance(@NotNull Project project) {
         return project.getService(ContextUsageService.class);
@@ -45,14 +51,28 @@ public final class ContextUsageService {
      * Stores the chat's figures; a missing or invalid figure clears the snapshot, as the gauge does.
      */
     public void update(@Nullable Long used, @Nullable Long size) {
-        chatUsage.set(snapshot(used, size));
+        setChatUsage(snapshot(used, size));
     }
 
     /**
      * Clears the chat's snapshot.
      */
     public void reset() {
-        chatUsage.set(null);
+        setChatUsage(null);
+    }
+
+    /**
+     * Calls {@code listener} on the writer's thread each time the chat's figures change, until
+     * {@code parent} is disposed. Nested sessions' figures do not call it.
+     */
+    public void addChatListener(@NotNull Runnable listener, @NotNull Disposable parent) {
+        chatListeners.add(listener);
+        Disposer.register(parent, () -> chatListeners.remove(listener));
+    }
+
+    private void setChatUsage(@Nullable Usage usage) {
+        if (Objects.equals(chatUsage.getAndSet(usage), usage)) return;
+        for (Runnable listener : chatListeners) listener.run();
     }
 
     /**

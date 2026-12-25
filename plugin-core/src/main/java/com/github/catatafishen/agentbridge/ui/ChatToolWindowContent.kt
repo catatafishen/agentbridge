@@ -2,6 +2,7 @@ package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.bridge.EntryData
 import com.github.catatafishen.agentbridge.bridge.NudgeSource
+import com.github.catatafishen.agentbridge.client.BuiltInSlashCommands
 import com.github.catatafishen.agentbridge.client.acp.KiroClient
 import com.github.catatafishen.agentbridge.client.claude.ClaudeClient
 import com.github.catatafishen.agentbridge.client.codex.CodexClient
@@ -9,8 +10,11 @@ import com.github.catatafishen.agentbridge.model.Model
 import com.github.catatafishen.agentbridge.model.SessionUpdate
 import com.github.catatafishen.agentbridge.psi.review.AgentEditSession
 import com.github.catatafishen.agentbridge.services.*
+import com.github.catatafishen.agentbridge.services.web.IdeProjectFiles
 import com.github.catatafishen.agentbridge.session.ContextUsageService
 import com.github.catatafishen.agentbridge.session.ModelSessionOptions
+import com.github.catatafishen.agentbridge.session.SessionOptionChoices
+import com.github.catatafishen.agentbridge.session.SessionResumer
 import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.github.catatafishen.agentbridge.settings.ChatInputSettings
 import com.intellij.icons.AllIcons
@@ -329,11 +333,40 @@ class ChatToolWindowContent(
             ws.setOnConnect { profileId ->
                 ApplicationManager.getApplication().invokeLater { connectToAgent(profileId) }
             }
+            ws.setOnResumeSession { profileId, sessionId ->
+                ApplicationManager.getApplication().invokeLater { resumeFromWeb(profileId, sessionId) }
+            }
             ws.setOnDisconnect {
                 ApplicationManager.getApplication().invokeLater { disconnectFromAgent() }
             }
             ws.setProfilesJson(buildProfilesJson())
         }
+    }
+
+    /**
+     * Connects [profileId] continuing [sessionId], as the connect panel does when a session is picked.
+     * The web server refuses the request while an agent is connected; this checks again because an
+     * agent may have connected from the IDE since.
+     */
+    private fun resumeFromWeb(profileId: String, sessionId: String) {
+        if (agentManager.isConnected) {
+            LOG.info("Ignoring a web request to resume session $sessionId: an agent is connected")
+            return
+        }
+        val current = ConversationService.getInstance(project).findCurrentSessionId(project.basePath)
+        val reload = try {
+            SessionResumer(project).resume(
+                profileId,
+                SessionResumer.switchTarget(sessionId, current),
+                agentManager.activeProfileId == profileId
+            )
+        } catch (e: java.io.IOException) {
+            LOG.warn("Failed to switch to session $sessionId for the web UI", e)
+            connectPanel.showError("Failed to switch session: ${e.message}")
+            return
+        }
+        connectPanel.showConnecting()
+        connectToAgent(profileId, reload)
     }
 
     private fun setupUI() {
@@ -485,12 +518,6 @@ class ChatToolWindowContent(
             },
             onFailure = { error ->
                 connectPanel.showError(error.message ?: "Connection failed")
-                val msg = error.message ?: "Connection failed"
-                ChatWebServer.getInstance(project)?.broadcastTransient(
-                    "connectStatusEl.textContent=${
-                        com.google.gson.Gson().toJson(msg)
-                    };connectBtn.disabled=false;connectBtn.textContent='Connect';"
-                )
             }
         )
     }
@@ -557,19 +584,14 @@ class ChatToolWindowContent(
         ws.setConnected(true)
         ws.setModelsJson(modelsJson)
         ws.setProfilesJson(profilesJson)
-        ws.broadcastTransient("handleConnected(${escJsStr(modelsJson)},${escJsStr(profilesJson)})")
     }
 
     private fun notifyWebServerDisconnected() {
         val ws = ChatWebServer.getInstance(project) ?: return
-        val profilesJson = buildProfilesJson()
         ws.setConnected(false)
         ws.setModelsJson("[]")
-        ws.setProfilesJson(profilesJson)
-        ws.broadcastTransient("handleDisconnected(${escJsStr(profilesJson)})")
+        ws.setProfilesJson(buildProfilesJson())
     }
-
-    private fun escJsStr(s: String): String = com.google.gson.Gson().toJson(s)
 
     private fun updateSessionInfo() {
         ApplicationManager.getApplication().invokeLater {
@@ -2580,18 +2602,10 @@ class ChatToolWindowContent(
         }
         if (options.isEmpty()) return false
         val settings = agentManager.settings
-        for (option in options) {
-            group.addSeparator(option.displayName)
-            // The value the selected model gets: for effort its own pick (saved per model), else the agent's.
-            val stored = ModelSessionOptions.valueFor(option, settings.selectedModel, settings)
-            // Prefer the agent-reported live value over the stored pick: the
-            // set_config_option echo (the only state channel on OpenCode v2)
-            // carries cross-effects such as effort resetting to the model
-            // default after a model switch — the stored pick would keep
-            // tick-marking the stale pre-switch value.
-            val current = option.effectiveValue(stored)
-            for (value in option.values) {
-                group.add(createSessionOptionValueAction(option, value, current))
+        for (choice in SessionOptionChoices.choices(options, settings.selectedModel, settings)) {
+            group.addSeparator(choice.option.displayName)
+            for (value in choice.option.values) {
+                group.add(createSessionOptionValueAction(choice.option, value, choice.current))
             }
         }
         return true
@@ -2608,10 +2622,7 @@ class ChatToolWindowContent(
         }
 
         override fun actionPerformed(e: AnActionEvent) {
-            ModelSessionOptions.remember(option, agentManager.settings.selectedModel, value, agentManager.settings)
-            if (option.key == "agent") {
-                agentManager.settings.setSelectedAgent(value)
-            }
+            SessionOptionChoices.remember(option, agentManager.settings.selectedModel, value, agentManager.settings)
             applySessionOptionRemotely(option.key, value)
         }
     }
@@ -2881,10 +2892,8 @@ class ChatToolWindowContent(
                     promptTextArea.text = text
                     return@invokeLater
                 }
+                unqueueMessage(id, text)
                 promptTextArea.text = text
-                val idx = queuedTexts.lastIndexOf(text)
-                if (idx >= 0) queuedTexts.removeAt(idx)
-                refreshShortcutHints()
             }
         }
         Disposer.register(toolWindow.disposable, consolePanel)
@@ -2995,15 +3004,24 @@ class ChatToolWindowContent(
     }
 
     private fun setupWebServerCallbacks(ws: ChatWebServer) {
+        val projectFiles = IdeProjectFiles(project)
         ws.setOnSendPrompt { prompt ->
-            ApplicationManager.getApplication().invokeLater { sendPromptDirectly(prompt) }
-        }
-        ws.setOnQuickReply { text ->
-            ApplicationManager.getApplication().invokeLater { sendQuickReply(text) }
+            ApplicationManager.getApplication().invokeLater {
+                val referenced = prompt.files().mapNotNull { path ->
+                    // The server checked each path just before; a file deleted since is left out.
+                    projectFiles.file(path).also { if (it == null) LOG.warn("Web prompt: $path is gone; not attached") }
+                }
+                sendPromptDirectly(
+                    prompt.text(),
+                    referenced.map(FileContextItems::wholeFile) +
+                        prompt.attachments().map(WebAttachmentItems::toContextItem)
+                )
+            }
         }
         ws.setOnNudge { text ->
             ApplicationManager.getApplication().invokeLater {
-                if (isSending) submitNudge(text)
+                // As in the IDE's own input: text typed while a question is open answers it.
+                if (!consolePanel.resolvePendingAskUser(text) && isSending) submitNudge(text)
             }
         }
         ws.setOnStop {
@@ -3026,8 +3044,23 @@ class ChatToolWindowContent(
         ws.setOnSelectModel { modelId ->
             ApplicationManager.getApplication().invokeLater { modelSelector.selectModelById(modelId) }
         }
-        ws.setOnLoadMore {
-            ApplicationManager.getApplication().invokeLater { persistenceManager.onLoadMoreHistory() }
+        ws.setOnQueue { text ->
+            ApplicationManager.getApplication().invokeLater {
+                // Queueing only makes sense while a turn runs; otherwise the message goes now.
+                if (isSending) queueMessage(text) else sendPromptDirectly(text)
+            }
+        }
+        ws.setOnCancelQueued { id ->
+            ApplicationManager.getApplication().invokeLater {
+                if (id == SCHEDULED_SEND_ID) {
+                    scheduledSend.cancel()
+                } else {
+                    broadcastPanel.nativePanel.queuedMessageText(id)?.let { unqueueMessage(id, it) }
+                }
+            }
+        }
+        ws.setOnQuestionAction { reqId, index ->
+            broadcastPanel.pressQuestionAction(reqId, index)
         }
     }
 
@@ -3035,11 +3068,31 @@ class ChatToolWindowContent(
         val rawText = promptTextArea.text.trim()
         if (rawText.isEmpty()) return
         if (authService.pendingAuthError != null) return
-        val id = System.currentTimeMillis().toString()
         promptTextArea.text = ""
+        queueMessage(rawText)
+    }
+
+    /** Queues [text] to be sent when the current turn ends. Must be called on the EDT. */
+    private fun queueMessage(text: String) {
+        val rawText = text.trim()
+        if (rawText.isEmpty()) return
+        if (authService.pendingAuthError != null) return
+        val id = System.currentTimeMillis().toString()
         consolePanel.showQueuedMessage(id, rawText)
         AgentNudgeService.getInstance(project).enqueueMessage(rawText)
         queuedTexts.addLast(rawText)
+        refreshShortcutHints()
+    }
+
+    /**
+     * Takes a queued message back: out of the send queue, the panel and the recall stack, so it is
+     * not also sent when the turn ends. Must be called on the EDT.
+     */
+    private fun unqueueMessage(id: String, text: String) {
+        AgentNudgeService.getInstance(project).removeQueuedMessage(text)
+        consolePanel.removeQueuedMessage(id)
+        val idx = queuedTexts.lastIndexOf(text)
+        if (idx >= 0) queuedTexts.removeAt(idx)
         refreshShortcutHints()
     }
 
@@ -3140,16 +3193,22 @@ class ChatToolWindowContent(
             }
     }
 
-    private fun sendPromptDirectly(prompt: String) {
+    /**
+     * Sends [prompt] as a new turn, with [contextItems] (files uploaded from the web UI) attached.
+     * A slash command runs as one only without attachments: with them it goes to the agent as text,
+     * so the files are never dropped.
+     */
+    private fun sendPromptDirectly(prompt: String, contextItems: List<ContextItemData> = emptyList()) {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return
+        val command = trimmed.startsWith("/") && contextItems.isEmpty()
 
         // Intercept built-in slash commands locally (e.g. /session-restart, /session-clear)
-        if (trimmed.startsWith("/") && executeBuiltInSlashCommand(trimmed)) return
+        if (command && executeBuiltInSlashCommand(trimmed)) return
 
         // Intercept Kiro slash commands
         val client = agentManager.getClient()
-        if (client is KiroClient && trimmed.startsWith("/")) {
+        if (client is KiroClient && command) {
             statusBanner?.dismissCurrent()
             setSendingState(true)
             val entryId = consolePanel.addPromptEntry(trimmed, null)
@@ -3165,14 +3224,15 @@ class ChatToolWindowContent(
 
         statusBanner?.dismissCurrent()
         setSendingState(true)
-        val entryId = consolePanel.addPromptEntry(trimmed, null)
+        val ctxFiles = contextItems.map { Triple(it.name, it.path, 0) }.ifEmpty { null }
+        val entryId = consolePanel.addPromptEntry(trimmed, ctxFiles)
         val selectedModelId = modelSelector.resolveSelectedModelId()
         // Always clear pause state when the user sends a message — a blocked MCP thread must be
         // unblocked regardless of whether the pause feature is currently enabled in settings.
         pausedByTyping = false
         McpPauseService.getInstance(project).setPaused(false)
         dispatchAfterPromptPersisted(trimmed, entryId) {
-            promptOrchestrator.execute(trimmed, emptyList(), selectedModelId, trimmed, entryId)
+            promptOrchestrator.execute(trimmed, contextItems, selectedModelId, trimmed, entryId)
         }
     }
 
@@ -3237,12 +3297,12 @@ class ChatToolWindowContent(
      */
     private fun executeBuiltInSlashCommand(command: String): Boolean {
         return when {
-            command.equals("/session-restart", ignoreCase = true) -> {
+            command.equals(BuiltInSlashCommands.SESSION_RESTART, ignoreCase = true) -> {
                 resetSessionKeepingHistory()
                 true
             }
 
-            command.equals("/session-clear", ignoreCase = true) -> {
+            command.equals(BuiltInSlashCommands.SESSION_CLEAR, ignoreCase = true) -> {
                 resetSession()
                 true
             }

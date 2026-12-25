@@ -10,8 +10,8 @@ The in-memory model uses `EntryData` (defined in `ChatDataModel.kt`) with 8 subt
 
 ### `Prompt` — user message
 
-| Field          | Type                            | Default      | Mutable |  Persisted V1  |       Persisted V2       |
-|----------------|---------------------------------|--------------|---------|:--------------:|:------------------------:|
+| Field          | Type                            | Default      | Mutable |  Persisted V1   |       Persisted V2        |
+|----------------|---------------------------------|--------------|---------|:---------------:|:-------------------------:|
 | `text`         | `String`                        | *(required)* | No      |       ✅        |        ✅ (`text`)        |
 | `timestamp`    | `String`                        | `""`         | No      |    ✅ (`ts`)    |     ✅ (`timestamp`)      |
 | `contextFiles` | `List<Triple<name,path,line>>?` | `null`       | No      | ✅ (`ctxFiles`) | ✅ (`contextFiles` array) |
@@ -20,28 +20,28 @@ The in-memory model uses `EntryData` (defined in `ChatDataModel.kt`) with 8 subt
 
 ### `Text` — assistant text response
 
-| Field       | Type            | Default           | Mutable                           | Persisted V1 |  Persisted V2   |
-|-------------|-----------------|-------------------|-----------------------------------|:------------:|:---------------:|
-| `raw`       | `StringBuilder` | `StringBuilder()` | Content appended during streaming |  ✅ (`raw`)   |    ✅ (`raw`)    |
-| `timestamp` | `String`        | `""`              | No                                |   ✅ (`ts`)   | ✅ (`timestamp`) |
-| `agent`     | `String`        | `""`              | No                                | ✅ (`agent`)  |   ✅ (`agent`)   |
-| `model`     | `String`        | `""`              | No                                |      ❌       |   ✅ (`model`)   |
-| `entryId`   | `String`        | UUID              | No                                |  ✅ (`eid`)   |  ✅ (`entryId`)  |
+| Field       | Type            | Default           | Mutable                           | Persisted V1 |   Persisted V2   |
+|-------------|-----------------|-------------------|-----------------------------------|:------------:|:----------------:|
+| `raw`       | `StringBuilder` | `StringBuilder()` | Content appended during streaming |  ✅ (`raw`)  |    ✅ (`raw`)    |
+| `timestamp` | `String`        | `""`              | No                                |  ✅ (`ts`)   | ✅ (`timestamp`) |
+| `agent`     | `String`        | `""`              | No                                | ✅ (`agent`) |   ✅ (`agent`)   |
+| `model`     | `String`        | `""`              | No                                |      ❌      |   ✅ (`model`)   |
+| `entryId`   | `String`        | UUID              | No                                |  ✅ (`eid`)  |  ✅ (`entryId`)  |
 
 ### `Thinking` — reasoning/thinking block
 
-| Field       | Type            | Default           | Mutable                           | Persisted V1 |  Persisted V2   |
-|-------------|-----------------|-------------------|-----------------------------------|:------------:|:---------------:|
-| `raw`       | `StringBuilder` | `StringBuilder()` | Content appended during streaming |  ✅ (`raw`)   |    ✅ (`raw`)    |
-| `timestamp` | `String`        | `""`              | No                                |   ✅ (`ts`)   | ✅ (`timestamp`) |
-| `agent`     | `String`        | `""`              | No                                | ✅ (`agent`)  |   ✅ (`agent`)   |
-| `model`     | `String`        | `""`              | No                                |      ❌       |   ✅ (`model`)   |
-| `entryId`   | `String`        | UUID              | No                                |  ✅ (`eid`)   |  ✅ (`entryId`)  |
+| Field       | Type            | Default           | Mutable                           | Persisted V1 |   Persisted V2   |
+|-------------|-----------------|-------------------|-----------------------------------|:------------:|:----------------:|
+| `raw`       | `StringBuilder` | `StringBuilder()` | Content appended during streaming |  ✅ (`raw`)  |    ✅ (`raw`)    |
+| `timestamp` | `String`        | `""`              | No                                |  ✅ (`ts`)   | ✅ (`timestamp`) |
+| `agent`     | `String`        | `""`              | No                                | ✅ (`agent`) |   ✅ (`agent`)   |
+| `model`     | `String`        | `""`              | No                                |      ❌      |   ✅ (`model`)   |
+| `entryId`   | `String`        | UUID              | No                                |  ✅ (`eid`)  |  ✅ (`entryId`)  |
 
 ### `ToolCall` — tool invocation and result
 
-| Field          | Type      | Default      | Mutable |    Persisted V1    |    Persisted V2    |
-|----------------|-----------|--------------|---------|:------------------:|:------------------:|
+| Field          | Type      | Default      | Mutable |    Persisted V1     |    Persisted V2     |
+|----------------|-----------|--------------|---------|:-------------------:|:-------------------:|
 | `title`        | `String`  | *(required)* | No      |    ✅ (`title`)     |    ✅ (`title`)     |
 | `arguments`    | `String?` | `null`       | No      |     ✅ (`args`)     |  ✅ (`arguments`)   |
 | `kind`         | `String`  | `"other"`    | Yes     |     ✅ (`kind`)     |     ✅ (`kind`)     |
@@ -59,8 +59,8 @@ The in-memory model uses `EntryData` (defined in `ChatDataModel.kt`) with 8 subt
 
 ### `SubAgent` — sub-agent invocation
 
-| Field          | Type      | Default      | Mutable | Persisted V1 |    Persisted V2    |
-|----------------|-----------|--------------|---------|:------------:|:------------------:|
+| Field          | Type      | Default      | Mutable | Persisted V1  |    Persisted V2     |
+|----------------|-----------|--------------|---------|:-------------:|:-------------------:|
 | `agentType`    | `String`  | *(required)* | No      |      ✅       |  ✅ (`agentType`)   |
 | `description`  | `String`  | *(required)* | No      |      ✅       | ✅ (`description`)  |
 | `prompt`       | `String?` | `null`       | No      |      ✅       |    ✅ (`prompt`)    |
@@ -77,53 +77,53 @@ The in-memory model uses `EntryData` (defined in `ChatDataModel.kt`) with 8 subt
 
 ### `ContextFiles` — attached file references (transient)
 
-| Field     | Type                     | Persisted V1  |   Persisted V2    |
-|-----------|--------------------------|:-------------:|:-----------------:|
+| Field     | Type                     |  Persisted V1  |    Persisted V2    |
+|-----------|--------------------------|:--------------:|:------------------:|
 | `files`   | `List<Pair<name, path>>` | ✅ (`context`) | ✅ (`files` array) |
 | `entryId` | `String`                 |   ✅ (`eid`)   |   ✅ (`entryId`)   |
 
 ### `Status` — status indicator (transient)
 
-| Field     | Type     | Persisted V1 | Persisted V2  |
-|-----------|----------|:------------:|:-------------:|
-| `icon`    | `String` |      ✅       |  ✅ (`icon`)   |
-| `message` | `String` |      ✅       | ✅ (`message`) |
-| `entryId` | `String` |  ✅ (`eid`)   | ✅ (`entryId`) |
+| Field     | Type     | Persisted V1 |  Persisted V2  |
+|-----------|----------|:------------:|:--------------:|
+| `icon`    | `String` |      ✅      |  ✅ (`icon`)   |
+| `message` | `String` |      ✅      | ✅ (`message`) |
+| `entryId` | `String` |  ✅ (`eid`)  | ✅ (`entryId`) |
 
 ### `SessionSeparator` — session boundary marker
 
-| Field       | Type     | Persisted V1 |  Persisted V2   |
-|-------------|----------|:------------:|:---------------:|
-| `timestamp` | `String` |      ✅       | ✅ (`timestamp`) |
-| `agent`     | `String` |      ✅       |   ✅ (`agent`)   |
-| `entryId`   | `String` |  ✅ (`eid`)   |  ✅ (`entryId`)  |
+| Field       | Type     | Persisted V1 |   Persisted V2   |
+|-------------|----------|:------------:|:----------------:|
+| `timestamp` | `String` |      ✅      | ✅ (`timestamp`) |
+| `agent`     | `String` |      ✅      |   ✅ (`agent`)   |
+| `entryId`   | `String` |  ✅ (`eid`)  |  ✅ (`entryId`)  |
 
 ### `TurnStats` — per-turn statistics (metadata only)
 
 Metadata-only entry appended after each completed turn. Not rendered in the chat UI.
 Used to restore session-level aggregates (elapsed time, tokens, lines changed) on session resume.
 
-| Field               | Type          | Default | Description                                  |
-|---------------------|---------------|---------|----------------------------------------------|
-| `type`              | `"turnStats"` | —       | Type discriminator                           |
-| `turnId`            | string        | —       | Matches the Prompt ID (e.g., `"t0"`, `"t1"`) |
-| `durationMs`        | long          | 0       | Elapsed time for this turn (ms)              |
-| `inputTokens`       | long          | 0       | Input tokens consumed this turn              |
-| `outputTokens`      | long          | 0       | Output tokens consumed this turn             |
-| `costUsd`           | double        | 0.0     | Cost in USD for this turn                    |
-| `toolCallCount`     | int           | 0       | Number of tool calls this turn               |
-| `linesAdded`        | int           | 0       | Lines of code added this turn                |
-| `linesRemoved`      | int           | 0       | Lines of code removed this turn              |
-| `model`             | string        | `""`    | Model ID (e.g., `"claude-opus-4.6"`)         |
+| Field               | Type          | Default | Description                                           |
+|---------------------|---------------|---------|-------------------------------------------------------|
+| `type`              | `"turnStats"` | —       | Type discriminator                                    |
+| `turnId`            | string        | —       | Matches the Prompt ID (e.g., `"t0"`, `"t1"`)          |
+| `durationMs`        | long          | 0       | Elapsed time for this turn (ms)                       |
+| `inputTokens`       | long          | 0       | Input tokens consumed this turn                       |
+| `outputTokens`      | long          | 0       | Output tokens consumed this turn                      |
+| `costUsd`           | double        | 0.0     | Cost in USD for this turn                             |
+| `toolCallCount`     | int           | 0       | Number of tool calls this turn                        |
+| `linesAdded`        | int           | 0       | Lines of code added this turn                         |
+| `linesRemoved`      | int           | 0       | Lines of code removed this turn                       |
+| `model`             | string        | `""`    | Model ID (e.g., `"claude-opus-4.6"`)                  |
 | `multiplier`        | string        | `""`    | Legacy billing multiplier (always `""` on new writes) |
-| `totalDurationMs`   | long          | 0       | Running aggregate: total elapsed time        |
-| `totalInputTokens`  | long          | 0       | Running aggregate: total input tokens        |
-| `totalOutputTokens` | long          | 0       | Running aggregate: total output tokens       |
-| `totalCostUsd`      | double        | 0.0     | Running aggregate: total cost                |
-| `totalToolCalls`    | int           | 0       | Running aggregate: total tool calls          |
-| `totalLinesAdded`   | int           | 0       | Running aggregate: total lines added         |
-| `totalLinesRemoved` | int           | 0       | Running aggregate: total lines removed       |
-| `entryId`           | string        | UUID    | Unique entry identifier                      |
+| `totalDurationMs`   | long          | 0       | Running aggregate: total elapsed time                 |
+| `totalInputTokens`  | long          | 0       | Running aggregate: total input tokens                 |
+| `totalOutputTokens` | long          | 0       | Running aggregate: total output tokens                |
+| `totalCostUsd`      | double        | 0.0     | Running aggregate: total cost                         |
+| `totalToolCalls`    | int           | 0       | Running aggregate: total tool calls                   |
+| `totalLinesAdded`   | int           | 0       | Running aggregate: total lines added                  |
+| `totalLinesRemoved` | int           | 0       | Running aggregate: total lines removed                |
+| `entryId`           | string        | UUID    | Unique entry identifier                               |
 
 Example:
 
@@ -386,9 +386,9 @@ Legacy format (for reference — no longer written):
 
 ---
 
-## JS Event Types (SSE / Event Log)
+## JS Event Types (IDE chat panel)
 
-Events pushed to JCEF and SSE clients via `ChatWebServer.pushJsEvent()`:
+`ChatController` calls the IDE's JCEF chat panel receives:
 
 | Event                                                                          | Description                                   |
 |--------------------------------------------------------------------------------|-----------------------------------------------|
@@ -406,16 +406,7 @@ Events pushed to JCEF and SSE clients via `ChatWebServer.pushJsEvent()`:
 | `addSessionSeparator(ts, agent)`                                               | Session boundary                              |
 | `finalizeTurn(turnId, statsJson)`                                              | Turn complete                                 |
 | `restoreBatch(base64Html)`                                                     | Full conversation restore (pre-rendered HTML) |
-| `clear()`                                                                      | Clear conversation (also clears event log)    |
-
-### Event Log Compaction
-
-The event log size is configurable via **Settings → AgentBridge → Chat History → History Limits → Web event log size** (
-default: 600).
-Streaming events are compacted when their finalizer arrives:
-
-- `appendAgentText` events → removed when `finalizeAgentText` arrives for the same turn+agent
-- `addThinkingText` events → removed when `collapseThinking` arrives for the same turn+agent
+| `clear()`                                                                      | Clear conversation                            |
 
 ---
 
@@ -437,18 +428,10 @@ displayed as tool chips within the sub-agent's section.
 All history limits are configurable via **Settings → AgentBridge → Chat History → History Limits**.
 Persisted in `chatHistory.xml` per project via `ChatHistorySettings`.
 
-| Setting                 | Default | Description                                                                    |
-|-------------------------|---------|--------------------------------------------------------------------------------|
-| Web event log size      | 600     | Max JS events in the in-memory FIFO buffer (SSE reconnect / PWA `/state`)      |
-| DOM message limit       | 80      | Max `<chat-message>` elements visible in the DOM before older ones are trimmed |
-| Recent turns on restore | 5       | Number of recent prompt turns loaded immediately when restoring a session      |
-| Load-more batch size    | 3       | Number of prompt turns loaded per "Load More" click                            |
-
-The event log size and DOM message limit are also sent to web/PWA clients:
-
-- Event log size: controls server-side FIFO cap in `ChatWebServer.pushJsEvent()`
-- DOM message limit: sent via `/state` response (`domMessageLimit` field) and via `ChatController.setDomMessageLimit()`
-  JS call
+| Setting                 | Default | Description                                                               |
+|-------------------------|---------|---------------------------------------------------------------------------|
+| Recent turns on restore | 5       | Number of recent prompt turns loaded immediately when restoring a session |
+| Load-more batch size    | 3       | Number of prompt turns loaded per "Load More" click                       |
 
 ---
 
