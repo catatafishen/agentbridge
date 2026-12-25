@@ -118,6 +118,12 @@ ab-chat-view {
     background: color-mix(in srgb, var(--accent-user) 10%, transparent);
 }
 
+/* A prompt_user call: the question and the answer, spaced as two messages. */
+.question-answer {
+    display: grid;
+    gap: var(--space-3);
+}
+
 .msg-agent {
     border: 1px solid color-mix(in srgb, var(--accent-agent) 14%, transparent);
     background: color-mix(in srgb, var(--accent-agent) 5%, transparent);
