@@ -37,6 +37,13 @@ const transcript = [
         result: '@Test\nvoid sessionExpiresAtMidnight() {\n    assertEquals(expected, session.expiry());\n}',
     },
     {
+        // A question the agent asked and its answer: drawn as two bubbles, as the IDE does.
+        id: 'q1', type: 'tool', ts: '2026-01-05T09:00:10Z', title: 'prompt_user', kind: 'other', status: 'complete',
+        description: null, tool: 'prompt_user', denied: false, denialReason: null,
+        arguments: '{"question": "Should the session end at midnight **UTC** or in the user\'s own time zone?"}',
+        result: 'In the user\'s own time zone',
+    },
+    {
         id: 'c2', type: 'tool', ts: '2026-01-05T09:00:12Z', title: 'Run tests', kind: 'execute', status: 'failed',
         description: 'LoginTest', tool: 'run_tests', denied: false, denialReason: null,
         arguments: '{"target": "LoginTest"}', result: '1 test, 0 passed, 1 failed',

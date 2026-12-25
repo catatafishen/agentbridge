@@ -6,6 +6,7 @@ import {renderMarkdown} from '../../renderMarkdown';
 import {el} from '../dom';
 import {detail, subAgentChip, thinkingChip, toolChip} from './chips';
 import type {ChatEntry} from './model';
+import {type AskedQuestion, askedQuestion} from './question';
 
 /** Markdown as elements. Links open in a new tab, and only web links stay links. */
 export function markdown(text: string, className: string): HTMLElement {
@@ -112,6 +113,15 @@ function bubble(className: string, speaker: string, entry: ChatEntry, ...content
         ...content);
 }
 
+/** A question the agent asked and what the user answered, as the IDE's chat draws them. */
+function questionAndAnswer(entry: ChatEntry, asked: AskedQuestion): HTMLElement {
+    return el('div', {class: 'question-answer'},
+        bubble('msg-agent', 'Agent asked', entry, markdown(asked.question, 'markdown')),
+        asked.answer !== null
+            ? bubble('msg-user', 'You answered', entry, el('p', {class: 'msg-text'}, asked.answer))
+            : el('p', {class: 'chat-note'}, 'No answer: ' + asked.problem));
+}
+
 function nudgeSpeaker(source: string | undefined): string {
     return !source || source === 'human' ? 'You, while the agent was working' : 'Automatic correction';
 }
@@ -129,8 +139,10 @@ export function renderEntry(entry: ChatEntry): HTMLElement | null {
             return entry.text ? bubble('msg-agent', 'Agent', entry, markdown(entry.text, 'markdown')) : null;
         case 'thinking':
             return entry.text ? thinkingChip(entry.text) : null;
-        case 'tool':
-            return toolChip(entry);
+        case 'tool': {
+            const asked = askedQuestion(entry);
+            return asked ? questionAndAnswer(entry, asked) : toolChip(entry);
+        }
         case 'subagent':
             return subAgent(entry);
         case 'stats': {
