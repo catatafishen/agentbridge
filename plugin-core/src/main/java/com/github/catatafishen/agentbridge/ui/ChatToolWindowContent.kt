@@ -10,6 +10,7 @@ import com.github.catatafishen.agentbridge.model.Model
 import com.github.catatafishen.agentbridge.model.SessionUpdate
 import com.github.catatafishen.agentbridge.psi.review.AgentEditSession
 import com.github.catatafishen.agentbridge.services.*
+import com.github.catatafishen.agentbridge.services.web.IdeProjectFiles
 import com.github.catatafishen.agentbridge.session.ContextUsageService
 import com.github.catatafishen.agentbridge.session.ModelSessionOptions
 import com.github.catatafishen.agentbridge.session.SessionOptionChoices
@@ -3003,9 +3004,18 @@ class ChatToolWindowContent(
     }
 
     private fun setupWebServerCallbacks(ws: ChatWebServer) {
-        ws.setOnSendPrompt { prompt, attachments ->
+        val projectFiles = IdeProjectFiles(project)
+        ws.setOnSendPrompt { prompt ->
             ApplicationManager.getApplication().invokeLater {
-                sendPromptDirectly(prompt, attachments.map(WebAttachmentItems::toContextItem))
+                val referenced = prompt.files().mapNotNull { path ->
+                    // The server checked each path just before; a file deleted since is left out.
+                    projectFiles.file(path).also { if (it == null) LOG.warn("Web prompt: $path is gone; not attached") }
+                }
+                sendPromptDirectly(
+                    prompt.text(),
+                    referenced.map(FileContextItems::wholeFile) +
+                        prompt.attachments().map(WebAttachmentItems::toContextItem)
+                )
             }
         }
         ws.setOnNudge { text ->

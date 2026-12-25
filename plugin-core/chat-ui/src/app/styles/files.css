@@ -1,0 +1,134 @@
+/* The project's files, picked to be referenced in the next prompt (/chat/files). */
+
+.explorer-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.file-explorer .field {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.file-explorer .field label {
+    font-weight: 600;
+}
+
+.crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.crumbs li:not(:last-child)::after {
+    content: "/";
+    margin-inline-start: var(--space-1);
+    color: var(--text-muted);
+}
+
+.crumb {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target);
+    padding: 0 var(--space-2);
+    overflow-wrap: anywhere;
+}
+
+button.crumb {
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+}
+
+button.crumb:hover {
+    background: var(--accent-soft);
+}
+
+span.crumb {
+    font-weight: 600;
+}
+
+.file-explorer [role="status"]:empty {
+    display: none;
+}
+
+.explorer-list {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    list-style: none;
+}
+
+.explorer-list:empty {
+    display: none;
+}
+
+.explorer-list li + li {
+    border-top: 1px solid var(--border);
+}
+
+.file-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    min-height: var(--target);
+    padding: var(--space-1) var(--space-3);
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.file-row:hover {
+    background: var(--surface);
+}
+
+.file-row:focus-visible,
+.file-row:has(input:focus-visible) {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+.file-row input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.file-row .icon {
+    flex: none;
+    color: var(--text-muted);
+}
+
+/* The name, and under it the folder a search result is in. */
+.file-text {
+    display: grid;
+    min-width: 0;
+}
+
+.file-name {
+    overflow-wrap: anywhere;
+}
+
+.file-folder {
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}

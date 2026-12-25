@@ -8,7 +8,13 @@ import {PendingPanel} from '../chat/PendingPanel';
 import {Transcript} from '../chat/Transcript';
 import {appContext} from '../context';
 import {el} from '../dom';
+import {FileExplorer} from '../files/FileExplorer';
+import {FilesApi} from '../files/FilesApi';
+import {FileReferences} from '../files/model';
 import type {AppState, Choice} from '../store';
+
+const CHAT_PATH = '/chat';
+const FILES_PATH = '/chat/files';
 
 /**
  * The conversation with the agent: the transcript, whatever waits for the user, and the message
@@ -17,7 +23,19 @@ import type {AppState, Choice} from '../store';
 export class ChatView extends HTMLElement {
     private readonly actions = new ChatActions();
     private readonly transcript = new Transcript();
-    private readonly composer = new Composer(this.actions);
+    private readonly references = new FileReferences();
+    private readonly composer = new Composer(this.actions, undefined, undefined, {
+        references: this.references,
+        open: () => appContext().router.navigate(FILES_PATH),
+    });
+    private readonly explorer = new FileExplorer({
+        api: new FilesApi(),
+        references: this.references,
+        done: () => appContext().router.navigate(CHAT_PATH),
+    });
+    private readonly chatSection = el('section', {class: 'chat'});
+    /** Whether the explorer is shown in place of the chat; null before the first route. */
+    private exploring: boolean | null = null;
     private readonly connectCard = new ConnectCard(this.actions);
     private readonly pending = new PendingPanel(this.actions, message => this.composer.showError(message));
     private readonly modelSelect = el('select', {id: 'chat-model', class: 'text-input'});
@@ -39,13 +57,16 @@ export class ChatView extends HTMLElement {
                     this.composer.showError('Could not change the model. Check the connection and try again.');
                 });
             });
-            this.append(el('section', {class: 'chat'},
+            this.chatSection.append(
                 el('h1', {class: 'visually-hidden'}, 'Chat'),
                 this.toolbar, this.transcript.element, this.pending.element,
-                this.composer.element, this.connectCard.element));
+                this.composer.element, this.connectCard.element);
+            this.explorer.element.hidden = true;
+            this.append(this.chatSection, this.explorer.element);
         }
-        const {store, chat} = appContext();
+        const {store, chat, router} = appContext();
         this.cleanups.push(
+            router.subscribe((_, path) => this.showPath(path)),
             store.subscribe(snapshot => {
                 this.state = snapshot.state;
                 this.render();
@@ -56,6 +77,26 @@ export class ChatView extends HTMLElement {
                 this.render();
             }),
         );
+        this.showPath(router.current().path);
+    }
+
+    /**
+     * `/chat/files` shows the explorer in place of the chat. It is the same view, so what is typed
+     * in the message box stays while files are picked.
+     */
+    private showPath(path: string): void {
+        if (path !== CHAT_PATH && !path.startsWith(CHAT_PATH + '/')) return;
+        const exploring = path === FILES_PATH;
+        if (exploring === this.exploring) return;
+        const first = this.exploring === null;
+        this.exploring = exploring;
+        this.chatSection.hidden = exploring;
+        this.explorer.element.hidden = !exploring;
+        if (exploring) this.explorer.show();
+        // Within this view the shell does not move focus, so do it here; not on the first render.
+        if (first) return;
+        if (exploring) this.explorer.heading.focus();
+        else this.composer.focusReferences();
     }
 
     disconnectedCallback(): void {

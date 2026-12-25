@@ -7,14 +7,14 @@
  *
  * It mirrors the routes and response headers of WebAppRoutes.java, WebReviewRoutes.java,
  * WebActivityRoutes.java, WebHistoryRoutes.java, WebSettingsRoutes.java, WebPushRoutes.java,
- * ChatWebServer.java and WebAuth.java; keep them
+ * WebFileRoutes.java, ChatWebServer.java and WebAuth.java; keep them
  * in step, or Lighthouse measures something production does not serve.
  */
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {fixtureDiff, FIXTURES, fixtureToolCall} from './fixtures.mjs';
+import {fixtureDiff, fixtureFileSearch, fixtureFolder, FIXTURES, fixtureToolCall} from './fixtures.mjs';
 
 const DIST = fileURLToPath(new URL('../chat-ui/dist/', import.meta.url));
 
@@ -131,6 +131,10 @@ export function createFixtureServer(options = {}) {
                     name,
                     image: /\.(png|jpe?g|gif|webp)$/i.test(name)
                 }));
+            } else if (url.pathname === '/api/v1/files' && req.method === 'GET') {
+                sendFound(res, fixtureFolder(url.searchParams.get('dir') ?? ''), 'Not a folder of the project');
+            } else if (url.pathname === '/api/v1/files/search' && req.method === 'GET') {
+                send(res, 200, JSON_TYPE, JSON.stringify(fixtureFileSearch(url.searchParams.get('q') ?? '')));
             } else if (url.pathname === '/api/v1/review' && req.method === 'GET') {
                 send(res, 200, JSON_TYPE, JSON.stringify(FIXTURES[fixture].review));
             } else if (url.pathname === '/api/v1/review/diff' && req.method === 'GET') {

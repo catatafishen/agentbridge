@@ -15,6 +15,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -26,8 +27,10 @@ import java.util.UUID;
  *   <li>{@code POST /api/v1/chat/attachments?name=<file name>}, the file's bytes as the body:
  *       saves it where the IDE keeps pasted files and answers 201 with {@code {id, name, image}};
  *       413 when it is over {@value #MAX_MEGABYTES} MB.</li>
- *   <li>{@code POST /prompt {text, attachments?: [id]}}: sends the prompt with those uploads; 410,
- *       sending nothing, when one of them is no longer waiting.</li>
+ *   <li>{@code POST /prompt {text, attachments?: [id], files?: [path]}}: sends the prompt with
+ *       those uploads, referencing those project files as the IDE's "Attach file to chat" does.
+ *       Sends nothing and answers 404 when a path is not a file of the project, and 410 when an
+ *       upload is no longer waiting.</li>
  * </ul>
  *
  * <p>Ids stand in for paths so a device can only attach what it uploaded, and each upload goes
@@ -52,15 +55,24 @@ public final class WebPromptRoutes {
     }
 
     /**
+     * A prompt to send: its text, the files uploaded for it, and the project files it references
+     * by project-relative path, each in the order the user added them.
+     */
+    public record Prompt(@NotNull String text, @NotNull List<Attachment> attachments, @NotNull List<String> files) {
+    }
+
+    /**
      * Where uploads are written and prompts go.
      */
     public interface Host {
         @NotNull Path attachmentDirectory() throws IOException;
 
         /**
-         * Sends a new prompt with its files, in the order the user attached them.
+         * Whether a project-relative path names a file the project shows, which a prompt may reference.
          */
-        void send(@NotNull String text, @NotNull List<Attachment> attachments);
+        boolean isProjectFile(@NotNull String path);
+
+        void send(@NotNull Prompt prompt);
     }
 
     private final Host host;
@@ -108,17 +120,26 @@ public final class WebPromptRoutes {
         if (WebHttp.rejectUnlessPost(exchange)) return;
         JsonObject body = WebHttp.readJsonObject(exchange);
         String text = body == null ? null : WebHttp.stringField(body, "text");
-        List<String> ids = body == null ? null : ids(body);
-        if (text == null || text.isBlank() || ids == null) {
-            WebHttp.sendError(exchange, 400, "text is required, and attachments must be a list of ids");
+        List<String> ids = body == null ? null : strings(body, "attachments");
+        List<String> files = body == null ? null : strings(body, "files");
+        if (text == null || text.isBlank() || ids == null || files == null) {
+            WebHttp.sendError(exchange, 400,
+                "text is required, attachments must be a list of ids and files a list of paths");
             return;
         }
-        List<Attachment> files = take(ids);
-        if (files == null) {
+        // Checked before the uploads are taken, so a refused prompt can be sent again with them.
+        String missing = files.stream().filter(file -> !host.isProjectFile(file)).findFirst().orElse(null);
+        if (missing != null) {
+            WebHttp.sendError(exchange, 404, missing
+                + " is not a file of the project any more. Remove it from the message, or pick it again.");
+            return;
+        }
+        List<Attachment> attachments = take(ids);
+        if (attachments == null) {
             WebHttp.sendError(exchange, 410, "An attached file is no longer waiting in the IDE. Attach it again.");
             return;
         }
-        host.send(text, files);
+        host.send(new Prompt(text, attachments, List.copyOf(new LinkedHashSet<>(files))));
         WebHttp.sendStatus(exchange, 204);
     }
 
@@ -156,11 +177,11 @@ public final class WebPromptRoutes {
     }
 
     /**
-     * The {@code attachments} field of a prompt: none when it is missing; {@code null} when it is
-     * not an array of strings.
+     * A list field of a prompt, such as {@code attachments}: none when it is missing; {@code null}
+     * when it is not an array of strings.
      */
-    static @Nullable List<String> ids(@NotNull JsonObject body) {
-        JsonElement field = body.get("attachments");
+    static @Nullable List<String> strings(@NotNull JsonObject body, @NotNull String name) {
+        JsonElement field = body.get(name);
         if (field == null || field.isJsonNull()) return List.of();
         if (!field.isJsonArray()) return null;
         JsonArray array = field.getAsJsonArray();

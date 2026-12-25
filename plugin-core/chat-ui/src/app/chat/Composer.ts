@@ -4,6 +4,8 @@ import {type ChatActions, type MessageContext, messageEndpoint, sendLabel} from 
 import {AttachmentApi} from './attachments';
 import {AttachmentTray, type Uploader} from './AttachmentTray';
 import {CommandApi} from './commands';
+import type {FileReferences} from '../files/model';
+import {ReferenceTray} from './ReferenceTray';
 import {type CommandSource, SlashCompletion} from './SlashCompletion';
 
 /** Whether Enter sends. On a touch keyboard it makes a new line, as people expect there. */
@@ -43,6 +45,7 @@ export class Composer {
     private readonly error = el('p', {class: 'form-error', role: 'alert'});
     private readonly completion: SlashCompletion;
     private readonly tray: AttachmentTray;
+    private readonly referenceTray: ReferenceTray | null;
     private context: MessageContext = {running: false, questionOpen: false};
     private busy = false;
 
@@ -50,17 +53,21 @@ export class Composer {
         private readonly actions: ChatActions,
         commands: CommandSource = new CommandApi(),
         uploader: Uploader = new AttachmentApi(),
+        /** The project files to reference, and how to open the explorer that picks them. */
+        private readonly files: { readonly references: FileReferences; readonly open: () => void } | null = null,
     ) {
         this.error.hidden = true;
         this.stop.hidden = true;
         this.queue.hidden = true;
         this.completion = new SlashCompletion(this.input, commands);
         this.tray = new AttachmentTray(uploader);
+        this.referenceTray = files ? new ReferenceTray(files.references, files.open) : null;
         this.element = el('form', {class: 'composer'},
-            this.tray.element,
+            this.referenceTray?.element ?? '', this.tray.element,
             el('label', {class: 'visually-hidden', for: 'composer-input'}, 'Message'),
             el('div', {class: 'composer-field'}, this.completion.element, this.input),
-            this.tray.button, this.stop, this.queue, this.send, this.error, this.tray.picker);
+            this.referenceTray?.button ?? '', this.tray.button,
+            this.stop, this.queue, this.send, this.error, this.tray.picker);
         this.element.addEventListener('submit', event => {
             event.preventDefault();
             this.sendTyped();
@@ -87,6 +94,12 @@ export class Composer {
         this.stop.hidden = !context.running;
         this.queue.hidden = !canQueue(context);
         this.tray.setAvailable(canAttach(context));
+        this.referenceTray?.setAvailable(canAttach(context));
+    }
+
+    /** Puts the keyboard back where the explorer was opened from. */
+    focusReferences(): void {
+        (this.referenceTray && !this.referenceTray.button.hidden ? this.referenceTray.button : this.input).focus();
     }
 
     showError(message: string): void {
@@ -101,7 +114,7 @@ export class Composer {
         else this.showError(message + ' Check the connection and try again.');
     }
 
-    /** Sends the text, with the attachments when it is a new prompt. */
+    /** Sends the text, with the attachments and referenced files when it is a new prompt. */
     private sendTyped(): void {
         const attaching = canAttach(this.context);
         const ids = attaching ? this.tray.ids() : [];
@@ -109,9 +122,12 @@ export class Composer {
             this.showError(this.tray.problem() ?? 'The attachments are not ready.');
             return;
         }
-        this.submit(text => this.actions.sendMessage(text, this.context, ids)
+        const files = attaching && this.files ? this.files.references.list() : [];
+        this.submit(text => this.actions.sendMessage(text, this.context, ids, files)
             .then(() => {
-                if (attaching) this.tray.clear();
+                if (!attaching) return;
+                this.tray.clear();
+                this.files?.references.clear();
             })
             .catch((cause: unknown) => {
                 if (cause instanceof HttpError && cause.status === GONE) this.tray.clear();
