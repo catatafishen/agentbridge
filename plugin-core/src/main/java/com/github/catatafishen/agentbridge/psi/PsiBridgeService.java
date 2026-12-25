@@ -1296,8 +1296,22 @@ public final class PsiBridgeService implements Disposable {
             LOG.info("Auto-highlights: skipping replace_symbol_body diagnostics for an unresolved file");
             return writeResult;
         }
-        try (DaemonWaiter activeWaiter = resolveActiveWaiter(
+        // The daemon only analyzes editors that are showing. When the editor area is hidden (a maximized
+        // tool window, for example), opening the file would not trigger a pass, so every write would wait
+        // out the full daemon timeout. get_highlights analyzes a closed file on demand instead.
+        boolean analyzeOnDemand = vf != null && analyzeOnDemand(wasAlreadyOpen, editorAreaVisibility());
+        try (DaemonWaiter activeWaiter = analyzeOnDemand ? null : resolveActiveWaiter(
             preWriteWaiter, vf, path, requireFreshAnalysis)) {
+            if (activeWaiter == null) {
+                LOG.info("Auto-highlights: editor area hidden, analyzing " + path + " on demand");
+                return collectHighlights(toolName, writeResult, path, true);
+            }
+            if (vf != null && !isShownInEditor(vf)) {
+                // Open, but in a tab that is not visible: no pass will come, and get_highlights reads the
+                // cached results, which predate the write.
+                LOG.info("Auto-highlights: " + path + " is not visible in an editor, not waiting for the daemon");
+                return collectHighlights(toolName, writeResult, path, false);
+            }
             return waitAndCollectHighlights(toolName, writeResult, path, activeWaiter);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -1374,7 +1388,17 @@ public final class PsiBridgeService implements Disposable {
     private String waitAndCollectHighlights(
         String toolName, String writeResult, String path, DaemonWaiter waiter) throws Exception {
 
-        boolean analysisFinished = waiter.await();
+        return collectHighlights(toolName, writeResult, path, waiter.await());
+    }
+
+    /**
+     * Reads highlights through get_highlights and appends them to the write result.
+     *
+     * @param analysisFinished whether the highlights reflect the write: a daemon pass after it finished, or
+     *                         the file is closed and get_highlights analyzes it on demand
+     */
+    private String collectHighlights(String toolName, String writeResult, String path, boolean analysisFinished)
+        throws Exception {
         if (!shouldAppendAutoHighlights(toolName, analysisFinished)) {
             LOG.info("Auto-highlights: skipping stale diagnostics after replace_symbol_body");
             return writeResult;
@@ -1407,8 +1431,7 @@ public final class PsiBridgeService implements Disposable {
      * Returns {@code [startLine, endLine]} (1-based, inclusive) if a
      * {@code "Context after edit (lines X-Y):"} header is present, or {@code null} otherwise.
      */
-    @Nullable
-    static int[] parseContextLineRange(String writeResult) {
+    static int @Nullable [] parseContextLineRange(String writeResult) {
         if (writeResult == null || writeResult.isEmpty()) return null;
         Matcher m = CONTEXT_LINES_PATTERN.matcher(writeResult);
         if (!m.find()) return null;
@@ -1426,7 +1449,11 @@ public final class PsiBridgeService implements Disposable {
         boolean alreadyOpen = vf != null
             && ApplicationManager.getApplication().runReadAction(
             (Computable<Boolean>) () -> com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).isFileOpen(vf));
-        if (alreadyOpen && !requireFreshAnalysis) return preWriteWaiter;
+        // A pre-write waiter without a target (the write created the file) cannot recognise the new
+        // file's pass, so subscribe a fresh one for it.
+        if (canReusePreWriteWaiter(alreadyOpen, requireFreshAnalysis, preWriteWaiter.hasTarget())) {
+            return preWriteWaiter;
+        }
 
         // Subscribe after the write and before restarting the daemon so a post-write pass, rather
         // than an in-flight pre-write pass, is required before highlights are read.
@@ -1500,6 +1527,60 @@ public final class PsiBridgeService implements Disposable {
     }
 
     /**
+     * Whether an editor of {@code vf} is on screen. The daemon analyzes only showing editors, so for a file
+     * open in a hidden tab or a hidden editor area no {@code daemonFinished} event will include it.
+     */
+    private boolean isShownInEditor(@NotNull VirtualFile vf) {
+        return editorVisibilityOnEdt(() -> com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project)
+            .getAllEditors(vf)) == EditorVisibility.SHOWN;
+    }
+
+    /**
+     * Whether the editor area is on screen, judged by its selected editors.
+     */
+    private EditorVisibility editorAreaVisibility() {
+        return editorVisibilityOnEdt(() -> com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project)
+            .getSelectedEditors());
+    }
+
+    /**
+     * Whether some editors are on screen; NO_EDITORS when there are none to judge by.
+     */
+    enum EditorVisibility {SHOWN, HIDDEN, NO_EDITORS}
+
+    /**
+     * Whether to skip opening a file that was not open and let get_highlights analyze it on demand: only when the
+     * editor area is known to be off screen, since the daemon would not analyze a file opened there. With no
+     * editor open the area cannot be judged, so the file is opened and then checked with {@link #isShownInEditor}.
+     */
+    static boolean analyzeOnDemand(boolean wasAlreadyOpen, @NotNull EditorVisibility editorArea) {
+        return !wasAlreadyOpen && editorArea == EditorVisibility.HIDDEN;
+    }
+
+    /**
+     * Whether the waiter subscribed before the write can report the post-write pass. Not when a fresh pass is
+     * required, when the file was not open (it is opened and analyzed anew), or when the waiter has no target
+     * because the write created the file.
+     */
+    static boolean canReusePreWriteWaiter(boolean alreadyOpen, boolean requireFreshAnalysis, boolean hasTarget) {
+        return alreadyOpen && !requireFreshAnalysis && hasTarget;
+    }
+
+    private EditorVisibility editorVisibilityOnEdt(
+        java.util.function.Supplier<com.intellij.openapi.fileEditor.FileEditor[]> editors) {
+        java.util.concurrent.atomic.AtomicReference<EditorVisibility> result =
+            new java.util.concurrent.atomic.AtomicReference<>(EditorVisibility.NO_EDITORS);
+        EdtUtil.invokeAndWait(() -> {
+            if (project.isDisposed()) return;
+            com.intellij.openapi.fileEditor.FileEditor[] all = editors.get();
+            if (all.length == 0) return;
+            boolean showing = java.util.Arrays.stream(all).anyMatch(editor -> editor.getComponent().isShowing());
+            result.set(showing ? EditorVisibility.SHOWN : EditorVisibility.HIDDEN);
+        });
+        return result.get();
+    }
+
+    /**
      * Closes {@code vf} in the editor, dispatching to the EDT if needed.
      * No-op if the file is not currently open.
      */
@@ -1537,6 +1618,7 @@ public final class PsiBridgeService implements Disposable {
             new java.util.concurrent.CountDownLatch(1);
         private volatile long lastFinishedAt = 0L;
         private final Runnable disconnect;
+        private final boolean hasTarget;
 
         /**
          * @param preWriteStamp the document modificationStamp recorded BEFORE the write, or -1 to
@@ -1545,6 +1627,7 @@ public final class PsiBridgeService implements Disposable {
          */
         DaemonWaiter(Project proj, @Nullable VirtualFile targetFile,
                      long preWriteStamp) {
+            hasTarget = targetFile != null;
             disconnect = PlatformApiCompat.subscribeDaemonListener(proj,
                 new com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.DaemonListener() {
                     @Override
@@ -1566,18 +1649,22 @@ public final class PsiBridgeService implements Disposable {
                                 }
                             }
                         }
+                        // Without a target any finished pass counts. This must be handled here: the
+                        // platform calls the no-argument daemonFinished() only from this method's
+                        // default implementation, which this override replaces, so an override of the
+                        // no-argument method never ran and a waiter without a target always timed out.
                         lastFinishedAt = System.currentTimeMillis();
                         firstPassLatch.countDown();
                     }
-
-                    @Override
-                    public void daemonFinished() {
-                        if (targetFile == null) {
-                            lastFinishedAt = System.currentTimeMillis();
-                            firstPassLatch.countDown();
-                        }
-                    }
                 });
+        }
+
+        /**
+         * Whether this waiter watches a specific file. A waiter created before a write that creates the
+         * file has none, so it cannot tell a pass over the new file from any other pass.
+         */
+        boolean hasTarget() {
+            return hasTarget;
         }
 
         boolean await() throws InterruptedException {

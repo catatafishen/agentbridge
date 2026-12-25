@@ -429,6 +429,51 @@ class PsiBridgeServiceStaticMethodsTest {
         }
     }
 
+    @Nested
+    class AutoHighlightWaitPlanTest {
+
+        @Test
+        void closedFileWithHiddenEditorAreaIsAnalyzedOnDemand() {
+            assertTrue(PsiBridgeService.analyzeOnDemand(false, PsiBridgeService.EditorVisibility.HIDDEN));
+        }
+
+        @Test
+        void closedFileWithVisibleEditorAreaIsOpenedForTheDaemon() {
+            assertFalse(PsiBridgeService.analyzeOnDemand(false, PsiBridgeService.EditorVisibility.SHOWN));
+        }
+
+        @Test
+        void withNoEditorOpenTheFileIsOpenedAndCheckedAfterwards() {
+            assertFalse(PsiBridgeService.analyzeOnDemand(false, PsiBridgeService.EditorVisibility.NO_EDITORS));
+        }
+
+        @Test
+        void openFileIsNeverAnalyzedOnDemand() {
+            assertFalse(PsiBridgeService.analyzeOnDemand(true, PsiBridgeService.EditorVisibility.HIDDEN));
+        }
+
+        @Test
+        void preWriteWaiterIsReusedForAnOpenFileItWatches() {
+            assertTrue(PsiBridgeService.canReusePreWriteWaiter(true, false, true));
+        }
+
+        @Test
+        void preWriteWaiterWithoutATargetIsNotReused() {
+            assertFalse(PsiBridgeService.canReusePreWriteWaiter(true, false, false),
+                "a waiter created before the write that created the file cannot recognise its pass");
+        }
+
+        @Test
+        void preWriteWaiterIsNotReusedWhenAFreshPassIsRequired() {
+            assertFalse(PsiBridgeService.canReusePreWriteWaiter(true, true, true));
+        }
+
+        @Test
+        void preWriteWaiterIsNotReusedForAFileThatWasNotOpen() {
+            assertFalse(PsiBridgeService.canReusePreWriteWaiter(false, false, true));
+        }
+    }
+
     // ---------------------------------------------------------------
     // extractFilePath
     // ---------------------------------------------------------------
