@@ -71,8 +71,10 @@ public final class ReadTerminalOutputTool extends TerminalTool {
                     + "Returns early when wait_for matches or, without wait_for, when the output changed "
                     + "and then stayed unchanged for 2s. Default: read immediately"),
             Param.optional(PARAM_WAIT_FOR, TYPE_STRING,
-                "Regex; with wait_seconds, return as soon as the terminal text matches it "
-                    + "(for example \"BUILD SUCCESSFUL\" or \"Listening on\")")
+                "Regex; with wait_seconds, return as soon as new terminal output matches it "
+                    + "(for example \"BUILD SUCCESSFUL\" or \"Listening on\"). Only output written after the last "
+                    + "command run_in_terminal sent to this terminal is matched (or, if it sent none, output "
+                    + "written after this call starts), so text left by earlier commands does not end the wait")
         );
     }
 

@@ -248,8 +248,9 @@ public abstract class TerminalTool extends Tool {
     }
 
     /**
-     * Blocks until {@code pattern} matches, the output goes idle, or {@code waitSeconds} elapse. Must not be
-     * called on the EDT.
+     * Blocks until {@code pattern} matches, the output goes idle, or {@code waitSeconds} elapse. The pattern is
+     * matched only against output written after the last command run_in_terminal sent to this terminal, or, when
+     * it sent none, after the wait started. Must not be called on the EDT.
      */
     protected @NotNull WaitResult waitForTerminal(
         @NotNull AgentTabTracker.AgentTerminal terminal,
@@ -275,7 +276,7 @@ public abstract class TerminalTool extends Tool {
             return WaitResult.skipped("Wait skipped: could not resolve the terminal widget.");
         }
         if (widget == null) return WaitResult.skipped("Wait skipped: no terminal widget found.");
-        return waitForWidget(widget, pattern, waitSeconds);
+        return waitForWidget(widget, pattern, TerminalCommandMarks.lastCommand(terminal.terminalId()), waitSeconds);
     }
 
     /**
@@ -290,10 +291,14 @@ public abstract class TerminalTool extends Tool {
 
     /**
      * Same as {@link #waitForTerminal} for an already resolved widget. Must not be called on the EDT.
+     *
+     * @param mark where the output {@code pattern} may match begins; null for output written after the wait
+     *             started
      */
-    protected @NotNull WaitResult waitForWidget(
+    @NotNull WaitResult waitForWidget(
         @NotNull Object widget,
         @Nullable java.util.regex.Pattern pattern,
+        @Nullable TerminalOutputMark mark,
         int waitSeconds
     ) {
         var outcome = TerminalWaitLoop.run(
@@ -301,7 +306,7 @@ public abstract class TerminalTool extends Tool {
                 CharSequence text = readWidgetText(widget);
                 return text == null ? "" : text.toString();
             },
-            pattern, waitSeconds * 1000L, POLL_INTERVAL_MS, System::currentTimeMillis, Thread::sleep);
+            pattern, mark, waitSeconds * 1000L, POLL_INTERVAL_MS, System::currentTimeMillis, Thread::sleep);
         return new WaitResult(
             TerminalWaitTracker.describe(outcome.reason(), outcome.waitedMs()),
             TerminalDoneMarker.exitCodeOfMarker(outcome.matched()));
@@ -311,16 +316,22 @@ public abstract class TerminalTool extends Tool {
         return text == null || text.toString().isBlank();
     }
 
+    /**
+     * The widget's text, read on the EDT; null when it cannot be read. Must run on the EDT.
+     */
+    protected @Nullable CharSequence widgetTextOnEdt(@NotNull Object widget) {
+        try {
+            var getText = Class.forName(TERMINAL_WIDGET_CLASS).getMethod("getText");
+            return (CharSequence) getText.invoke(widget);
+        } catch (Exception e) {
+            LOG.debug("Could not read the terminal text", e);
+            return null;
+        }
+    }
+
     protected @Nullable CharSequence readWidgetText(@NotNull Object widget) {
         CompletableFuture<CharSequence> future = new CompletableFuture<>();
-        EdtUtil.invokeLater(() -> {
-            try {
-                var getText = Class.forName(TERMINAL_WIDGET_CLASS).getMethod("getText");
-                future.complete((CharSequence) getText.invoke(widget));
-            } catch (Exception e) {
-                future.complete(null);
-            }
-        });
+        EdtUtil.invokeLater(() -> future.complete(widgetTextOnEdt(widget)));
         try {
             return future.get(2, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
