@@ -176,6 +176,7 @@ public final class CloseTerminalTool extends TerminalTool {
 
             AgentTabTracker.getInstance(project)
                 .untrackTerminal(ownerId, terminal.terminalId());
+            TerminalCommandMarks.forget(terminal.terminalId());
             resultFuture.complete(
                 "Closed AgentBridge terminal '" + terminal.displayName()
                     + "' [terminal_id=" + terminal.terminalId() + "].");

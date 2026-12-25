@@ -44,7 +44,7 @@ class TerminalWaitLoopTest {
     }
 
     private static TerminalWaitLoop.Outcome run(Fake f, Pattern pattern, long timeoutMs) {
-        return TerminalWaitLoop.run(f::read, pattern, timeoutMs, POLL, f.now::get, f::sleep);
+        return TerminalWaitLoop.run(f::read, pattern, null, timeoutMs, POLL, f.now::get, f::sleep);
     }
 
     @Test
@@ -55,6 +55,27 @@ class TerminalWaitLoopTest {
         assertEquals(TerminalWaitTracker.Reason.MATCHED, outcome.reason());
         assertTrue(outcome.text().contains("AB_DONE_x_0"));
         assertEquals(2, f.sleeps.size(), "slept once per poll that did not match, then stopped");
+    }
+
+    @Test
+    void outputAlreadyInTheBufferWhenTheWaitStartsDoesNotMatch() {
+        var f = new Fake("EXIT=1\n$ make", "EXIT=1\n$ make\nbuilding", "EXIT=1\n$ make\nbuilding\nEXIT=0\n$ ");
+        var outcome = run(f, Pattern.compile("EXIT=\\d"), 60_000);
+
+        assertEquals(TerminalWaitTracker.Reason.MATCHED, outcome.reason());
+        assertEquals("EXIT=0", outcome.matched());
+        assertEquals(1, f.sleeps.size(), "the previous command's EXIT=1 did not end the wait");
+    }
+
+    @Test
+    void aMarkTakenBeforeTheCommandFindsOutputThatArrivedBeforeTheWait() {
+        var mark = TerminalOutputMark.of("EXIT=1\n$ ");
+        var f = new Fake("EXIT=1\n$ make\nEXIT=0\n$ ");
+        var outcome = TerminalWaitLoop.run(f::read, Pattern.compile("EXIT=\\d"), mark, 60_000, POLL, f.now::get,
+            f::sleep);
+
+        assertEquals(TerminalWaitTracker.Reason.MATCHED, outcome.reason());
+        assertEquals("EXIT=0", outcome.matched());
     }
 
     @Test
@@ -78,7 +99,7 @@ class TerminalWaitLoopTest {
     @Test
     void nullTextFromTheTerminalIsTreatedAsEmpty() {
         var now = new AtomicLong();
-        var outcome = TerminalWaitLoop.run(() -> null, Pattern.compile("x"), 400, POLL, now::get, now::addAndGet);
+        var outcome = TerminalWaitLoop.run(() -> null, Pattern.compile("x"), null, 400, POLL, now::get, now::addAndGet);
 
         assertEquals(TerminalWaitTracker.Reason.TIMEOUT, outcome.reason());
         assertEquals("", outcome.text());
@@ -88,7 +109,7 @@ class TerminalWaitLoopTest {
     void interruptedSleepStopsTheWaitAndRestoresTheInterruptFlag() {
         var now = new AtomicLong();
         try {
-            var outcome = TerminalWaitLoop.run(() -> "x", Pattern.compile("never"), 60_000, POLL, now::get, ms -> {
+            var outcome = TerminalWaitLoop.run(() -> "x", Pattern.compile("never"), null, 60_000, POLL, now::get, ms -> {
                 throw new InterruptedException();
             });
 
