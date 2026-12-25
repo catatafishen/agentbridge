@@ -1,13 +1,22 @@
 package com.github.catatafishen.agentbridge.services;
 
+import com.github.catatafishen.agentbridge.services.McpPauseService.PauseCause;
 import com.github.catatafishen.agentbridge.services.McpPauseService.PauseState;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class McpPauseServiceTest {
 
@@ -21,7 +30,7 @@ class McpPauseServiceTest {
     @AfterEach
     void tearDown() {
         // Ensure no lingering pause state
-        service.setPaused(false);
+        service.resume("test");
     }
 
     @Nested
@@ -41,20 +50,20 @@ class McpPauseServiceTest {
     class SetPaused {
         @Test
         void requestingPauseSetsIsPaused() {
-            service.setPaused(true);
+            service.pause(PauseCause.BUTTON);
             assertTrue(service.isPaused());
         }
 
         @Test
         void requestingPauseTransitionsToPending() {
-            service.setPaused(true);
+            service.pause(PauseCause.BUTTON);
             assertEquals(PauseState.PENDING, service.getPauseState());
         }
 
         @Test
         void resumingClearsPause() {
-            service.setPaused(true);
-            service.setPaused(false);
+            service.pause(PauseCause.BUTTON);
+            service.resume("test");
             assertFalse(service.isPaused());
             assertEquals(PauseState.RUNNING, service.getPauseState());
         }
@@ -65,13 +74,13 @@ class McpPauseServiceTest {
         @Test
         void returnsImmediatelyWhenNotPaused() {
             // Should not block
-            service.awaitResumeIfPaused();
+            service.awaitResumeIfPaused("read_file");
             assertEquals(PauseState.RUNNING, service.getPauseState());
         }
 
         @Test
         void blocksUntilResumed() throws Exception {
-            service.setPaused(true);
+            service.pause(PauseCause.BUTTON);
 
             var latch = new CountDownLatch(1);
             var pausedLatch = new CountDownLatch(1);
@@ -82,7 +91,7 @@ class McpPauseServiceTest {
             });
 
             var thread = new Thread(() -> {
-                service.awaitResumeIfPaused();
+                service.awaitResumeIfPaused("read_file");
                 latch.countDown();
             });
             thread.start();
@@ -92,10 +101,68 @@ class McpPauseServiceTest {
             assertEquals(PauseState.PAUSED, service.getPauseState());
 
             // Resume
-            service.setPaused(false);
+            service.resume("test");
             assertTrue(latch.await(2, TimeUnit.SECONDS), "Thread should have unblocked");
 
             thread.join(2000);
+        }
+
+        @Test
+        void returnsNullWhenNotPaused() {
+            assertNull(service.awaitResumeIfPaused("read_file"));
+        }
+
+        @Test
+        void waitLimitReturnsTheTypingErrorWhenPausedByTyping() {
+            service.setMaxWaitMs(50);
+            service.pause(PauseCause.TYPING);
+
+            String error = service.awaitResumeIfPaused("read_file");
+
+            assertEquals(PauseCause.TYPING.expiredError(), error);
+            assertTrue(error.startsWith("Error: "), "the protocol handler marks the result as an error");
+            assertTrue(error.contains("types in the chat box"));
+            assertEquals(PauseState.PENDING, service.getPauseState(), "the call no longer counts as blocked");
+        }
+
+        @Test
+        void waitLimitReturnsTheButtonErrorWhenPausedByTheButton() {
+            service.setMaxWaitMs(50);
+            service.pause(PauseCause.BUTTON);
+
+            assertEquals(PauseCause.BUTTON.expiredError(), service.awaitResumeIfPaused("read_file"));
+        }
+
+        @Test
+        void resumeBeforeTheWaitLimitLetsTheCallProceed() throws Exception {
+            service.setMaxWaitMs(10_000);
+            service.pause(PauseCause.TYPING);
+            var pausedLatch = new CountDownLatch(1);
+            service.addListener(state -> {
+                if (state == PauseState.PAUSED) pausedLatch.countDown();
+            });
+
+            var result = CompletableFuture.supplyAsync(() -> service.awaitResumeIfPaused("read_file"));
+            assertTrue(pausedLatch.await(2, TimeUnit.SECONDS));
+            service.resume("sent");
+
+            assertNull(result.get(2, TimeUnit.SECONDS));
+        }
+    }
+
+    @Nested
+    class Cause {
+        @Test
+        void pauseRecordsTheCause() {
+            service.pause(PauseCause.TYPING);
+            assertEquals(PauseCause.TYPING, service.getCause());
+        }
+
+        @Test
+        void resumeClearsTheCause() {
+            service.pause(PauseCause.TYPING);
+            service.resume("cleared");
+            assertNull(service.getCause());
         }
     }
 
@@ -106,7 +173,7 @@ class McpPauseServiceTest {
             List<PauseState> states = new ArrayList<>();
             service.addListener(states::add);
 
-            service.setPaused(true);
+            service.pause(PauseCause.BUTTON);
             assertTrue(states.contains(PauseState.PENDING));
         }
 
@@ -115,8 +182,8 @@ class McpPauseServiceTest {
             List<PauseState> states = new ArrayList<>();
             service.addListener(states::add);
 
-            service.setPaused(true);
-            service.setPaused(false);
+            service.pause(PauseCause.BUTTON);
+            service.resume("test");
             assertTrue(states.contains(PauseState.RUNNING));
         }
 
@@ -127,7 +194,7 @@ class McpPauseServiceTest {
             service.addListener(listener);
             service.removeListener(listener);
 
-            service.setPaused(true);
+            service.pause(PauseCause.BUTTON);
             assertTrue(states.isEmpty());
         }
     }

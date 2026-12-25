@@ -47,6 +47,9 @@ class ChatToolWindowContent(
             com.intellij.openapi.diagnostic.Logger.getInstance(ChatToolWindowContent::class.java)
         const val MSG_LOADING = "Loading..."
         private const val SCHEDULED_SEND_ID = "scheduled-send"
+
+        /** How often an active typing pause checks whether the user stopped typing. */
+        private const val TYPING_PAUSE_TICK_MS = 5_000
         const val MSG_UNKNOWN_ERROR = "Unknown error"
         const val CARD_CONNECT = "connect"
         const val CARD_CHAT = "chat"
@@ -171,17 +174,13 @@ class ChatToolWindowContent(
     private val shortcutHintActionCache = HashMap<Pair<KeyStroke, String>, ShortcutHintAction>()
     private val queuedTexts = ArrayDeque<String>()
 
-    /** Tracks whether the current pause was triggered by typing in the input box. */
-    @Volatile
-    private var pausedByTyping = false
+    /** Decides when typing in the input box pauses tool calls and when that pause ends. */
+    private val typingPause = TypingPauseTracker()
 
-    /**
-     * Set when the user explicitly resumes after an auto-pause triggered by typing.
-     * While true, document changes will not re-trigger auto-pause — the agent should keep running.
-     * Reset to false when the input is cleared, so the next draft starts fresh.
-     */
-    @Volatile
-    private var userResumedWhileTyping = false
+    /** Ends a typing pause once the user stops typing; runs only while such a pause is active. */
+    private val typingPauseIdleTimer: javax.swing.Timer = javax.swing.Timer(TYPING_PAUSE_TICK_MS) {
+        applyTypingPause(typingPause.onTick(System.currentTimeMillis()), "idle")
+    }
 
     @Volatile
     private var isSending = false
@@ -199,7 +198,7 @@ class ChatToolWindowContent(
     private val pauseTypingBubbleListener = McpPauseService.PauseListener { state ->
         ApplicationManager.getApplication().invokeLater({
             when (state) {
-                McpPauseService.PauseState.PAUSED -> if (pausedByTyping) showPauseTypingBubble()
+                McpPauseService.PauseState.PAUSED -> if (typingPause.isPausedByTyping) showPauseTypingBubble()
                 McpPauseService.PauseState.RUNNING,
                 McpPauseService.PauseState.PENDING -> dismissPauseTypingBubble()
             }
@@ -1447,7 +1446,10 @@ class ChatToolWindowContent(
             toolWindow.disposable,
         )
         promptOrchestrator.onRateLimited = { resetAt -> handleRateLimited(resetAt) }
-        com.intellij.openapi.util.Disposer.register(toolWindow.disposable) { scheduledSendTimer.stop() }
+        com.intellij.openapi.util.Disposer.register(toolWindow.disposable) {
+            scheduledSendTimer.stop()
+            typingPauseIdleTimer.stop()
+        }
 
         // Shortcut hint bar — initialized here so input wiring below can reference it.
         shortcutHintToolbar = ActionManager.getInstance()
@@ -1488,11 +1490,13 @@ class ChatToolWindowContent(
 
     private fun handlePromptDocumentChanged(isEmpty: Boolean) {
         com.github.catatafishen.agentbridge.psi.PsiBridgeService.notifyChatInputChanged(project, isEmpty)
-        if (isEmpty) {
-            handleInputCleared()
-        } else {
-            handleInputNotEmpty()
-        }
+        // Typing pauses tool calls only while a turn is in flight: with none there is nothing to pause, and the
+        // "Agent is paused while you type" bubble would be misleading.
+        val action = typingPause.onInputChanged(
+            isEmpty, isSending, ChatInputSettings.getInstance().isPauseOnInputFocus,
+            McpPauseService.getInstance(project).isPaused, System.currentTimeMillis()
+        )
+        applyTypingPause(action, "cleared")
         ApplicationManager.getApplication().invokeLater {
             promptTextArea.revalidate()
             promptEditorSetup.checkSlashCommandAutocomplete()
@@ -1500,31 +1504,25 @@ class ChatToolWindowContent(
         }
     }
 
-    private fun handleInputCleared() {
-        // Input cleared — if the pause was triggered by typing, auto-resume now.
-        if (pausedByTyping) {
-            pausedByTyping = false
-            userResumedWhileTyping = false
-            McpPauseService.getInstance(project).setPaused(false)
-        } else {
-            userResumedWhileTyping = false
-        }
-    }
-
-    private fun handleInputNotEmpty() {
-        // First keystroke with text in the input — auto-pause if not already paused.
-        // Skip when no turn is in flight: pausing the agent is meaningless if it isn't
-        // running, and the resulting "Agent is paused while you type" bubble would be
-        // misleading (there's nothing to pause).
-        if (!isSending) return
-        if (!pausedByTyping && !userResumedWhileTyping
-            && ChatInputSettings.getInstance().isPauseOnInputFocus
-        ) {
-            val pauseService = McpPauseService.getInstance(project)
-            if (!pauseService.isPaused) {
-                pausedByTyping = true
-                pauseService.setPaused(true)
+    /**
+     * Applies a [TypingPauseTracker] decision to the pause service. The idle timer runs only while a typing pause
+     * is active.
+     *
+     * @param resumeReason logged when the action resumes
+     */
+    private fun applyTypingPause(action: TypingPauseTracker.Action, resumeReason: String) {
+        when (action) {
+            TypingPauseTracker.Action.PAUSE -> {
+                McpPauseService.getInstance(project).pause(McpPauseService.PauseCause.TYPING)
+                ApplicationManager.getApplication().invokeLater { typingPauseIdleTimer.restart() }
             }
+
+            TypingPauseTracker.Action.RESUME -> {
+                McpPauseService.getInstance(project).resume(resumeReason)
+                ApplicationManager.getApplication().invokeLater { typingPauseIdleTimer.stop() }
+            }
+
+            TypingPauseTracker.Action.NONE -> Unit
         }
     }
 
@@ -1637,8 +1635,8 @@ class ChatToolWindowContent(
         val selectedModelId = modelSelector.resolveSelectedModelId()
         // Always clear pause state when the user sends a message — a blocked MCP thread must be
         // unblocked regardless of whether the pause feature is currently enabled in settings.
-        pausedByTyping = false
-        McpPauseService.getInstance(project).setPaused(false)
+        typingPause.onSent()
+        McpPauseService.getInstance(project).resume("sent")
         dispatchAfterPromptPersisted(rawText, entryId) {
             promptOrchestrator.execute(prompt, contextItems, selectedModelId, rawText, entryId)
         }
@@ -1687,7 +1685,7 @@ class ChatToolWindowContent(
 
     /** Submits a human nudge to the pending queue, which triggers the nudge listener to show the bubble. */
     private fun submitNudge(text: String) {
-        McpPauseService.getInstance(project).setPaused(false)
+        McpPauseService.getInstance(project).resume("nudge sent")
         AgentNudgeService.getInstance(project).addNudge(text, NudgeSource.HUMAN, true)
         refreshShortcutHints()
     }
@@ -1802,10 +1800,12 @@ class ChatToolWindowContent(
         if (!sending) {
             // Clear typing-pause state so a stale bubble doesn't linger after the turn ends,
             // and so the next keystroke starts fresh rather than seeing a stuck flag.
-            pausedByTyping = false
-            userResumedWhileTyping = false
-            McpPauseService.getInstance(project).setPaused(false)
-            ApplicationManager.getApplication().invokeLater { dismissPauseTypingBubble() }
+            typingPause.onTurnEnded()
+            McpPauseService.getInstance(project).resume("turn ended")
+            ApplicationManager.getApplication().invokeLater {
+                typingPauseIdleTimer.stop()
+                dismissPauseTypingBubble()
+            }
             restoreUnhandledNudgeIfNeeded()
         }
         ApplicationManager.getApplication().invokeLater {
@@ -1951,8 +1951,9 @@ class ChatToolWindowContent(
             settings.isPauseOnInputFocus = false
             pauseTypingBalloon = null
             balloon.hide()
-            pausedByTyping = false
-            McpPauseService.getInstance(project).setPaused(false)
+            typingPause.onDisabled()
+            typingPauseIdleTimer.stop()
+            McpPauseService.getInstance(project).resume("pause on typing disabled")
         }
 
         dontShowLink.addHyperlinkListener {
@@ -2125,13 +2126,14 @@ class ChatToolWindowContent(
 
         override fun actionPerformed(e: AnActionEvent) {
             val service = McpPauseService.getInstance(project)
-            if (service.isPaused && pausedByTyping) {
-                // User is explicitly resuming an auto-pause triggered by typing.
-                // Remember this so document changes don't re-pause while input still has text.
-                pausedByTyping = false
-                userResumedWhileTyping = promptTextArea.document.textLength > 0
+            if (service.isPaused) {
+                // Resuming a typing pause by hand: typing on in this draft does not pause again.
+                typingPause.onResumeButton(promptTextArea.document.textLength > 0)
+                typingPauseIdleTimer.stop()
+                service.resume("button")
+            } else {
+                service.pause(McpPauseService.PauseCause.BUTTON)
             }
-            service.setPaused(!service.isPaused)
         }
     }
 
@@ -3169,8 +3171,8 @@ class ChatToolWindowContent(
         val selectedModelId = modelSelector.resolveSelectedModelId()
         // Always clear pause state when the user sends a message — a blocked MCP thread must be
         // unblocked regardless of whether the pause feature is currently enabled in settings.
-        pausedByTyping = false
-        McpPauseService.getInstance(project).setPaused(false)
+        typingPause.onSent()
+        McpPauseService.getInstance(project).resume("sent")
         dispatchAfterPromptPersisted(trimmed, entryId) {
             promptOrchestrator.execute(trimmed, emptyList(), selectedModelId, trimmed, entryId)
         }
