@@ -127,6 +127,26 @@ class SearchTextToolStaticMethodsTest {
             assertTrue(p.matcher("bar").find(), "Should match 'bar'");
             assertFalse(p.matcher("baz").find(), "Should NOT match 'baz'");
         }
+
+        @Test
+        @DisplayName("^ anchors to the start of every line, not only the start of the file")
+        void caretAnchorsToEachLine() throws ReflectiveOperationException {
+            Pattern p = compile("^export", true, true);
+            assertNotNull(p);
+            assertTrue(p.matcher("import x;\n\nexport class HttpError {}").find(),
+                "'^export' should match a line that is not the file's first line");
+            assertFalse(p.matcher("import x; export class HttpError {}").find(),
+                "'^export' should not match in the middle of a line");
+        }
+
+        @Test
+        @DisplayName("$ anchors to the end of every line, not only the end of the file")
+        void dollarAnchorsToEachLine() throws ReflectiveOperationException {
+            Pattern p = compile("\\{$", true, true);
+            assertNotNull(p);
+            assertTrue(p.matcher(".chat-list {\n  display: flex;\n}").find(),
+                "'\\{$' should match a brace that ends a line before the last one");
+        }
     }
 
     // ── Error / edge cases ──────────────────────────────────────────────────
