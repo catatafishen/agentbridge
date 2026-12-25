@@ -54,13 +54,19 @@ export class ChatActions {
     }
 
     /**
-     * Sends typed text where {@link messageEndpoint} says. Attachments, by upload id, go only with
-     * a new prompt: steering a turn or answering a question takes text alone.
+     * Sends typed text where {@link messageEndpoint} says. Attachments, by upload id, and project
+     * files, by path, go only with a new prompt: steering a turn or answering a question takes
+     * text alone.
      */
-    sendMessage(text: string, context: MessageContext, attachments: readonly string[] = []): Promise<void> {
+    sendMessage(text: string, context: MessageContext, attachments: readonly string[] = [],
+                files: readonly string[] = []): Promise<void> {
         const endpoint = messageEndpoint(context);
-        if (endpoint === '/prompt' && attachments.length > 0) return this.post(endpoint, {text, attachments});
-        return this.post(endpoint, {text});
+        if (endpoint !== '/prompt') return this.post(endpoint, {text});
+        return this.post(endpoint, {
+            text,
+            ...(attachments.length > 0 && {attachments}),
+            ...(files.length > 0 && {files}),
+        });
     }
 
     stop(): Promise<void> {

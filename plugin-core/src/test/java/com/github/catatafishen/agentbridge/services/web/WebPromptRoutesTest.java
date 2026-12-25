@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,12 +35,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class WebPromptRoutesTest {
 
-    private record Sent(String text, List<WebPromptRoutes.Attachment> attachments) {
-    }
-
     @TempDir
     Path dir;
-    private final List<Sent> sent = new ArrayList<>();
+    private final List<WebPromptRoutes.Prompt> sent = new ArrayList<>();
+    private final Set<String> projectFiles = Set.of("src/Main.java", "README.md");
     private WebPromptRoutes routes;
     private HttpServer server;
     private HttpClient client;
@@ -54,8 +53,13 @@ class WebPromptRoutesTest {
             }
 
             @Override
-            public void send(@NotNull String text, @NotNull List<WebPromptRoutes.Attachment> attachments) {
-                sent.add(new Sent(text, attachments));
+            public boolean isProjectFile(@NotNull String path) {
+                return projectFiles.contains(path);
+            }
+
+            @Override
+            public void send(@NotNull WebPromptRoutes.Prompt prompt) {
+                sent.add(prompt);
             }
         });
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -129,6 +133,26 @@ class WebPromptRoutesTest {
     void aPromptWithoutAttachmentsSendsNone() throws Exception {
         assertEquals(204, prompt("{\"text\":\"hi\"}").statusCode());
         assertEquals(List.of(), sent.getFirst().attachments());
+        assertEquals(List.of(), sent.getFirst().files());
+    }
+
+    @Test
+    void aPromptReferencesProjectFilesInOrderEachOnce() throws Exception {
+        HttpResponse<String> response =
+            prompt("{\"text\":\"see\",\"files\":[\"README.md\",\"src/Main.java\",\"README.md\"]}");
+        assertEquals(204, response.statusCode(), response.body());
+        assertEquals(List.of("README.md", "src/Main.java"), sent.getFirst().files());
+    }
+
+    @Test
+    void aFileThatIsNotInTheProjectRefusesThePromptAndKeepsItsUploads() throws Exception {
+        String id = json(upload("a.png", new byte[]{1})).get("id").getAsString();
+        HttpResponse<String> response = prompt("{\"text\":\"x\",\"attachments\":[\"" + id
+            + "\"],\"files\":[\"src/Main.java\",\"../secret\"]}");
+        assertEquals(404, response.statusCode());
+        assertTrue(json(response).get("error").getAsString().contains("../secret"));
+        assertTrue(sent.isEmpty());
+        assertEquals(204, prompt("{\"text\":\"x\",\"attachments\":[\"" + id + "\"]}").statusCode());
     }
 
     @Test
@@ -155,6 +179,7 @@ class WebPromptRoutesTest {
         assertEquals(400, prompt("{\"text\":\"  \"}").statusCode());
         assertEquals(400, prompt("{\"text\":\"x\",\"attachments\":\"a\"}").statusCode());
         assertEquals(400, prompt("{\"text\":\"x\",\"attachments\":[1]}").statusCode());
+        assertEquals(400, prompt("{\"text\":\"x\",\"files\":\"README.md\"}").statusCode());
         assertEquals(400, prompt("not json").statusCode());
         assertTrue(sent.isEmpty());
     }

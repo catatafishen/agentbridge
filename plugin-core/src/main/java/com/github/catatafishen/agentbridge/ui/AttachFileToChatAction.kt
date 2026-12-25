@@ -42,21 +42,6 @@ class AttachFileToChatAction : AnAction(
             return
         }
 
-        val lineCount = com.intellij.openapi.application.ApplicationManager.getApplication()
-            .runReadAction<Int> {
-                com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(file)?.lineCount ?: 0
-            }
-
-        val data = ContextItemData(
-            path = file.path,
-            name = file.name,
-            startLine = 1,
-            endLine = lineCount,
-            fileTypeName = file.fileType.name,
-            isSelection = false,
-            attachmentKind = AttachmentKind.forFile(file)
-        )
-
-        ChatAttachHelper.insertChip(project, data)
+        ChatAttachHelper.insertChip(project, FileContextItems.wholeFile(file))
     }
 }

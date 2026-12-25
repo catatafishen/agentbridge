@@ -327,6 +327,41 @@ export function fixtureToolCall(fixture, id) {
     return fixture.activity.calls.find(call => String(call.id) === id) ?? null;
 }
 
+/** The demo project's files, as IdeProjectFiles.java shows them, for the explorer at /chat/files. */
+const PROJECT_FILES = [
+    'README.md', 'build.gradle.kts', 'settings.gradle.kts', 'docs/ARCHITECTURE.md',
+    'src/main/java/demo/SessionService.java', 'src/main/java/demo/LoginController.java',
+    'src/main/java/demo/Clock.java', 'src/main/resources/application.properties',
+    'src/test/java/demo/LoginTest.java', 'src/test/java/demo/SessionServiceTest.java',
+];
+
+const fileEntry = (path, directory) => ({name: path.slice(path.lastIndexOf('/') + 1), path, directory});
+
+/** The folder at `dir` as `GET /api/v1/files` sends it, or null when the project has no such folder. */
+export function fixtureFolder(dir) {
+    const prefix = dir === '' ? '' : dir + '/';
+    if (dir !== '' && !PROJECT_FILES.some(file => file.startsWith(prefix))) return null;
+    const folders = new Set();
+    const files = [];
+    for (const file of PROJECT_FILES.filter(path => path.startsWith(prefix))) {
+        const rest = file.slice(prefix.length);
+        const slash = rest.indexOf('/');
+        if (slash < 0) files.push(fileEntry(file, false));
+        else folders.add(prefix + rest.slice(0, slash));
+    }
+    const byName = (a, b) => a.name.localeCompare(b.name, 'en', {sensitivity: 'base'});
+    const entries = [...[...folders].map(path => fileEntry(path, true)).sort(byName), ...files.sort(byName)];
+    return {root: 'demo', dir, entries, truncated: false};
+}
+
+/** The files whose name contains `query`, as `GET /api/v1/files/search` sends them. */
+export function fixtureFileSearch(query) {
+    const lower = query.toLowerCase();
+    const results = PROJECT_FILES.filter(path => fileEntry(path).name.toLowerCase().includes(lower))
+        .map(path => fileEntry(path, false));
+    return {query, results};
+}
+
 /**
  * The diff of one changed file of a fixture, or null when it has none; with `whole`, every line
  * of the file in one hunk, as `WebDiffBuilder` sends it for `?context=all`.

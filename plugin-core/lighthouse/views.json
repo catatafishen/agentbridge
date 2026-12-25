@@ -30,6 +30,11 @@
     "fixture": "disconnected"
   },
   {
+    "name": "chat-files",
+    "path": "/app/chat/files",
+    "fixture": "default"
+  },
+  {
     "name": "changes",
     "path": "/app/changes",
     "fixture": "default"
