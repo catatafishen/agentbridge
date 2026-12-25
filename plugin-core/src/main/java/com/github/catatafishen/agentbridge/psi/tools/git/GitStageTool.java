@@ -39,8 +39,9 @@ public final class GitStageTool extends GitTool {
 
     @Override
     public @NotNull String description() {
-        return "Stage one or more files for the next commit. Returns a confirmation of what was "
-            + "staged, along with counts of remaining staged, unstaged, and untracked files.";
+        return "Stage one or more files for the next commit. Returns what was staged, the full list of files "
+            + "now in the index (what git_commit will commit), a warning for staged files outside the given "
+            + "paths (staged earlier, or added to Git by the IDE), and branch context.";
     }
 
     @Override
@@ -109,7 +110,20 @@ public final class GitStageTool extends GitTool {
 
         if (base.startsWith("Error")) return base;
 
-        return base + getBranchSummaryIn(root);
+        return base + stagedSetSummary(root, stageAll ? List.of(".") : stagedFiles) + getBranchSummaryIn(root);
+    }
+
+    /**
+     * The whole index after staging, with the staged files outside {@code requested} called out: the IDE can add
+     * files to Git by itself, and those would otherwise end up in the next commit unnoticed.
+     */
+    private @NotNull String stagedSetSummary(@NotNull String root, @NotNull List<String> requested) {
+        // core.quotePath=false: names with non-ASCII characters are listed as they are, so they compare equal
+        // to the requested paths.
+        String staged = runGitInQuiet(root, "-c", "core.quotePath=false", "diff", "--cached", "--name-only");
+        if (staged == null) return "\nIndex: <unknown> (git diff --cached failed)";
+        List<String> files = staged.lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
+        return GitStagedSetFormatter.format(requested, files, root);
     }
 
     private boolean isAlreadyStagedDeletion(@NotNull String root, @NotNull String path) {

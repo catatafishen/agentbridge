@@ -528,6 +528,27 @@ public class GitToolsTest extends BasePlatformTestCase {
     }
 
     /**
+     * A file the IDE added to Git by itself is already in the index. git_stage must name it, or the next
+     * git_commit includes it unnoticed (#1403).
+     */
+    public void testGitStageReportsStagedFilesOutsideTheRequestedPaths() throws Exception {
+        Path ideFile = Path.of(basePath, "ide-added.xml");
+        Files.writeString(ideFile, "<x/>\n");
+        git("add", "--", "ide-added.xml");
+        Files.writeString(Path.of(basePath, "wanted.txt"), "wanted\n");
+
+        JsonObject stageArgs = new JsonObject();
+        stageArgs.addProperty("path", "wanted.txt");
+        String result = new GitStageTool(getProject()).execute(stageArgs);
+
+        assertTrue("The index listing must include both files: " + result,
+            result.contains("Index now holds 2 files") && result.contains("wanted.txt"));
+        int warning = result.indexOf("WARNING");
+        assertTrue("The file staged outside this call must be called out: " + result,
+            warning >= 0 && result.indexOf("ide-added.xml", warning) > warning);
+    }
+
+    /**
      * Providing an empty {@code paths} JSON array should still produce a graceful error
      * or at most a no-op — never a raw Java exception.
      */
