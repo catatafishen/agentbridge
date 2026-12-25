@@ -728,13 +728,13 @@ class TerminalToolStaticMethodsTest {
         }
 
         private String waitFor(@org.jetbrains.annotations.Nullable java.util.regex.Pattern pattern, int seconds) {
-            return waitForWidget(new Object(), pattern, seconds).note();
+            return waitForWidget(new Object(), pattern, null, seconds).note();
         }
 
         private WaitResult waitForResult(
             @org.jetbrains.annotations.Nullable java.util.regex.Pattern pattern, int seconds
         ) {
-            return waitForWidget(new Object(), pattern, seconds);
+            return waitForWidget(new Object(), pattern, null, seconds);
         }
 
         private int reads() {

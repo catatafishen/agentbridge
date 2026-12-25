@@ -41,10 +41,14 @@ final class TerminalWaitLoop {
     /**
      * Polls until the tracker says stop. The first read is the baseline for idle detection. An interrupted sleep
      * restores the interrupt flag and ends the wait with {@link TerminalWaitTracker.Reason#INTERRUPTED}.
+     *
+     * @param mark where the output {@code pattern} may match begins; null for output written after the wait
+     *             started
      */
     static @NotNull Outcome run(
         @NotNull Supplier<String> reader,
         @Nullable Pattern pattern,
+        @Nullable TerminalOutputMark mark,
         long timeoutMs,
         long pollIntervalMs,
         @NotNull LongSupplier clock,
@@ -52,13 +56,16 @@ final class TerminalWaitLoop {
     ) {
         long start = clock.getAsLong();
         String baseline = orEmpty(reader.get());
-        var tracker = new TerminalWaitTracker(pattern, baseline, start, timeoutMs);
+        TerminalOutputMark from = mark == null ? TerminalOutputMark.of(baseline) : mark;
+        var tracker = new TerminalWaitTracker(pattern, from, baseline, start, timeoutMs);
         String text;
         while (true) {
             text = orEmpty(reader.get());
             long now = clock.getAsLong();
             var reason = tracker.observe(text, now);
-            if (reason != null) return new Outcome(reason, now - start, text, matchedText(reason, pattern, text));
+            if (reason != null) {
+                return new Outcome(reason, now - start, text, matchedText(reason, pattern, from, text));
+            }
             try {
                 sleeper.sleep(pollIntervalMs);
             } catch (InterruptedException e) {
@@ -69,11 +76,12 @@ final class TerminalWaitLoop {
     }
 
     private static @Nullable String matchedText(
-        @NotNull TerminalWaitTracker.Reason reason, @Nullable Pattern pattern, @NotNull String text
+        @NotNull TerminalWaitTracker.Reason reason, @Nullable Pattern pattern, @NotNull TerminalOutputMark mark,
+        @NotNull String text
     ) {
         if (reason != TerminalWaitTracker.Reason.MATCHED || pattern == null) return null;
-        Matcher m = pattern.matcher(text);
-        return m.find() ? m.group() : null;
+        Matcher m = mark.findAfter(pattern, text);
+        return m == null ? null : m.group();
     }
 
     private static @NotNull String orEmpty(@Nullable String text) {
