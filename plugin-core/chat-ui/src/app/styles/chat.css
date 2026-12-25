@@ -17,6 +17,8 @@ ab-chat-view {
 
 .chat-toolbar {
     display: flex;
+    /* On a phone the context gauge takes a row of its own rather than running off the screen. */
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-2) var(--space-4);
@@ -83,6 +85,11 @@ ab-chat-view {
 .chat-list,
 .subagent-transcript {
     display: flow-root;
+    /*
+     * A grid item no wider than its column: otherwise the unwrapped label of a long chip sets the
+     * list's minimum width and the transcript scrolls sideways on a phone.
+     */
+    min-width: 0;
 }
 
 .chat-list > * + *,
