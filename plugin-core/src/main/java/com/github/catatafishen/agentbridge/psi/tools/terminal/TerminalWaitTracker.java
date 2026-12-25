@@ -9,8 +9,9 @@ import java.util.regex.Pattern;
  * Decides when {@code read_terminal_output} may stop waiting. Pure logic with an injected clock, so it can be
  * unit-tested without a terminal.
  *
- * <p>With a {@code wait_for} pattern the wait ends as soon as the buffer matches it. Without one, it ends once
- * the output has changed since the wait started and then stayed unchanged for {@link #IDLE_MS}. In both cases the
+ * <p>With a {@code wait_for} pattern the wait ends as soon as the output written after the {@link TerminalOutputMark}
+ * matches it; text that was already in the buffer before the mark is ignored. Without a pattern, it ends once the
+ * output has changed since the wait started and then stayed unchanged for {@link #IDLE_MS}. In both cases the
  * deadline ends the wait.
  */
 final class TerminalWaitTracker {
@@ -28,14 +29,20 @@ final class TerminalWaitTracker {
     enum Reason {MATCHED, IDLE, TIMEOUT, INTERRUPTED}
 
     private final @Nullable Pattern pattern;
+    private final @NotNull TerminalOutputMark mark;
     private final long deadlineMs;
     private final String baseline;
     private String last;
     private long lastChangeMs;
     private boolean changed;
 
-    TerminalWaitTracker(@Nullable Pattern pattern, @NotNull String baseline, long nowMs, long timeoutMs) {
+    /**
+     * @param mark where the output the pattern may match begins
+     */
+    TerminalWaitTracker(@Nullable Pattern pattern, @NotNull TerminalOutputMark mark, @NotNull String baseline,
+                        long nowMs, long timeoutMs) {
         this.pattern = pattern;
+        this.mark = mark;
         this.baseline = baseline;
         this.last = baseline;
         this.lastChangeMs = nowMs;
@@ -47,7 +54,7 @@ final class TerminalWaitTracker {
      * A pattern match takes precedence over the deadline.
      */
     @Nullable Reason observe(@NotNull String text, long nowMs) {
-        if (pattern != null && pattern.matcher(text).find()) return Reason.MATCHED;
+        if (pattern != null && mark.findAfter(pattern, text) != null) return Reason.MATCHED;
         if (!text.equals(last)) {
             last = text;
             lastChangeMs = nowMs;

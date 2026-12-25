@@ -172,6 +172,11 @@ public final class RunInTerminalTool extends TerminalTool {
 
             var result = getOrCreateTerminalWidget(request.ownerId(), managerClass, manager,
                 request.terminalId(), request.tabName(), request.newTab(), request.shell(), request.command());
+            // The mark is taken before sending. A later wait_for then ignores what the previous command printed
+            // but still sees this command's output, even when it finishes before the wait starts.
+            CharSequence before = widgetTextOnEdt(result.widget());
+            TerminalCommandMarks.record(result.terminalId(),
+                TerminalOutputMark.of(before == null ? "" : before.toString()));
             sendTerminalCommand(result.widget(), request.sendText());
             followTerminal(result.content());
 
@@ -226,10 +231,14 @@ public final class RunInTerminalTool extends TerminalTool {
     ) {
         Pattern pattern = wait.token() == null ? null : Pattern.compile(TerminalDoneMarker.regex(wait.token()));
         String note = McpRequestDeadline.prependNotice(
-            clampNotice, waitForWidget(widget, pattern, wait.seconds()).note());
+            clampNotice, waitForWidget(widget, pattern, markOf(wait), wait.seconds()).note());
         CharSequence text = readWidgetText(widget);
         return TerminalWaitResultFormatter.format(
             note, wait.token(), wait.shell(), wait.terminalId(), text == null ? "" : text.toString(), maxLines);
+    }
+
+    private static @Nullable TerminalOutputMark markOf(@NotNull Wait wait) {
+        return wait.terminalId() == null ? null : TerminalCommandMarks.lastCommand(wait.terminalId());
     }
 
     private static int maxLines(@NotNull JsonObject args) {
