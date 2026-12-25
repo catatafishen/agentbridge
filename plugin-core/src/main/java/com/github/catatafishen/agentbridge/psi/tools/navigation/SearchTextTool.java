@@ -110,7 +110,7 @@ public final class SearchTextTool extends NavigationTool {
         return FileCategory.withScopeParam(schema(
             Param.required("query", TYPE_STRING, "Text or regex pattern to search for"),
             Param.optional("file_pattern", TYPE_STRING, "Optional glob pattern matched against project-relative paths (e.g., '*.kt', 'src/**/*.java'). An absolute path inside the project is converted to relative.", ""),
-            Param.optional(PARAM_REGEX, TYPE_BOOLEAN, "If true, treat query as regex. Default: false (literal match)"),
+            Param.optional(PARAM_REGEX, TYPE_BOOLEAN, "If true, treat query as a Java regex. ^ and $ anchor to each line. Default: false (literal match)"),
             Param.optional(PARAM_CASE_SENSITIVE, TYPE_BOOLEAN, "Case-sensitive search. Default: true"),
             Param.optional(PARAM_MAX_RESULTS, TYPE_INTEGER, "Maximum results to return (default: 100)"),
             Param.optional(PARAM_OFFSET, TYPE_INTEGER, "Number of results to skip for pagination (default: 0)"),
@@ -169,7 +169,9 @@ public final class SearchTextTool extends NavigationTool {
      */
     private static @Nullable Pattern compileSearchPattern(String query, boolean isRegex, boolean caseSensitive) {
         try {
-            int flags = isRegex ? 0 : Pattern.LITERAL;
+            // MULTILINE: the pattern runs over the whole document, so without it ^ and $ anchor only to the start
+            // and end of the file, while callers (like grep and Find in Files) expect them to anchor to each line.
+            int flags = isRegex ? Pattern.MULTILINE : Pattern.LITERAL;
             // UNICODE_CASE: without it CASE_INSENSITIVE only folds ASCII, so "ÄÖ" would not find "äö".
             if (!caseSensitive) flags |= Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
             return Pattern.compile(query, flags);
