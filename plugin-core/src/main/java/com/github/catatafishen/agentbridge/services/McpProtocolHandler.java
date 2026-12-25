@@ -729,8 +729,10 @@ public final class McpProtocolHandler {
         List<HookStageResult> hookStages = new ArrayList<>();
 
         // Pause: defer execution before permission hook so the user can review the call,
-        // send a nudge, or let the agent reconsider before any denial is issued.
-        McpPauseService.getInstance(project).awaitResumeIfPaused();
+        // send a nudge, or let the agent reconsider before any denial is issued. A pause that
+        // outlasts the wait limit answers the call with an error instead of running it.
+        String pausedError = McpPauseService.getInstance(project).awaitResumeIfPaused(toolName);
+        if (pausedError != null) return buildToolResult(msg, pausedError, true);
 
         // Permission hook: deny/allow before any execution
         String permissionDenial = evaluatePermissionHook(toolName, arguments, hookStages);
@@ -752,6 +754,17 @@ public final class McpProtocolHandler {
                 meta.toolUseId(), originalArguments, gateResult.prefix);
         } finally {
             McpCallContext.clear();
+        }
+    }
+
+    /**
+     * Holds a finished call's result while tool calls are paused. The result is returned even when
+     * the wait limit expires: the tool has already run, and dropping its result would hide that.
+     */
+    private void awaitResumeAfterRun(String toolName) {
+        String pausedError = McpPauseService.getInstance(project).awaitResumeIfPaused(toolName);
+        if (pausedError != null) {
+            LOG.info("[MCP] returning the result of '" + toolName + "' although tool calls are still paused");
         }
     }
 
@@ -777,7 +790,8 @@ public final class McpProtocolHandler {
         try {
             ToolResult toolCallResult = callToolWithTimeout(toolName, arguments, toolUseId, originalArguments, displayName);
 
-            McpPauseService.getInstance(project).awaitResumeIfPaused();
+            // The tool has already run, so an expired pause still returns its result.
+            awaitResumeAfterRun(toolName);
             applyAcpTitleIfPresent(callId, toolUseId, displayName);
 
             long durationMs = System.currentTimeMillis() - callStartMs;
@@ -806,7 +820,7 @@ public final class McpProtocolHandler {
         } catch (Exception e) {
             LOG.warn("[MCP] tool error: " + toolName, e);
 
-            McpPauseService.getInstance(project).awaitResumeIfPaused();
+            awaitResumeAfterRun(toolName);
 
             String errorMsg = ToolError.of(McpErrorCode.INTERNAL_ERROR, e);
             long durationMs = System.currentTimeMillis() - callStartMs;
