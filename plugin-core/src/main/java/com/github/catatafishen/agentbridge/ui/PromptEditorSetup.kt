@@ -135,7 +135,7 @@ internal class PromptEditorSetup(
     fun checkSlashCommandAutocomplete() {
         // Use non-blocking accessor — must never trigger lazy client startup on EDT
         val client = agentManager.getClientIfRunning() ?: return
-        val commands = BuiltInSlashCommands.withAgentCommands(client.availableCommandDetails)
+        val commands: List<SlashCommandInfo> = BuiltInSlashCommands.withAgentCommands(client.availableCommandDetails)
         val matches = PromptEditorLogic.filterSlashCommands(promptTextArea.text, commands)
 
         if (matches.isEmpty()) {

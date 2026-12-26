@@ -88,14 +88,13 @@ export class DevicePush {
         return 'on';
     }
 
-    /** Stops notifications to this browser, on the server and in the browser. */
-    async disable(): Promise<PushState> {
+    /** Stops notifications to this browser, on the server and in the browser, leaving them off. */
+    async disable(): Promise<void> {
         const registration = await this.browser.registration();
         const subscription = await registration.pushManager.getSubscription();
-        if (!subscription) return 'off';
+        if (!subscription) return;
         await this.api.unsubscribe(subscription.endpoint);
         await subscription.unsubscribe();
-        return 'off';
     }
 
     private unavailable(): PushState | null {

@@ -28,6 +28,6 @@ public final class BuiltInSlashCommands {
     public static @NotNull List<SlashCommandInfo> withAgentCommands(@NotNull List<SlashCommandInfo> agentCommands) {
         List<SlashCommandInfo> commands = new ArrayList<>(ALL);
         commands.addAll(agentCommands);
-        return commands;
+        return List.copyOf(commands);
     }
 }

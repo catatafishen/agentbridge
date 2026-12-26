@@ -16,7 +16,7 @@ export class PushApi {
 
     /** The server's VAPID public key, base64url-encoded, to subscribe with. */
     async publicKey(): Promise<string> {
-        const response = await this.check(await this.deps.fetch(PUSH_URL), PUSH_URL);
+        const response = this.check(await this.deps.fetch(PUSH_URL), PUSH_URL);
         const body = await response.json() as { publicKey?: unknown };
         if (typeof body.publicKey !== 'string' || !body.publicKey) {
             throw new Error(`${PUSH_URL} answered without a publicKey`);
@@ -34,14 +34,15 @@ export class PushApi {
     }
 
     private async post(url: string, body: unknown): Promise<void> {
-        await this.check(await this.deps.fetch(url, {
+        this.check(await this.deps.fetch(url, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(body),
         }), url);
     }
 
-    private async check(response: Response, url: string): Promise<Response> {
+    /** The response if it succeeded; otherwise throws, after handing a lost pairing to the app. */
+    private check(response: Response, url: string): Response {
         if (response.status === 401) {
             this.deps.onUnauthorized();
             throw new Error('This device is no longer paired');

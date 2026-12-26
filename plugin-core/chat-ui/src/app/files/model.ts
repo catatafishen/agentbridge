@@ -57,11 +57,11 @@ export function parseSearch(value: unknown): FileSearch {
 
 /** The project's folder and each folder down to `dir`, to go back up to. */
 export function breadcrumbs(root: string, dir: string): Crumb[] {
-    const crumbs: Crumb[] = [{label: root, path: ''}];
-    if (dir === '') return crumbs;
-    const segments = dir.split('/');
-    segments.forEach((segment, i) => crumbs.push({label: segment, path: segments.slice(0, i + 1).join('/')}));
-    return crumbs;
+    const segments = dir === '' ? [] : dir.split('/');
+    return [
+        {label: root, path: ''},
+        ...segments.map((segment, i) => ({label: segment, path: segments.slice(0, i + 1).join('/')})),
+    ];
 }
 
 /** The folder a path is in, `''` for the project's folder. */

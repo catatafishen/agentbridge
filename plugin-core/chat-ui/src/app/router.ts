@@ -23,7 +23,10 @@ export type RouteListener = (match: RouteMatch | null, path: string) => void;
 /** Removes the base and any trailing slash, so `/app/chat/` and `/app/chat` are the same route. */
 export function toAppPath(pathname: string, base: string): string | null {
     if (pathname !== base && !pathname.startsWith(base + '/')) return null;
-    const rest = pathname.slice(base.length).replace(/\/+$/, '');
+    // A loop rather than /\/+$/, which backtracks on a long run of slashes.
+    let end = pathname.length;
+    while (end > base.length && pathname.charAt(end - 1) === '/') end--;
+    const rest = pathname.slice(base.length, end);
     return rest === '' ? '/' : rest;
 }
 

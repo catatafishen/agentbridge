@@ -1,4 +1,5 @@
 import {el} from '../dom';
+import {count} from '../format';
 import {HttpError} from '../http';
 import {icon} from '../icons';
 import type {FilesApi} from './FilesApi';
@@ -104,9 +105,8 @@ export class FileExplorer {
             if (request !== this.request) return;
             this.crumbNav.hidden = true;
             this.renderEntries(found.results, true);
-            this.status.textContent = found.results.length === 0
-                ? `No file name matches “${query}”.`
-                : `${found.results.length === 1 ? '1 file' : found.results.length + ' files'} match “${query}”.`;
+            const n = found.results.length;
+            this.status.textContent = n === 0 ? `No file name matches “${query}”.` : `${count(n, 'file')} match “${query}”.`;
         } catch (cause) {
             if (request === this.request) this.failed('Could not search the files.', cause);
         }
