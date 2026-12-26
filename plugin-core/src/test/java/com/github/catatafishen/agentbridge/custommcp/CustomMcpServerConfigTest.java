@@ -6,6 +6,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -58,6 +59,43 @@ class CustomMcpServerConfigTest {
         config.setId("abc12345-0000");
         config.setName("!@#$%");
         assertTrue(config.toolPrefix().startsWith("cmcp_"));
+    }
+
+    @Test
+    void sameConnection_ignoresEnabledFlags() {
+        CustomMcpServerConfig connected = new CustomMcpServerConfig(
+            "id-1", "Server", "http://localhost:3000/mcp", "", true);
+        CustomMcpServerConfig toggled = connected.copy();
+        toggled.setEnabled(false);
+        toggled.setDefaultEnabled(false);
+
+        assertTrue(connected.hasSameConnectionAs(toggled));
+        assertNotEquals(connected, toggled);
+    }
+
+    @Test
+    void sameConnection_detectsEveryConnectionField() {
+        CustomMcpServerConfig base = new CustomMcpServerConfig(
+            "id-1", "Server", CustomMcpServerConfig.TYPE_STDIO, "", "npx",
+            List.of("pkg"), List.of(new CustomMcpServerConfig.McpEnvVar("A", "1")),
+            List.of(new CustomMcpServerConfig.McpHeader("H", "v")), "hint", true, true);
+        List<Consumer<CustomMcpServerConfig>> changes = List.of(
+            c -> c.setId("id-2"),
+            c -> c.setName("Renamed"),
+            c -> c.setType(CustomMcpServerConfig.TYPE_HTTP),
+            c -> c.setUrl("http://other/mcp"),
+            c -> c.setCommand("node"),
+            c -> c.setArgs(List.of("pkg", "--flag")),
+            c -> c.setEnvironment(List.of(new CustomMcpServerConfig.McpEnvVar("A", "2"))),
+            c -> c.setHeaders(List.of(new CustomMcpServerConfig.McpHeader("H", "w"))),
+            c -> c.setInstructions("other hint"),
+            c -> c.setProjectRootWorkingDirectory(true)
+        );
+        for (int i = 0; i < changes.size(); i++) {
+            CustomMcpServerConfig changed = base.copy();
+            changes.get(i).accept(changed);
+            assertFalse(base.hasSameConnectionAs(changed), "change #" + i + " should require a new connection");
+        }
     }
 
     @Test

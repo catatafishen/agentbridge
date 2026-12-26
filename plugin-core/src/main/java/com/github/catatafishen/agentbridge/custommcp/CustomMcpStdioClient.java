@@ -165,6 +165,15 @@ public final class CustomMcpStdioClient implements AutoCloseable, McpToolCaller 
     }
 
     /**
+     * Whether the subprocess was started, has not exited, and this client has not been closed.
+     * A server that crashed or exited on its own reports {@code false}, so the registrar starts a new one.
+     */
+    public boolean isAlive() {
+        Process p = process;
+        return !closed && p != null && p.isAlive();
+    }
+
+    /**
      * Closes the stdin, stdout, and stderr streams, then destroys the subprocess.
      * Waits up to 2 seconds for the process to exit before forcibly destroying it.
      */
@@ -173,17 +182,21 @@ public final class CustomMcpStdioClient implements AutoCloseable, McpToolCaller 
         if (closed) return;
         closed = true;
 
+        // A stream that fails to close is abandoned either way: the process is destroyed below.
         try {
             if (stdin != null) stdin.close();
         } catch (IOException ignored) {
+            // See above: nothing to recover.
         }
         try {
             if (stdout != null) stdout.close();
         } catch (IOException ignored) {
+            // See above: nothing to recover.
         }
         try {
             if (stderr != null) stderr.close();
         } catch (IOException ignored) {
+            // See above: nothing to recover.
         }
         if (process != null) {
             process.destroy();
@@ -338,6 +351,7 @@ public final class CustomMcpStdioClient implements AutoCloseable, McpToolCaller 
                 }
             }
         } catch (IOException ignored) {
+            // stderr is only drained for logging; a read failure means the process is gone, which the next request reports.
         }
     }
 }
