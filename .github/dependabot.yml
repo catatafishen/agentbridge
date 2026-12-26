@@ -25,11 +25,19 @@ updates:
         patterns:
           - "*"
     ignore:
-      # Kotlin 2.3.20+ is not supported by GitHub CodeQL (as of April 2026).
-      # Bumping causes CI failures in the code-scanning workflow.
-      # Remove this ignore rule once CodeQL adds support for newer Kotlin versions.
+      # CodeQL 2.27.7 rejects Kotlin 2.4.30+ ("CodeQL currently supports versions below 2.4.30"),
+      # which fails the code-scanning workflow (seen on PR #1369, Kotlin 2.5.0, December 2026).
+      # Kotlin 2.5.0 also fails the Plugin Verifier: its compiler emits references to stdlib classes
+      # (kotlin.internal.ThrowNoWhenBranchMatchedExceptionKt) missing from the stdlib the IDE bundles.
+      # The Kotlin Gradle plugin is resolved through its plugin marker, which Dependabot reports
+      # as "org.jetbrains.kotlin.jvm" and "jvm", so the "org.jetbrains.kotlin:*" pattern alone
+      # never matched it. Raise the bound once CodeQL supports newer Kotlin.
       - dependency-name: "org.jetbrains.kotlin:*"
-        versions: [ ">= 2.3.20" ]
+        versions: [ ">= 2.4.30" ]
+      - dependency-name: "org.jetbrains.kotlin.jvm"
+        versions: [ ">= 2.4.30" ]
+      - dependency-name: "jvm"
+        versions: [ ">= 2.4.30" ]
     cooldown:
       default-days: 7
       semver-major-days: 30
