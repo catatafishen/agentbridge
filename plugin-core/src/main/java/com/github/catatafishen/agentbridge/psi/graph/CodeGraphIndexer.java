@@ -1,10 +1,13 @@
 package com.github.catatafishen.agentbridge.psi.graph;
 
+import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -13,6 +16,7 @@ import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.indexing.FileBasedIndex;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -38,7 +42,7 @@ import java.util.stream.Collectors;
  * <p>All extraction runs inside a read action. Database writes are batched per file.
  */
 @Service(Service.Level.PROJECT)
-public final class CodeGraphIndexer {
+public final class CodeGraphIndexer implements Disposable {
 
     private static final Logger LOG = Logger.getInstance(CodeGraphIndexer.class);
 
@@ -89,35 +93,48 @@ public final class CodeGraphIndexer {
     }
 
     /**
-     * Re-extract a single file if its content hash has changed.
-     * Returns {@code true} if the file was re-indexed, {@code false} if skipped.
+     * Schedules a background re-extraction of a single file; the file is skipped if it is out
+     * of scope or its content hash is unchanged. Returns immediately and is safe to call from
+     * the EDT, including from a VFS listener.
      * <p>
-     * Uses non-blocking read actions so that pending write actions (e.g., file reload on EDT)
-     * can interrupt and proceed, preventing long UI freezes.
-     * May throw {@link com.intellij.openapi.progress.ProcessCanceledException} if the project
-     * is disposed or the file becomes invalid mid-operation.
+     * The read action waits for smart mode and for all documents to be committed. It runs
+     * after VFS changes (git checkout, external edits), when the changed files' documents and
+     * PSI are still being reloaded. Resolving references in that window reaches the half-reloaded
+     * PSI of other files and trips the platform's "file text mismatch" assertion.
+     * Requests for the same file that are still pending are merged into one.
      */
-    public boolean refreshFile(@NotNull VirtualFile vf) {
-        if (!vf.isValid() || vf.isDirectory()) return false;
-        if (project.isDisposed()) return false;
+    public void refreshFile(@NotNull VirtualFile vf) {
+        if (!vf.isValid() || vf.isDirectory() || project.isDisposed()) return;
 
         Set<String> allowedRootIds = CodeGraphSettings.getInstance(project)
             .getIncludedRootTypes().stream()
             .map(IndexableRootType::id)
             .collect(Collectors.toSet());
 
-        Boolean allowed = ReadAction.nonBlocking(() -> {
-                ProjectFileIndex idx = ProjectFileIndex.getInstance(project);
-                return isFileInScope(idx, vf, allowedRootIds);
-            })
-            .expireWhen(() -> project.isDisposed() || !vf.isValid())
-            .executeSynchronously();
-        if (allowed == null || !allowed) return false;
+        ReadAction.nonBlocking(() -> refreshInReadAction(vf, allowedRootIds))
+            .inSmartMode(project)
+            .withDocumentsCommitted(project)
+            .expireWith(this)
+            .expireWhen(() -> !vf.isValid())
+            .coalesceBy(this, vf)
+            .submit(AppExecutorUtil.getAppExecutorService());
+    }
 
-        Boolean result = ReadAction.nonBlocking(() -> extractAndStore(vf))
-            .expireWhen(() -> project.isDisposed() || !vf.isValid())
-            .executeSynchronously();
-        return result != null && result;
+    private boolean refreshInReadAction(@NotNull VirtualFile vf, @NotNull Set<String> allowedRootIds) {
+        if (!isFileInScope(ProjectFileIndex.getInstance(project), vf, allowedRootIds)) return false;
+        try {
+            return extractAndStore(vf);
+        } catch (ProcessCanceledException pce) {
+            throw pce;
+        } catch (Exception e) {
+            LOG.warn("Code graph refresh failed for " + vf.getPath(), e);
+            return false;
+        }
+    }
+
+    @Override
+    public void dispose() {
+        // Nothing to release: the service is only the parent disposable that expires pending refreshes.
     }
 
     private void doFullRebuild(@NotNull ProgressIndicator indicator) {
@@ -173,7 +190,7 @@ public final class CodeGraphIndexer {
                 })
                 .expireWhen(() -> project.isDisposed() || !vf.isValid())
                 .executeSynchronously();
-        } catch (com.intellij.openapi.progress.ProcessCanceledException pce) {
+        } catch (ProcessCanceledException pce) {
             throw pce;
         } catch (Exception e) {
             LOG.debug("Code graph extraction skipped for " + vf.getName() + ": " + e.getMessage());
@@ -190,7 +207,7 @@ public final class CodeGraphIndexer {
         CodeGraphExtractor.FileExtraction extraction;
         try {
             extraction = extractor.extract(psi);
-        } catch (com.intellij.openapi.progress.ProcessCanceledException pce) {
+        } catch (ProcessCanceledException pce) {
             throw pce;
         } catch (Exception e) {
             LOG.warn("Failed to extract code graph for " + vf.getPath(), e);
@@ -204,8 +221,7 @@ public final class CodeGraphIndexer {
         }
 
         ProjectFileIndex idx = ProjectFileIndex.getInstance(project);
-        String rootType = com.github.catatafishen.agentbridge.psi.PlatformApiCompat
-            .classifyFileSourceRoot(idx, vf);
+        String rootType = PlatformApiCompat.classifyFileSourceRoot(idx, vf);
         if (rootType.isEmpty()) rootType = "sources";
 
         // A file with no stored hash has no rows to replace: a full rebuild clears the tables first,
@@ -246,8 +262,7 @@ public final class CodeGraphIndexer {
                                          @NotNull VirtualFile vf,
                                          @NotNull Set<String> allowedRootIds) {
         if (!idx.isInSourceContent(vf)) return false;
-        String classification = com.github.catatafishen.agentbridge.psi.PlatformApiCompat
-            .classifyFileSourceRoot(idx, vf);
+        String classification = PlatformApiCompat.classifyFileSourceRoot(idx, vf);
         return !classification.isEmpty() && allowedRootIds.contains(classification);
     }
 }
