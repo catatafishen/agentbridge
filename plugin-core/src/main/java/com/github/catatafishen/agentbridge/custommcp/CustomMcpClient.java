@@ -77,6 +77,12 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
 
     private final ReentrantLock reinitLock = new ReentrantLock();
 
+    /**
+     * Set when a tool call fails because the server rejected the sign-in and the token could not be
+     * refreshed. The registrar then replaces this client instead of reusing it, which runs the browser sign-in.
+     */
+    private volatile boolean signInRejected;
+
     public CustomMcpClient(@NotNull String url) {
         this(url, null, Map.of());
     }
@@ -205,6 +211,7 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
 
             return CustomMcpResults.fromResponse(sendRequest("tools/call", params));
         } catch (McpOAuthRequiredException e) {
+            signInRejected = true;
             LOG.warn("Tool '" + toolName + "' on " + url + " needs a new OAuth sign-in");
             return ToolResult.error("Error: the MCP server at " + url + " rejected the stored sign-in and the token could"
                 + " not be refreshed. The user has to sign in again: restarting the agent session reconnects the server"
@@ -213,6 +220,13 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
             LOG.warn("Failed to call tool '" + toolName + "' on " + url, e);
             return ToolResult.error("Error: failed to reach MCP server at " + url + ": " + e.getMessage());
         }
+    }
+
+    /**
+     * Whether the server rejected this client's sign-in during a tool call and the token could not be refreshed.
+     */
+    public boolean isSignInRejected() {
+        return signInRejected;
     }
 
     /**
@@ -447,7 +461,6 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
      *
      * @throws IOException if the response contains a JSON-RPC error
      */
-    @VisibleForTesting
     @NotNull
     static InitializeInfo parseInitializeResult(@NotNull JsonObject response) throws IOException {
         if (response.has(KEY_ERROR)) {
@@ -471,7 +484,6 @@ public final class CustomMcpClient implements AutoCloseable, McpToolCaller {
      *
      * @throws IOException if the response contains a JSON-RPC error
      */
-    @VisibleForTesting
     @NotNull
     static List<ToolInfo> parseToolList(@NotNull JsonObject response) throws IOException {
         if (response.has(KEY_ERROR)) {

@@ -61,6 +61,12 @@ public final class CustomMcpRegistrar implements Disposable {
     private final Map<String, AutoCloseable> clientByServer = new HashMap<>();
 
     /**
+     * Maps server ID → a copy of the config the client in {@link #clientByServer} was connected with.
+     * Compared on every sync so an unchanged, still-usable connection is kept instead of restarted.
+     */
+    private final Map<String, CustomMcpServerConfig> connectedConfigByServer = new HashMap<>();
+
+    /**
      * Maps server ID → last known status for the UI panel.
      */
     private final Map<String, ServerStatus> statusByServer = new HashMap<>();
@@ -231,7 +237,11 @@ public final class CustomMcpRegistrar implements Disposable {
     /**
      * Reads current settings and synchronises proxy tool registrations.
      * Unregisters tools for removed/disabled servers, then connects to
-     * newly enabled servers and registers their tools.
+     * newly enabled or changed servers and registers their tools.
+     * <p>
+     * A server whose config is unchanged and whose client is still usable keeps its connection.
+     * Agent clients call this from {@code createSession()} on every prompt, so restarting it here
+     * would kill a stdio server's state between prompts (Playwright MCP would close its browser).
      * <p>
      * Safe to call on any thread (uses pooled HTTP connections, no EDT usage).
      * Synchronized to prevent concurrent modification of internal maps
@@ -258,15 +268,28 @@ public final class CustomMcpRegistrar implements Disposable {
             updateStatus(serverId, ServerStatus.DISABLED, STATUS_DISABLED);
         }
 
-        // Connect to each enabled server and register its tools
         for (CustomMcpServerConfig server : servers) {
-            if (!server.isEnabled() || !server.isConfigured()) continue;
-            updateStatus(server.getId(), ServerStatus.LOADING, "Connecting...");
-            if (server.isHttp()) {
-                connectAndRegisterHttp(bridge, server);
-            } else {
-                connectAndRegisterStdio(bridge, server);
+            if (server.isEnabled() && server.isConfigured()) {
+                ensureConnected(bridge, server);
             }
+        }
+    }
+
+    /**
+     * Keeps the server's current connection if it is still usable and its config is unchanged;
+     * otherwise connects anew and registers its tools.
+     */
+    private void ensureConnected(@NotNull PsiBridgeService bridge, @NotNull CustomMcpServerConfig server) {
+        String serverId = server.getId();
+        if (canReuseConnection(connectedConfigByServer.get(serverId), server, isClientUsable(clientByServer.get(serverId)))) {
+            updateStatus(serverId, ServerStatus.CONNECTED, STATUS_RUNNING);
+            return;
+        }
+        updateStatus(serverId, ServerStatus.LOADING, "Connecting...");
+        if (server.isHttp()) {
+            connectAndRegisterHttp(bridge, server);
+        } else {
+            connectAndRegisterStdio(bridge, server);
         }
     }
 
@@ -300,6 +323,28 @@ public final class CustomMcpRegistrar implements Disposable {
     }
 
     /**
+     * Whether a server can keep its current connection: it has one, the client is still usable, and
+     * nothing that reaches the server or its proxy tools changed since it was connected.
+     */
+    static boolean canReuseConnection(
+        @Nullable CustomMcpServerConfig connectedConfig,
+        @NotNull CustomMcpServerConfig desiredConfig,
+        boolean clientUsable
+    ) {
+        return clientUsable && connectedConfig != null && connectedConfig.hasSameConnectionAs(desiredConfig);
+    }
+
+    /**
+     * Whether a tracked client can serve more tool calls. A stdio server whose process exited, or an
+     * HTTP server that rejected the sign-in, needs a new connection (and, for HTTP, the browser sign-in).
+     */
+    private static boolean isClientUsable(@Nullable AutoCloseable client) {
+        if (client instanceof CustomMcpStdioClient stdio) return stdio.isAlive();
+        if (client instanceof CustomMcpClient http) return !http.isSignInRejected();
+        return false;
+    }
+
+    /**
      * Formats a connection-failure warning message for logging.
      */
     static String formatConnectionError(String serverName, String serverUrl, String errorMessage) {
@@ -318,6 +363,7 @@ public final class CustomMcpRegistrar implements Disposable {
             closeQuietly(client);
         }
         clientByServer.clear();
+        connectedConfigByServer.clear();
         registeredByServer.clear();
         synchronized (statusLock) {
             statusByServer.clear();
@@ -464,6 +510,7 @@ public final class CustomMcpRegistrar implements Disposable {
         }
         registeredByServer.put(server.getId(), registered);
         clientByServer.put(server.getId(), (AutoCloseable) rawClient);
+        connectedConfigByServer.put(server.getId(), server.copy());
         updateStatus(server.getId(), ServerStatus.CONNECTED, STATUS_RUNNING);
     }
 
@@ -544,6 +591,7 @@ public final class CustomMcpRegistrar implements Disposable {
             }
         }
 
+        connectedConfigByServer.remove(serverId);
         AutoCloseable oldClient = clientByServer.remove(serverId);
         if (oldClient != null) {
             closeQuietly(oldClient);

@@ -210,6 +210,50 @@ class CustomMcpRegistrarTest {
         }
     }
 
+    // ── canReuseConnection ─────────────────────────────────
+
+    @Nested
+    class CanReuseConnection {
+
+        private static CustomMcpServerConfig playwright() {
+            CustomMcpServerConfig config = new CustomMcpServerConfig();
+            config.setId("pw");
+            config.setName("playwright");
+            config.setType(CustomMcpServerConfig.TYPE_STDIO);
+            config.setCommandParts(List.of("npx", "@playwright/mcp@latest"));
+            return config;
+        }
+
+        @Test
+        void unchangedConfigWithUsableClientIsReused() {
+            assertTrue(CustomMcpRegistrar.canReuseConnection(playwright(), playwright(), true));
+        }
+
+        @Test
+        void unusableClientIsNotReusedEvenWithUnchangedConfig() {
+            assertFalse(CustomMcpRegistrar.canReuseConnection(playwright(), playwright(), false));
+        }
+
+        @Test
+        void serverWithoutConnectionIsNotReused() {
+            assertFalse(CustomMcpRegistrar.canReuseConnection(null, playwright(), true));
+        }
+
+        @Test
+        void changedLaunchArgumentsAreNotReused() {
+            CustomMcpServerConfig desired = playwright();
+            desired.setCommandParts(List.of("npx", "@playwright/mcp@latest", "--headless"));
+            assertFalse(CustomMcpRegistrar.canReuseConnection(playwright(), desired, true));
+        }
+
+        @Test
+        void changedDefaultEnabledFlagKeepsConnection() {
+            CustomMcpServerConfig desired = playwright();
+            desired.setDefaultEnabled(false);
+            assertTrue(CustomMcpRegistrar.canReuseConnection(playwright(), desired, true));
+        }
+    }
+
     // ── formatConnectionError ──────────────────────────────
 
     @Nested

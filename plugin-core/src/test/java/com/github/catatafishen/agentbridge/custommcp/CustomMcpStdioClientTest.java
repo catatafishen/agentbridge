@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -55,6 +56,19 @@ class CustomMcpStdioClientTest {
             assertEquals("reply-2", client.callTool("t", new JsonObject()).contentOrEmpty());
             assertEquals("reply-3", client.callTool("t", new JsonObject()).contentOrEmpty());
         }
+    }
+
+    @Test
+    @DisplayName("a client is alive only between a successful initialize and close")
+    void isAliveTracksProcessLifetime() throws Exception {
+        CustomMcpStdioClient client = new CustomMcpStdioClient("bash", List.of("-c", NOISY_SERVER), Map.of());
+        assertFalse(client.isAlive(), "not started yet");
+
+        client.initialize();
+        assertTrue(client.isAlive(), "running after initialize");
+
+        client.close();
+        assertFalse(client.isAlive(), "closed");
     }
 
     @Test

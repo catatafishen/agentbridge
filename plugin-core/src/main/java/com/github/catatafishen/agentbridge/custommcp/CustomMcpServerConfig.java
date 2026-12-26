@@ -171,7 +171,7 @@ public final class CustomMcpServerConfig {
     @NotNull
     public String getEffectiveCommand() {
         List<String> parts = getCommandParts();
-        return parts.isEmpty() ? "" : parts.get(0);
+        return parts.isEmpty() ? "" : parts.getFirst();
     }
 
     @NotNull
@@ -254,31 +254,26 @@ public final class CustomMcpServerConfig {
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
             if (inQuotes) {
-                if (c == quoteChar) {
-                    inQuotes = false;
-                } else {
-                    current.append(c);
-                }
-                continue;
-            }
-            if (c == '\'' || c == '"') {
+                inQuotes = c != quoteChar;
+                if (inQuotes) current.append(c);
+            } else if (c == '\'' || c == '"') {
                 inQuotes = true;
                 quoteChar = c;
-                continue;
+            } else if (Character.isWhitespace(c)) {
+                flushPart(parts, current);
+            } else {
+                current.append(c);
             }
-            if (Character.isWhitespace(c)) {
-                if (!current.isEmpty()) {
-                    parts.add(current.toString());
-                    current.setLength(0);
-                }
-                continue;
-            }
-            current.append(c);
         }
+        flushPart(parts, current);
+        return parts;
+    }
+
+    private static void flushPart(@NotNull List<String> parts, @NotNull StringBuilder current) {
         if (!current.isEmpty()) {
             parts.add(current.toString());
+            current.setLength(0);
         }
-        return parts;
     }
 
     @NotNull
@@ -373,22 +368,31 @@ public final class CustomMcpServerConfig {
         return copy;
     }
 
+    /**
+     * Whether a connection made with {@code other} is the same connection this config describes: every field
+     * that reaches the server or the registered proxy tools matches. The enabled flags are left out, because a
+     * server is only connected while enabled and toggling the session default does not change the connection.
+     */
+    public boolean hasSameConnectionAs(@NotNull CustomMcpServerConfig other) {
+        return projectRootWorkingDirectory == other.projectRootWorkingDirectory
+            && Objects.equals(id, other.id)
+            && Objects.equals(name, other.name)
+            && Objects.equals(type, other.type)
+            && Objects.equals(url, other.url)
+            && Objects.equals(command, other.command)
+            && Objects.equals(args, other.args)
+            && Objects.equals(environment, other.environment)
+            && Objects.equals(headers, other.headers)
+            && Objects.equals(instructions, other.instructions);
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof CustomMcpServerConfig that)) return false;
         return enabled == that.enabled
             && defaultEnabled == that.defaultEnabled
-            && projectRootWorkingDirectory == that.projectRootWorkingDirectory
-            && Objects.equals(id, that.id)
-            && Objects.equals(name, that.name)
-            && Objects.equals(type, that.type)
-            && Objects.equals(url, that.url)
-            && Objects.equals(command, that.command)
-            && Objects.equals(args, that.args)
-            && Objects.equals(environment, that.environment)
-            && Objects.equals(headers, that.headers)
-            && Objects.equals(instructions, that.instructions);
+            && hasSameConnectionAs(that);
     }
 
     @Override
