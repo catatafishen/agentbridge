@@ -113,7 +113,7 @@ export function parseDiff(value: unknown): FileDiff {
 }
 
 function oldLinesOf(hunk: DiffHunk): number {
-    return hunk.lines.filter(line => line.charAt(0) !== '+').length;
+    return hunk.lines.filter(line => !line.startsWith('+')).length;
 }
 
 /**

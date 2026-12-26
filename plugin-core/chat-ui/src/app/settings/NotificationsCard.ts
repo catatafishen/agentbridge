@@ -70,7 +70,12 @@ export class NotificationsCard {
         this.button.disabled = true;
         this.error.hidden = true;
         try {
-            this.show(turningOn ? await this.push.enable() : await this.push.disable());
+            if (turningOn) {
+                this.show(await this.push.enable());
+            } else {
+                await this.push.disable();
+                this.show('off');
+            }
         } catch (cause) {
             console.error('[AgentBridge] changing notifications failed', cause);
             this.fail(turningOn

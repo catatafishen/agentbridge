@@ -99,21 +99,24 @@ public final class WebSessionStore {
         boolean changed = dropExpired();
         String tokenHash = hash(token);
         List<Session> all = loaded();
-        Session found = null;
-        for (int i = 0; i < all.size(); i++) {
-            Session s = all.get(i);
-            if (!constantTimeEquals(s.tokenHash(), tokenHash)) continue;
-            found = s;
-            long now = clock.millis();
-            if (now - s.lastSeen() >= LAST_SEEN_GRANULARITY.toMillis()) {
-                found = new Session(s.tokenHash(), s.label(), s.createdAt(), now);
-                all.set(i, found);
-                changed = true;
-            }
-            break;
+        int index = indexOf(all, tokenHash);
+        Session found = index >= 0 ? all.get(index) : null;
+        long now = clock.millis();
+        if (found != null && now - found.lastSeen() >= LAST_SEEN_GRANULARITY.toMillis()) {
+            found = new Session(found.tokenHash(), found.label(), found.createdAt(), now);
+            all.set(index, found);
+            changed = true;
         }
         if (changed) persistence.save(List.copyOf(all));
         return found;
+    }
+
+    /** The position of the session with {@code tokenHash}, or -1. Compares in constant time. */
+    private static int indexOf(List<Session> sessions, String tokenHash) {
+        for (int i = 0; i < sessions.size(); i++) {
+            if (constantTimeEquals(sessions.get(i).tokenHash(), tokenHash)) return i;
+        }
+        return -1;
     }
 
     public synchronized @NotNull List<Session> list() {

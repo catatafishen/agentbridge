@@ -20,6 +20,10 @@ describe('toAppPath', () => {
 
     it('ignores a trailing slash on a route', () => {
         expect(toAppPath('/app/chat/', '/app')).toBe('/chat');
+        expect(toAppPath('/app/chat///', '/app')).toBe('/chat');
+        expect(toAppPath('/app///', '/app')).toBe('/');
+        // A long run of slashes is linear work, not backtracking.
+        expect(toAppPath('/app/chat' + '/'.repeat(100_000) + 'x/', '/app')).toBe('/chat' + '/'.repeat(100_000) + 'x');
     });
 
     it('rejects paths outside the app, including ones that only share the prefix', () => {

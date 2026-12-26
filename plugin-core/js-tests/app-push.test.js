@@ -153,10 +153,12 @@ describe('DevicePush', () => {
         const browser = fakeBrowser({permission: 'granted'});
         const push = new DevicePush(api, browser);
         await push.enable();
-        expect(await push.disable()).toBe('off');
+        await push.disable();
         expect(api.unsubscribe).toHaveBeenCalledWith('https://push.example.com/abc');
         expect(browser.current()).toBeNull();
-        expect(await push.disable()).toBe('off');
+        expect(await push.state()).toBe('off');
+        // Already off: nothing to forget.
+        await push.disable();
         expect(api.unsubscribe).toHaveBeenCalledTimes(1);
     });
 });

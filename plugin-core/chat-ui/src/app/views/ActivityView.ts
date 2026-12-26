@@ -4,6 +4,7 @@ import type {ChatEntry} from '../chat/model';
 import {renderEntry} from '../chat/renderEntry';
 import {appContext} from '../context';
 import {el} from '../dom';
+import {count} from '../format';
 
 /** The sub-agents of the conversation, newest first. */
 export function subAgents(entries: readonly ChatEntry[]): ChatEntry[] {
@@ -79,7 +80,7 @@ export class ActivityView extends HTMLElement {
     private showSubAgents(agents: readonly ChatEntry[]): void {
         this.agentsSummary.textContent = agents.length === 0
             ? 'The agent has not started a sub-agent in this conversation.'
-            : `${agents.length === 1 ? '1 sub-agent' : agents.length + ' sub-agents'} in this conversation`;
+            : `${count(agents.length, 'sub-agent')} in this conversation`;
         const ids = new Set(agents.map(entry => entry.id));
         for (const id of this.agentRows.keys()) if (!ids.has(id)) this.agentRows.delete(id);
         const elements: HTMLElement[] = [];
