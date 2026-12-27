@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 
 import javax.swing.event.ChangeListener;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -126,6 +128,47 @@ class LiveToolCallServiceTest {
         service.addChangeListener(e -> count.incrementAndGet());
         service.clear();
         assertEquals(1, count.get());
+    }
+
+    /**
+     * Regression: listeners were notified while the service held its lock. The web Activity
+     * listener takes its own lock, and its flush reads {@link LiveToolCallService#getEntries()}
+     * under that lock, so the two threads deadlocked and every later tool call hung.
+     * Reading the entries from another thread inside the listener only succeeds if the
+     * service's lock has been released before the notification.
+     */
+    @Test
+    void listeners_are_notified_without_holding_the_lock() {
+        AtomicInteger readsFromOtherThread = new AtomicInteger();
+        service.addChangeListener(e -> {
+            try {
+                CompletableFuture.supplyAsync(service::getEntries).get(5, TimeUnit.SECONDS);
+                readsFromOtherThread.incrementAndGet();
+            } catch (Exception ex) {
+                if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+                throw new AssertionError("getEntries() blocked on another thread during notification", ex);
+            }
+        });
+
+        long callId = service.recordStart("tool", "Tool", "{}", null, false, null);
+        service.setDisplayName(callId, "Better title");
+        service.setHookStages(callId, List.of());
+        service.complete(callId, "done", 5, true);
+        service.clear();
+
+        assertEquals(5, readsFromOtherThread.get());
+    }
+
+    @Test
+    void setDisplayName_does_not_notify_when_acp_title_already_set() {
+        long callId = service.recordStart("tool", "Tool", "{}", null, false, null);
+        service.setDisplayName(callId, "Better title");
+        AtomicInteger count = new AtomicInteger();
+        service.addChangeListener(e -> count.incrementAndGet());
+
+        service.setDisplayName(callId, "Tool");
+
+        assertEquals(0, count.get());
     }
 
     @Test
