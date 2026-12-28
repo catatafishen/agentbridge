@@ -22,8 +22,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -35,8 +37,8 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li><b>Full rebuild</b> — walks every project source file under a modal background
  *       task with a progress indicator.</li>
- *   <li><b>Incremental refresh</b> — re-extracts a single file when its content hash
- *       has changed. Used by the agent-edit hook to keep the graph fresh.</li>
+ *   <li><b>Incremental refresh</b> — re-extracts changed files whose content hash
+ *       has changed. Used by the VFS listener to keep the graph fresh.</li>
  * </ul>
  *
  * <p>All extraction runs inside a read action. Database writes are batched per file.
@@ -48,6 +50,10 @@ public final class CodeGraphIndexer implements Disposable {
 
     private final Project project;
     private final AtomicBoolean indexing = new AtomicBoolean(false);
+    /**
+     * Files waiting for an incremental refresh; see {@link #refreshFiles}.
+     */
+    private final Set<VirtualFile> pendingRefresh = ConcurrentHashMap.newKeySet();
 
     @SuppressWarnings("unused")
     public CodeGraphIndexer(@NotNull Project project) {
@@ -93,7 +99,7 @@ public final class CodeGraphIndexer implements Disposable {
     }
 
     /**
-     * Schedules a background re-extraction of a single file; the file is skipped if it is out
+     * Schedules a background re-extraction of the given files; each file is skipped if it is out
      * of scope or its content hash is unchanged. Returns immediately and is safe to call from
      * the EDT, including from a VFS listener.
      * <p>
@@ -101,35 +107,57 @@ public final class CodeGraphIndexer implements Disposable {
      * after VFS changes (git checkout, external edits), when the changed files' documents and
      * PSI are still being reloaded. Resolving references in that window reaches the half-reloaded
      * PSI of other files and trips the platform's "file text mismatch" assertion.
-     * Requests for the same file that are still pending are merged into one.
+     * <p>
+     * Files are queued and drained by one read action per project, not one per file: a checkout
+     * touches many files, and more than ten concurrent submissions from the same place make the
+     * platform log "Too many non-blocking read actions submitted at once".
      */
-    public void refreshFile(@NotNull VirtualFile vf) {
-        if (!vf.isValid() || vf.isDirectory() || project.isDisposed()) return;
+    public void refreshFiles(@NotNull Collection<VirtualFile> files) {
+        if (project.isDisposed()) return;
+        for (VirtualFile vf : files) {
+            if (vf.isValid() && !vf.isDirectory()) pendingRefresh.add(vf);
+        }
+        if (pendingRefresh.isEmpty()) return;
 
+        ReadAction.nonBlocking(this::drainPendingRefresh)
+            .inSmartMode(project)
+            .withDocumentsCommitted(project)
+            .expireWith(this)
+            .coalesceBy(this)
+            .submit(AppExecutorUtil.getAppExecutorService());
+    }
+
+    /**
+     * Re-extracts every queued file. A file leaves the queue before it is processed, so a change
+     * arriving meanwhile queues it again. If the read action is cancelled (a write action, or a
+     * newer submission replacing this one), the file being processed goes back into the queue
+     * and the restarted or replacing run picks it up.
+     *
+     * @return how many files were re-indexed (the others were out of scope or unchanged)
+     */
+    private int drainPendingRefresh() {
+        int reindexed = 0;
         Set<String> allowedRootIds = CodeGraphSettings.getInstance(project)
             .getIncludedRootTypes().stream()
             .map(IndexableRootType::id)
             .collect(Collectors.toSet());
+        ProjectFileIndex idx = ProjectFileIndex.getInstance(project);
 
-        ReadAction.nonBlocking(() -> refreshInReadAction(vf, allowedRootIds))
-            .inSmartMode(project)
-            .withDocumentsCommitted(project)
-            .expireWith(this)
-            .expireWhen(() -> !vf.isValid())
-            .coalesceBy(this, vf)
-            .submit(AppExecutorUtil.getAppExecutorService());
-    }
-
-    private boolean refreshInReadAction(@NotNull VirtualFile vf, @NotNull Set<String> allowedRootIds) {
-        if (!isFileInScope(ProjectFileIndex.getInstance(project), vf, allowedRootIds)) return false;
-        try {
-            return extractAndStore(vf);
-        } catch (ProcessCanceledException pce) {
-            throw pce;
-        } catch (Exception e) {
-            LOG.warn("Code graph refresh failed for " + vf.getPath(), e);
-            return false;
+        for (VirtualFile vf : List.copyOf(pendingRefresh)) {
+            ProgressManager.checkCanceled();
+            if (!pendingRefresh.remove(vf)) continue;
+            try {
+                if (vf.isValid() && isFileInScope(idx, vf, allowedRootIds) && extractAndStore(vf)) {
+                    reindexed++;
+                }
+            } catch (ProcessCanceledException pce) {
+                pendingRefresh.add(vf);
+                throw pce;
+            } catch (Exception e) {
+                LOG.warn("Code graph refresh failed for " + vf.getPath(), e);
+            }
         }
+        return reindexed;
     }
 
     @Override

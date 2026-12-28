@@ -72,14 +72,14 @@ class PsiBridgeStartup : ProjectActivity {
                 object : com.intellij.openapi.vfs.newvfs.BulkFileListener {
                     override fun after(events: List<com.intellij.openapi.vfs.newvfs.events.VFileEvent>) {
                         if (!graphSettings.isEnabled || !graphSettings.isAutoRefreshOnAgentEdit) return
-                        if (System.currentTimeMillis() - startupTime < 10_000) return
+                        if ((System.currentTimeMillis() - startupTime) < 10_000) return
                         val touched = events.mapNotNull { it.file }
                             .filter { it.isValid && !it.isDirectory }
                             .distinct()
                         if (touched.isEmpty()) return
-                        // refreshFile only schedules work, so calling it from the VFS listener is cheap
-                        val indexer = com.github.catatafishen.agentbridge.psi.graph.CodeGraphIndexer.getInstance(project)
-                        touched.forEach(indexer::refreshFile)
+                        // refreshFiles only queues the files, so calling it from the VFS listener is cheap
+                        com.github.catatafishen.agentbridge.psi.graph.CodeGraphIndexer.getInstance(project)
+                            .refreshFiles(touched)
                     }
                 }
             )
