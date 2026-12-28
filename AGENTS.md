@@ -215,3 +215,4 @@ dependency on Swing or IntelliJ UI APIs belongs in a standalone class that can b
 - Adding an agent: [docs/ADDING-A-NEW-AGENT.md](docs/ADDING-A-NEW-AGENT.md)
 - Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/MCP-ARCHITECTURE.md](docs/MCP-ARCHITECTURE.md)
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Plugin unload fails and asks for a restart: [docs/PLUGIN-UNLOAD-DEBUGGING.md](docs/PLUGIN-UNLOAD-DEBUGGING.md)
