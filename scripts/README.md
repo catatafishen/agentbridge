@@ -2,6 +2,17 @@
 
 Automation scripts for the IDE Agent for Copilot plugin.
 
+## plugin-unload-analyzer/
+
+Finds what keeps the old plugin version's class loader alive in the `~/unload-*.hprof` heap dump that IntelliJ
+writes when a dynamic unload fails. Run it with Java 22 or later (the IDE's bundled JBR works):
+
+```bash
+java -Xmx16g scripts/plugin-unload-analyzer/PluginUnloadAnalyzer.java ~/unload-<plugin id>-<date>.hprof
+```
+
+See [docs/PLUGIN-UNLOAD-DEBUGGING.md](../docs/PLUGIN-UNLOAD-DEBUGGING.md) for the procedure and how to read the report.
+
 ## issue-fixer.py
 
 Polls GitHub for new issues, open PR activity, and failing CI checks, then
