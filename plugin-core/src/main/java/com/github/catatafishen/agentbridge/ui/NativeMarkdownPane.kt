@@ -182,6 +182,13 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
         lastContentChangeMs = 0L
     }
 
+    /**
+     * The selection as plain text, which is what the IDE puts on the clipboard. Table cells are separated by tabs,
+     * so a copied table keeps its columns.
+     */
+    override fun getSelectedText(): String? =
+        super.getSelectedText()?.let { TableCellSeparator.separateWithTabs(it, selectionStart, document) }
+
     /** Forces an immediate HTML render, resetting the throttle state. */
     fun renderNow() {
         renderTimer.stop()
@@ -695,9 +702,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
     /** Returns the [ScrollableCodeView] whose allocated area contains [pt], or null. */
     private fun findScrollableCodeViewAt(pt: Point): ScrollableCodeView? {
         val ui = ui as? TextUI ?: return null
-
-        @Suppress("DEPRECATION")
-        val pos = ui.viewToModel(this, pt) // char offset under cursor
+        val pos = viewToModel2D(pt) // char offset under cursor
         return findScrollableCodeViewAt(ui.getRootView(this), pos)
     }
 
