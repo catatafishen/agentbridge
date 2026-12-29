@@ -2787,7 +2787,7 @@ class ChatToolWindowContent(
             val grouper = com.github.catatafishen.agentbridge.ui.util.ModelGrouper(favorites.toSet())
             val groups = grouper.group(models)
 
-            val picker = ModelPickerPopup(groups)
+            val picker = ModelPickerPopup(groups, selectedModelIndex)
             picker.onModelSelected = { index ->
                 if (index != selectedModelIndex && index in loadedModels.indices) {
                     val model = loadedModels[index]
@@ -2820,6 +2820,10 @@ class ChatToolWindowContent(
 
     private fun createModelSelectionAction(model: Model, index: Int): AnAction {
         return object : AnAction(model.name()) {
+            override fun update(e: AnActionEvent) {
+                e.presentation.icon = if (index == selectedModelIndex) AllIcons.Actions.Checked else null
+            }
+
             override fun actionPerformed(e: AnActionEvent) {
                 if (index == selectedModelIndex) return
                 modelSelector.selectModelById(model.id())

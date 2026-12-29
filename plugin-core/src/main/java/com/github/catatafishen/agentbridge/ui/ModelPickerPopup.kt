@@ -1,14 +1,18 @@
 package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.ui.util.ModelGrouper
+import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.JBPopupListener
+import com.intellij.openapi.ui.popup.LightweightWindowEvent
 import com.intellij.ui.JBColor
 import com.intellij.ui.ScreenUtil
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.util.ui.EmptyIcon
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.*
@@ -21,9 +25,15 @@ import javax.swing.*
 /**
  * Custom model picker popup with collapsible sections and favorite toggles.
  * Group expand/collapse state is persisted via PropertiesComponent.
+ *
+ * The selected model has a checkmark, and the popup opens with it focused and in view. Its section starts open for
+ * this popup only: the persisted state stays as the user left it.
+ *
+ * @param selectedModelIndex the [ModelGrouper.GroupedModel.index] of the selected model, or -1 when none is
  */
 class ModelPickerPopup(
-    groups: List<ModelGrouper.Group>
+    groups: List<ModelGrouper.Group>,
+    private val selectedModelIndex: Int
 ) {
 
     companion object {
@@ -37,7 +47,7 @@ class ModelPickerPopup(
 
     private var popup: JBPopup? = null
     private var scrollPane: JComponent? = null
-    private var focusedRowIndex: Int = 0
+    private var focusedRow: FocusableRow? = null
 
     private val favoritedIds: MutableSet<String> = groups
         .flatMap { it.models }
@@ -52,6 +62,17 @@ class ModelPickerPopup(
 
     private val expandState: MutableMap<String, Boolean> = mutableMapOf()
     private val props = PropertiesComponent.getInstance()
+
+    init {
+        openSectionOfSelectedModel()
+    }
+
+    private fun isSelected(model: ModelGrouper.GroupedModel): Boolean = model.index == selectedModelIndex
+
+    /** Opens the section for this popup only: the user did not ask for it, so it is not persisted. */
+    private fun openSectionOfSelectedModel() {
+        currentGroups.find { it.models.any(::isSelected) }?.let { expandState[it.provider] = true }
+    }
 
     private fun isExpanded(group: ModelGrouper.Group): Boolean {
         if (!group.hasHeader) return true
@@ -98,6 +119,11 @@ class ModelPickerPopup(
             .setCancelOnClickOutside(true)
             .setCancelOnWindowDeactivation(true)
             .createPopup()
+        p.addListener(object : JBPopupListener {
+            // Later, because the rows have no bounds to scroll to until the popup is laid out.
+            override fun beforeShown(event: LightweightWindowEvent) =
+                SwingUtilities.invokeLater { focusRow(focusedRow) }
+        })
         this.popup = p
         return p
     }
@@ -127,33 +153,20 @@ class ModelPickerPopup(
         })
     }
 
-    private fun moveUp() {
-        val visible = getVisibleRows()
-        if (visible.isEmpty()) return
-        focusedRowIndex = (focusedRowIndex - 1).coerceAtLeast(0)
-        highlightRow(focusedRowIndex)
-    }
+    private fun moveUp() = moveFocus(-1)
 
-    private fun moveDown() {
+    private fun moveDown() = moveFocus(1)
+
+    private fun moveFocus(step: Int) {
         val visible = getVisibleRows()
         if (visible.isEmpty()) return
-        focusedRowIndex = (focusedRowIndex + 1).coerceAtMost(visible.size - 1)
-        highlightRow(focusedRowIndex)
+        focusRow(visible[(visible.indexOf(focusedRow) + step).coerceIn(visible.indices)])
     }
 
     private fun activateCurrentRow() {
-        val visible = getVisibleRows()
-        if (focusedRowIndex !in visible.indices) return
-        val row = visible[focusedRowIndex]
-        if (row.modelRowIndex >= 0) {
-            val model = findModel(row.groupIndex, row.modelRowIndex)
-            if (model != null) selectModel(model.index)
-        } else {
-            row.toggleExpand()
-            val newVisible = getVisibleRows()
-            focusedRowIndex = focusedRowIndex.coerceAtMost(newVisible.size - 1)
-            highlightRow(focusedRowIndex)
-        }
+        val row = focusedRow ?: return
+        val model = modelOf(row)
+        if (model != null) selectModel(model.index) else row.toggleExpand()
     }
 
     private var outerPanel: JComponent? = null
@@ -186,9 +199,7 @@ class ModelPickerPopup(
         gbc.weighty = 1.0
         outer.add(JPanel().apply { isOpaque = false; preferredSize = Dimension(0, 0) }, gbc)
 
-        if (focusableRows.isNotEmpty()) {
-            highlightRow(0)
-        }
+        focusRow(rowOfModel(selectedModelIndex) ?: getVisibleRows().firstOrNull())
 
         return outer
     }
@@ -234,6 +245,7 @@ class ModelPickerPopup(
             setExpanded(provider, !isExpanded(group))
             headerLabel.text = "${headerIcon()}  $provider"
             updateChildrenVisibility()
+            focusHeaderIfFocusedRowIsHidden(groupIndex)
             fitPopupToContent()
             SwingUtilities.invokeLater { scrollToTop(headerLabel.parent as JComponent) }
         }
@@ -271,7 +283,7 @@ class ModelPickerPopup(
         val row = JBPanel<JBPanel<*>>(BorderLayout()).apply {
             isOpaque = true
             background = UIManager.getColor(MENU_ITEM_BG)
-            border = JBUI.Borders.empty(2, 20, 2, 8)
+            border = JBUI.Borders.empty(2, 4, 2, 8)
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
 
             addMouseListener(object : MouseAdapter() {
@@ -294,6 +306,7 @@ class ModelPickerPopup(
         val nameLabel = JBLabel(model.displayName).apply {
             font = UIUtil.getLabelFont()
             foreground = UIManager.getColor("MenuItem.foreground")
+            icon = if (isSelected(model)) AllIcons.Actions.Checked else EmptyIcon.create(AllIcons.Actions.Checked)
         }
 
         val isFav = favoritedIds.contains(model.modelId)
@@ -323,16 +336,19 @@ class ModelPickerPopup(
     private fun toggleFavorite(modelId: String) {
         if (favoritedIds.contains(modelId)) favoritedIds.remove(modelId) else favoritedIds.add(modelId)
         onFavoriteToggled?.invoke(modelId)
+        val focusedModel = focusedRow?.let(::modelOf)
         // Rebuild so the Favorites section reflects the change immediately
+        currentGroups = recomputeGroups()
+        // The selected model moved to another section, which may be a collapsed one.
+        if (allGroupedModels.any { it.modelId == modelId && isSelected(it) }) openSectionOfSelectedModel()
         rebuildContent()
+        focusedModel?.let { rowOfModel(it.index) }?.let(::focusRow)
     }
 
     private fun recomputeGroups(): List<ModelGrouper.Group> =
         ModelGrouper.arrange(allGroupedModels.map { it.copy(isFavorite = it.modelId in favoritedIds) })
 
     private fun rebuildContent() {
-        currentGroups = recomputeGroups()
-        focusedRowIndex = 0
         // Save old outer before buildContent() overwrites outerPanel
         val oldOuter = outerPanel
         val newContent = buildContent()
@@ -399,23 +415,23 @@ class ModelPickerPopup(
         return focusableRows.filter { row -> row.modelRowIndex < 0 || row.isExpanded() }
     }
 
-    private fun findModel(groupIndex: Int, modelRowIndex: Int): ModelGrouper.GroupedModel? {
-        if (groupIndex >= currentGroups.size) return null
-        val group = currentGroups[groupIndex]
-        if (modelRowIndex >= group.models.size) return null
-        return group.models[modelRowIndex]
+    /** The model of a row, or null for a section header. */
+    private fun modelOf(row: FocusableRow): ModelGrouper.GroupedModel? =
+        currentGroups.getOrNull(row.groupIndex)?.models?.getOrNull(row.modelRowIndex)
+
+    private fun rowOfModel(modelIndex: Int): FocusableRow? =
+        getVisibleRows().find { modelOf(it)?.index == modelIndex }
+
+    private fun focusHeaderIfFocusedRowIsHidden(groupIndex: Int) {
+        val visible = getVisibleRows()
+        if (focusedRow !in visible) focusRow(visible.find { it.groupIndex == groupIndex && it.modelRowIndex < 0 })
     }
 
-    private fun highlightRow(index: Int) {
-        val visible = getVisibleRows()
-        for ((i, row) in visible.withIndex()) {
-            row.component.background = if (i == index)
-                UIManager.getColor(MENU_ITEM_SELECTION_BG)
-            else
-                UIManager.getColor(MENU_ITEM_BG)
+    private fun focusRow(row: FocusableRow?) {
+        focusedRow = row
+        for (other in focusableRows) {
+            other.component.background = UIManager.getColor(if (other == row) MENU_ITEM_SELECTION_BG else MENU_ITEM_BG)
         }
-        if (index in visible.indices) {
-            visible[index].component.scrollRectToVisible(visible[index].component.bounds)
-        }
+        row?.component?.let { it.scrollRectToVisible(Rectangle(it.size)) }
     }
 }
