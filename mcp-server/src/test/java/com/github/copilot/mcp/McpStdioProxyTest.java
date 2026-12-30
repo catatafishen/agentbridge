@@ -4,13 +4,109 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 @DisplayName("McpStdioProxy")
 class McpStdioProxyTest {
+
+    private static final String INITIALIZE = "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\"}";
+    private static final String SLEEP_CALL =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"sleep\"}}";
+    private static final String READ_CALL =
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"read_file\"}}";
+    private static final String INITIALIZED = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+
+    private static BufferedReader lines(String... lines) {
+        return new BufferedReader(new StringReader(String.join("\n", lines)));
+    }
+
+    // ── concurrency ─────────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("runsConcurrently")
+    class RunsConcurrently {
+
+        @Test
+        @DisplayName("a tool call runs concurrently")
+        void toolCall() {
+            assertTrue(McpStdioProxy.runsConcurrently(SLEEP_CALL));
+        }
+
+        @Test
+        @DisplayName("initialize stays in order, so the session exists before the next request")
+        void initialize() {
+            assertFalse(McpStdioProxy.runsConcurrently(INITIALIZE));
+        }
+
+        @Test
+        @DisplayName("a notification stays in order, even when its params carry an id")
+        void notification() {
+            assertFalse(McpStdioProxy.runsConcurrently(INITIALIZED));
+            assertFalse(McpStdioProxy.runsConcurrently(
+                "{\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1,\"id\":1}}"));
+        }
+
+        @Test
+        @DisplayName("a response to the server stays in order")
+        void response() {
+            assertFalse(McpStdioProxy.runsConcurrently("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}"));
+        }
+    }
+
+    @Nested
+    @DisplayName("readMessages")
+    class ReadMessages {
+
+        @Test
+        @DisplayName("a request does not wait for one still running")
+        void requestsRunSideBySide() throws IOException {
+            CountDownLatch readDone = new CountDownLatch(1);
+            List<String> done = new CopyOnWriteArrayList<>();
+            try (ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+                McpStdioProxy.readMessages(lines(SLEEP_CALL, READ_CALL), requests, message -> {
+                    if (message.equals(SLEEP_CALL)) {
+                        awaitQuietly(readDone);
+                    } else {
+                        readDone.countDown();
+                    }
+                    done.add(message);
+                });
+            }
+            assertEquals(List.of(READ_CALL, SLEEP_CALL), done);
+        }
+
+        @Test
+        @DisplayName("initialize and notifications are handled in reading order on the reading thread")
+        void othersInOrder() throws IOException {
+            List<String> done = new ArrayList<>();
+            McpStdioProxy.readMessages(lines(INITIALIZE, "", "  " + INITIALIZED + "  "),
+                task -> fail("only requests go to the executor"), done::add);
+            assertEquals(List.of(INITIALIZE, INITIALIZED), done);
+        }
+
+        private static void awaitQuietly(CountDownLatch latch) {
+            try {
+                assertTrue(latch.await(5, TimeUnit.SECONDS), "the second request never ran");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
 
     // ── stateless (2026-07-28) headers ──────────────────────────────────
 
@@ -495,6 +591,15 @@ class McpStdioProxyTest {
 
             assertTrue(result.contains("bad 'value' here"), "double quotes should be replaced with single quotes");
             assertFalse(result.contains("bad \"value\""), "original double quotes should not remain");
+        }
+
+        @Test
+        @DisplayName("a missing message still gives an error response")
+        void nullMessageStillGivesAnErrorResponse() {
+            String result = McpStdioProxy.buildErrorResponse("{\"id\":7,\"method\":\"test\"}", null);
+
+            assertTrue(result.contains("\"id\":7"), "should keep the request id");
+            assertTrue(result.contains("\"message\":\"Internal error\""), "should fall back to a generic message");
         }
 
         @Test

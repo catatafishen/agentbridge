@@ -11,6 +11,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -59,19 +65,40 @@ public class McpStdioProxy {
         waitForServer(port);
         McpNotificationListener.start(mcpUrl, SESSION, McpStdioProxy::writeNotification);
 
-        try (BufferedReader reader = new BufferedReader(
-            new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
-
-            String line;
-            while ((line = reader.readLine()) != null) {
-                line = line.trim();
-                if (isBlankLine(line)) continue;
-
-                processMessage(mcpUrl, line);
-            }
+        // Closing the executor first waits for the requests still running, so their responses are written.
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+             ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor()) {
+            readMessages(reader, requests, line -> processMessage(mcpUrl, line));
         } catch (IOException e) {
             LOG.log(Level.SEVERE, "Stdin read error", e);
         }
+    }
+
+    /**
+     * Hands each message to {@code process}: requests through {@code requests}, so that a sub-agent's tool call does
+     * not wait behind a long one such as {@code sleep}, and everything else in the order it was read.
+     */
+    static void readMessages(BufferedReader reader, Executor requests, Consumer<String> process) throws IOException {
+        String line;
+        while ((line = reader.readLine()) != null) {
+            String message = line.trim();
+            if (isBlankLine(message)) continue;
+            if (runsConcurrently(message)) {
+                requests.execute(() -> process.accept(message));
+            } else {
+                process.accept(message);
+            }
+        }
+    }
+
+    /**
+     * Whether a message is a request other than {@code initialize}. The session must exist before any other request,
+     * and notifications and responses keep their order. Pure function — no I/O.
+     */
+    static boolean runsConcurrently(String message) {
+        return findObjectValue(message, 0, "method") >= 0
+            && findObjectValue(message, 0, "id") >= 0
+            && !isInitializeMessage(message);
     }
 
     /**
@@ -87,6 +114,8 @@ public class McpStdioProxy {
      * replaying it — see {@link #processMessage}.
      */
     private static volatile String lastInitializeMessage;
+
+    private static final ReentrantLock REINITIALIZE_LOCK = new ReentrantLock();
 
     private static void writeNotification(String message) {
         try {
@@ -111,8 +140,7 @@ public class McpStdioProxy {
                 // pipe never sees Mcp-Session-Id at all, so it has no way to do that itself —
                 // replay the cached `initialize` call here to mint a fresh session, then retry
                 // the original request once against it.
-                LOG.log(Level.INFO, "MCP session expired; re-initializing and retrying");
-                forwardToServer(mcpUrl, lastInitializeMessage);
+                reinitialize(mcpUrl, result.sessionId());
                 result = forwardToServer(mcpUrl, line);
             }
             if (shouldForwardResponse(result.body())) {
@@ -120,7 +148,19 @@ public class McpStdioProxy {
             }
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Failed to forward MCP message", e);
-            writeErrorResponse(line, e.getMessage());
+            writeErrorResponse(line, Objects.requireNonNullElse(e.getMessage(), e.toString()));
+        }
+    }
+
+    /** Re-initializes once for all the requests that found {@code expiredSessionId} gone at the same time. */
+    private static void reinitialize(String mcpUrl, String expiredSessionId) throws IOException {
+        REINITIALIZE_LOCK.lock();
+        try {
+            if (!Objects.equals(SESSION.get(), expiredSessionId)) return;
+            LOG.log(Level.INFO, "MCP session expired; re-initializing and retrying");
+            forwardToServer(mcpUrl, lastInitializeMessage);
+        } finally {
+            REINITIALIZE_LOCK.unlock();
         }
     }
 
@@ -223,12 +263,12 @@ public class McpStdioProxy {
     }
 
     /**
-     * Result of forwarding one JSON-RPC message to the HTTP server: the HTTP status code and the
-     * response body (null for a 202-Accepted notification with no body). Exposing the status
-     * lets the caller detect an expired session (404) and self-heal — see
-     * {@link #processMessage}.
+     * Result of forwarding one JSON-RPC message to the HTTP server: the HTTP status code, the
+     * response body (null for a 202-Accepted notification with no body) and the session id the
+     * request was sent with. Exposing the status lets the caller detect an expired session (404)
+     * and self-heal — see {@link #processMessage}.
      */
-    private record ForwardResult(int status, String body) {
+    private record ForwardResult(int status, String body, String sessionId) {
     }
 
     private static ForwardResult forwardToServer(String mcpUrl, String jsonBody) throws IOException {
@@ -242,40 +282,39 @@ public class McpStdioProxy {
         if (!statelessHeaders.isEmpty()) {
             // 2026-07-28+: no sessions; mirror body fields into the required request headers.
             statelessHeaders.forEach(conn::setRequestProperty);
-        } else {
-            String sessionId = SESSION.get();
-            if (sessionId != null) conn.setRequestProperty(SESSION_ID_HEADER, sessionId);
         }
+        String sessionId = statelessHeaders.isEmpty() ? SESSION.get() : null;
+        if (sessionId != null) conn.setRequestProperty(SESSION_ID_HEADER, sessionId);
 
         try (OutputStream os = conn.getOutputStream()) {
             os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
         }
 
         int status = conn.getResponseCode();
-        captureSessionId(conn);
+        if (isInitializeMessage(jsonBody)) captureSessionId(conn);
         if (status == 202) {
             // Notification accepted — no response body
-            return new ForwardResult(status, null);
+            return new ForwardResult(status, null, sessionId);
         }
         if (status == 200) {
             try (InputStream is = conn.getInputStream()) {
-                return new ForwardResult(status, new String(is.readAllBytes(), StandardCharsets.UTF_8));
+                return new ForwardResult(status, new String(is.readAllBytes(), StandardCharsets.UTF_8), sessionId);
             }
         }
 
         // Error — read error stream
         try (InputStream es = conn.getErrorStream()) {
             if (es != null) {
-                return new ForwardResult(status, new String(es.readAllBytes(), StandardCharsets.UTF_8));
+                return new ForwardResult(status, new String(es.readAllBytes(), StandardCharsets.UTF_8), sessionId);
             }
         }
         throw new IOException("MCP server returned HTTP " + status);
     }
 
     /**
-     * Captures the {@code Mcp-Session-Id} response header, if present, so it can be echoed on
-     * subsequent requests. Pure side effect on {@link #SESSION} — no return value, since the
-     * caller (the HTTP connection) is already an I/O boundary.
+     * Captures the {@code Mcp-Session-Id} of an {@code initialize} response so it can be echoed on
+     * subsequent requests. Other responses repeat the id they were sent with, and a late one from an
+     * expired session must not bring that id back.
      */
     private static void captureSessionId(HttpURLConnection conn) {
         SESSION.set(conn.getHeaderField(SESSION_ID_HEADER));
@@ -558,9 +597,10 @@ public class McpStdioProxy {
      */
     static String buildErrorResponse(String originalMessage, String errorMessage) {
         String id = extractJsonRpcId(originalMessage);
+        String text = errorMessage == null ? "Internal error" : errorMessage;
         return "{\"jsonrpc\":\"2.0\",\"id\":" + id
             + ",\"error\":{\"code\":-32603,\"message\":\""
-            + errorMessage.replace("\"", "'") + "\"}}";
+            + text.replace("\"", "'") + "\"}}";
     }
 
     /**
