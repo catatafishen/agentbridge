@@ -3,6 +3,8 @@ package com.github.copilot.mcp;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -513,25 +515,15 @@ class McpStdioProxyTest {
     @DisplayName("isInitializeMessage")
     class IsInitializeMessage {
 
-        @Test
-        @DisplayName("returns true for a well-formed initialize request")
-        void returnsTrueForInitialize() {
-            String msg = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
-            assertTrue(McpStdioProxy.isInitializeMessage(msg));
-        }
-
-        @Test
-        @DisplayName("returns true when method is the last field before closing brace")
-        void returnsTrueWhenMethodIsLastField() {
-            String msg = "{\"id\":1,\"method\":\"initialize\"}";
-            assertTrue(McpStdioProxy.isInitializeMessage(msg));
-        }
-
-        @Test
-        @DisplayName("returns true with whitespace around the method value")
-        void returnsTrueWithWhitespace() {
-            String msg = "{\"id\":1,\"method\": \"initialize\" ,\"params\":{}}";
-            assertTrue(McpStdioProxy.isInitializeMessage(msg));
+        @ParameterizedTest(name = "{0}")
+        @DisplayName("returns true for an initialize request")
+        @ValueSource(strings = {
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}",
+            "{\"id\":1,\"method\":\"initialize\"}",
+            "{\"id\":1,\"method\": \"initialize\" ,\"params\":{}}"
+        })
+        void returnsTrueForInitialize(String message) {
+            assertTrue(McpStdioProxy.isInitializeMessage(message));
         }
 
         @Test
