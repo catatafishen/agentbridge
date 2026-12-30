@@ -5,8 +5,8 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Writes newline-delimited JSON-RPC messages to the agent. Responses come from the stdin loop and
- * notifications from the listener thread; one lock keeps their lines from interleaving.
+ * Writes newline-delimited JSON-RPC messages to the agent. Responses come from the stdin loop and the
+ * request threads, notifications from the listener thread; one lock keeps their lines from interleaving.
  */
 final class StdoutLines {
 

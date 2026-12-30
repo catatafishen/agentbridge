@@ -3,7 +3,7 @@ package com.github.copilot.mcp;
 /**
  * The {@code Mcp-Session-Id} the server handed the proxy on its latest {@code initialize}.
  *
- * <p>The stdin loop sets it and reads it on every request; the notification listener waits on
+ * <p>The request threads set it and read it on every request; the notification listener waits on
  * it, so it can open its event stream once a session exists and reopen it when the proxy
  * re-initializes after the old session expired.</p>
  */
