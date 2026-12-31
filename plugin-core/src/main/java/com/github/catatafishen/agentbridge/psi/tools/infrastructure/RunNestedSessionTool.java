@@ -177,7 +177,15 @@ public final class RunNestedSessionTool extends InfrastructureTool {
             throw e;
         }
         int wait = McpRequestDeadline.clamp(requested);
-        String body = ReadNestedSessionTool.awaitReply(job, wait);
+        String body;
+        try {
+            body = ReadNestedSessionTool.awaitReply(job, wait);
+        } catch (InterruptedException e) {
+            // The user cancelled this call. The agent never learns the session's id, so it could neither
+            // read nor stop a session left running, and that session would block the next one.
+            job.cancel();
+            throw e;
+        }
         return McpRequestDeadline.prependNotice(McpRequestDeadline.clampNotice(requested), body);
     }
 

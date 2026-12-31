@@ -12,6 +12,7 @@ import com.github.catatafishen.agentbridge.services.ActiveAgentManager;
 import com.github.catatafishen.agentbridge.services.AgentNudgeService;
 import com.github.catatafishen.agentbridge.services.AutopilotPolicy;
 import com.github.catatafishen.agentbridge.services.McpCallContext;
+import com.github.catatafishen.agentbridge.services.RunningToolCall;
 import com.github.catatafishen.agentbridge.services.ToolCallRecord;
 import com.github.catatafishen.agentbridge.services.ToolCallTracker;
 import com.github.catatafishen.agentbridge.services.ToolDefinition;
@@ -343,7 +344,7 @@ public final class PsiBridgeService implements Disposable {
     }
 
     public ToolResult callTool(String toolName, JsonObject arguments, @Nullable String toolUseId) {
-        return callTool(toolName, arguments, toolUseId, null);
+        return callTool(toolName, arguments, toolUseId, null, null);
     }
 
     /**
@@ -359,9 +360,10 @@ public final class PsiBridgeService implements Disposable {
      * @param arguments         post-hook arguments used for actual tool execution
      * @param toolUseId         optional tool-use ID for direct correlation (Claude)
      * @param originalArguments pre-hook arguments for hash-based correlation, or {@code null}
+     * @param runningCall       handle through which the user can cancel this call, or {@code null}
      */
     public ToolResult callTool(String toolName, JsonObject arguments, @Nullable String toolUseId,
-                               @Nullable JsonObject originalArguments) {
+                               @Nullable JsonObject originalArguments, @Nullable RunningToolCall runningCall) {
         LOG.info("PSI Bridge: calling " + toolName + " with args: " + arguments);
         long inputSize = arguments != null ? arguments.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length : 0;
 
@@ -398,7 +400,7 @@ public final class PsiBridgeService implements Disposable {
 
         ToolCallRequest req = new ToolCallRequest(
             toolName, def, arguments, toolUseId, chipArgs,
-            inputSize, categoryName, startMs, chatWasActive);
+            inputSize, categoryName, startMs, chatWasActive, runningCall);
 
         try {
             String preflightError = acquireExecutionContext(req, isWriteOp, needsGlobalLock, writeRegistered, promptTurn);
@@ -428,7 +430,8 @@ public final class PsiBridgeService implements Disposable {
         long inputSize,
         @Nullable String categoryName,
         long startMs,
-        boolean chatWasActive) {
+        boolean chatWasActive,
+        @Nullable RunningToolCall runningCall) {
     }
 
     /**
@@ -486,7 +489,8 @@ public final class PsiBridgeService implements Disposable {
         long preWriteStamp = getDocumentStamp(vfForHighlights);
 
         ToolCallTracker tracker = ToolCallTracker.getInstance(project);
-        ToolCallRecord callRecord = tracker.mcpRegister(req.toolName(), req.chipArgs(), req.def().kind().value(), req.toolUseId());
+        ToolCallRecord callRecord = tracker.mcpRegister(
+            req.toolName(), req.chipArgs(), req.def().kind().value(), req.toolUseId(), req.runningCall());
 
         try (DaemonWaiter daemonWaiter = filePathForHighlights != null
             ? new DaemonWaiter(project, vfForHighlights, preWriteStamp) : null) {
@@ -507,7 +511,10 @@ public final class PsiBridgeService implements Disposable {
 
             String content = appendHighlightsIfApplicable(
                 req.toolName(), toolResult.contentOrEmpty(), daemonWaiter, filePathForHighlights, vfForHighlights, semaphoreReleasedEarly);
-            content = AgentNudgeService.appendNudgeToResult(content, AgentNudgeService.getInstance(project).consumePendingNudges());
+            // Nobody reads the result of a cancelled call, so leave the user's nudges for the next one.
+            if (req.runningCall() == null || !req.runningCall().isAnswered()) {
+                content = AgentNudgeService.appendNudgeToResult(content, AgentNudgeService.getInstance(project).consumePendingNudges());
+            }
             if (toolResult.isError()) {
                 success = false;
                 errorMessage = content;

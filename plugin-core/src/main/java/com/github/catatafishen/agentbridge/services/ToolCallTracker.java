@@ -233,6 +233,21 @@ public final class ToolCallTracker {
         return callRecord;
     }
 
+    /**
+     * Registers an MCP execution that can be cancelled through {@link #findRunningCall}.
+     */
+    public synchronized @NotNull ToolCallRecord mcpRegister(
+        @NotNull String toolName,
+        @NotNull JsonObject args,
+        @Nullable String kind,
+        @Nullable String toolUseId,
+        @Nullable RunningToolCall runningCall
+    ) {
+        ToolCallRecord callRecord = mcpRegister(toolName, args, kind, toolUseId);
+        callRecord.setRunningCall(runningCall);
+        return callRecord;
+    }
+
     @Nullable
     private ToolCallRecord tryAcpCorrelateByArgsHash(
         @NotNull String argsHash,
@@ -328,6 +343,7 @@ public final class ToolCallTracker {
             if (mcpFirst != null) {
                 callRecord.setMcpFields(mcpFirst.getMcpToolName(), mcpFirst.getMcpArgs(),
                     mcpFirst.getKind(), mcpFirst.getMcpStartedAt());
+                callRecord.setRunningCall(mcpFirst.getRunningCall());
                 if (mcpFirst.getMcpResult() != null) {
                     callRecord.setMcpResult(mcpFirst.getMcpResult(), mcpFirst.isMcpSuccess());
                 }
@@ -365,6 +381,17 @@ public final class ToolCallTracker {
      */
     public synchronized @Nullable ToolCallRecord findByRecordId(@NotNull String recordId) {
         return liveRecords.get(recordId);
+    }
+
+    /**
+     * The execution behind a record, if it can still be cancelled. {@code null} when the call has
+     * finished, has not started yet (it is waiting for approval or for another write), or is run by the
+     * agent itself rather than by our MCP server.
+     */
+    public synchronized @Nullable RunningToolCall findRunningCall(@NotNull String recordId) {
+        ToolCallRecord callRecord = liveRecords.get(recordId);
+        RunningToolCall call = callRecord != null ? callRecord.getRunningCall() : null;
+        return call != null && !call.isAnswered() ? call : null;
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.psi.ToolWindowFollowPolicy
+import com.github.catatafishen.agentbridge.services.RunningToolCall
 import com.github.catatafishen.agentbridge.settings.McpServerSettings
 import com.github.catatafishen.agentbridge.ui.renderers.ToolRenderers
 import com.intellij.openapi.project.Project
@@ -46,6 +47,8 @@ internal object ToolCallPopup {
         val denialReason: String? = null,
         /** The Terminal or Run tab the call used, if any; see [ToolTabTargetResolver]. */
         val tabTarget: ToolTabTarget? = null,
+        /** Set while the call can be cancelled; see [CancelCallPanel]. */
+        val runningCall: RunningToolCall? = null,
     )
 
     private fun popupWidth() = JBUI.scale(650)
@@ -172,6 +175,15 @@ internal object ToolCallPopup {
         })
         if (tab != null) {
             panel.add(focusTabLink(request.project, tab))
+            panel.add(Box.createVerticalStrut(JBUI.scale(6)))
+        }
+        if (request.runningCall != null) {
+            // Closes the popup this panel is in, not one opened for another chip in the meantime.
+            lateinit var cancelPanel: CancelCallPanel
+            cancelPanel = CancelCallPanel(request.runningCall) {
+                currentPopup?.takeIf { SwingUtilities.isDescendingFrom(cancelPanel, it.content) }?.cancel()
+            }
+            panel.add(cancelPanel)
             panel.add(Box.createVerticalStrut(JBUI.scale(6)))
         }
         panel.add(separator())

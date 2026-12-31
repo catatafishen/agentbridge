@@ -1289,6 +1289,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
                     autoDenied = data.autoDenied,
                     denialReason = data.denialReason,
                     tabTarget = ToolTabTargetResolver.resolve(data.rawToolName, data.arguments, data.result),
+                    runningCall = ToolCallTracker.getInstance(project).findRunningCall(toolId),
                 )
             )
         }

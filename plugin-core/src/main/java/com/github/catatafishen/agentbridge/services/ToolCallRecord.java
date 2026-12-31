@@ -81,6 +81,7 @@ public final class ToolCallRecord {
     private @Nullable JsonObject mcpArgs;
     private @Nullable String mcpResult;
     private boolean mcpSuccess;
+    private @Nullable RunningToolCall runningCall;
 
     // ── Shared metadata ──────────────────────────────────────────────────────
 
@@ -156,7 +157,19 @@ public final class ToolCallRecord {
         this.displayName = toolName;
     }
 
+    /**
+     * The execution behind this record, or {@code null} once it has finished.
+     */
+    @Nullable RunningToolCall getRunningCall() {
+        return runningCall;
+    }
+
+    void setRunningCall(@Nullable RunningToolCall runningCall) {
+        this.runningCall = runningCall;
+    }
+
     void setMcpResult(@NotNull String result, boolean success) {
+        this.runningCall = null;
         this.mcpResult = result;
         this.mcpSuccess = success;
         this.mcpCompletedAt = System.currentTimeMillis();
