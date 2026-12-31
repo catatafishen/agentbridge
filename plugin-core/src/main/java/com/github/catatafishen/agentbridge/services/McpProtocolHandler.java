@@ -61,7 +61,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Handles MCP (Model Context Protocol) JSON-RPC messages.
@@ -857,21 +856,20 @@ public final class McpProtocolHandler {
                                            @Nullable String displayName) {
         String sessionKey = McpCallContext.currentOrFallback();
         PsiBridgeService bridge = PsiBridgeService.getInstance(project);
-        AtomicReference<Thread> workerThread = new AtomicReference<>();
+        RunningToolCall call = new RunningToolCall();
         long startMs = System.currentTimeMillis();
         InFlightMcpToolRegistry registry = InFlightMcpToolRegistry.getInstance(project);
-        CompletableFuture<ToolResult> future = CompletableFuture.supplyAsync(() -> {
+        CompletableFuture<ToolResult> future = call.future().completeAsync(() -> {
             Thread worker = Thread.currentThread();
-            workerThread.set(worker);
+            call.attachWorker(worker);
             McpCallContext.setCurrent(sessionKey);
             registry.registerWorker(worker);
             try {
-                return bridge.callTool(toolName, arguments, toolUseId, originalArguments);
+                return bridge.callTool(toolName, arguments, toolUseId, originalArguments, call);
             } finally {
                 registry.unregisterWorker(worker);
                 McpCallContext.clear();
-                workerThread.set(null);
-                if (Thread.interrupted()) {
+                if (call.detachWorker()) {
                     LOG.debug("[MCP] cleared a stale cancellation interrupt on worker for " + toolName);
                 }
             }
@@ -881,19 +879,19 @@ public final class McpProtocolHandler {
             if (managesOwnTimeout(toolName)) {
                 // This tool bounds its own wait and shows its own controls, so the generic "still running"
                 // dialog would only duplicate and confuse them. See ToolDefinition.managesOwnTimeout.
-                return getFutureResult(future, workerThread, toolName, "self-managed wait");
+                return getFutureResult(call, toolName, "self-managed wait");
             }
             int initialTimeoutSeconds = Math.max(1, ChatInputSettings.getInstance().getToolTimeoutSeconds());
             // Time spent on an approval card (or queued behind one) is not run time: the
             // "still running" dialog must not pop up over a prompt the user is reading.
             return ToolRunTimeout.await(future, TimeUnit.SECONDS.toNanos(initialTimeoutSeconds),
-                () -> bridge.isAwaitingUserPermission(workerThread.get()), ToolRunTimeout.DEFAULT_POLL_NANOS);
+                () -> bridge.isAwaitingUserPermission(call.worker()), ToolRunTimeout.DEFAULT_POLL_NANOS);
         } catch (TimeoutException e) {
             int elapsedSeconds = (int) ((System.currentTimeMillis() - startMs) / 1000);
-            return waitAfterTimeout(future, workerThread, toolName, displayName, elapsedSeconds);
+            return waitAfterTimeout(call, toolName, displayName, elapsedSeconds);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            interruptWorker(workerThread);
+            call.interruptWorker();
             return ToolResult.error("Error: MCP handler interrupted while waiting for '" + toolName + "'");
         } catch (ExecutionException e) {
             return unwrapExecutionException(toolName, e);
@@ -907,19 +905,18 @@ public final class McpProtocolHandler {
         return definition != null && definition.managesOwnTimeout();
     }
 
-    private ToolResult waitAfterTimeout(CompletableFuture<ToolResult> future,
-                                        AtomicReference<Thread> workerThread,
-                                        String toolName, @Nullable String displayName,
+    private ToolResult waitAfterTimeout(RunningToolCall call, String toolName, @Nullable String displayName,
                                         int elapsedSeconds) {
+        CompletableFuture<ToolResult> future = call.future();
         if (AgentEditSession.getInstance(project).isGateActive()) {
-            return getFutureResult(future, workerThread, toolName, "diff review gate");
+            return getFutureResult(call, toolName, "diff review gate");
         }
         if (!ChatInputSettings.getInstance().isToolTimeoutDialogEnabled()
             || ToolTimeoutDialog.isSuppressedForSession()) {
-            return getFutureResult(future, workerThread, toolName, "suppressed wait");
+            return getFutureResult(call, toolName, "suppressed wait");
         }
         if (!timeoutDialogActive.compareAndSet(false, true)) {
-            return getFutureResult(future, workerThread, toolName, "extended wait");
+            return getFutureResult(call, toolName, "extended wait");
         }
 
         int extra;
@@ -932,18 +929,19 @@ public final class McpProtocolHandler {
                 ext1Seconds, ext2Seconds);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            interruptWorker(workerThread);
+            call.interruptWorker();
             return ToolResult.error("Error: interrupted while showing timeout dialog for '" + toolName + "'");
         } finally {
             timeoutDialogActive.set(false);
         }
 
         if (extra == ToolTimeoutDialog.COMPLETED) {
-            return getFutureResult(future, workerThread, toolName, "completed result");
+            return getFutureResult(call, toolName, "completed result");
         }
         if (extra == ToolTimeoutDialog.CANCEL) {
-            interruptWorker(workerThread);
-            return ToolResult.error(toolError(toolName, "was cancelled by user after " + elapsedSeconds + "s"));
+            // If the tool finished just now, this returns its result instead.
+            call.cancelByUser(call.defaultCancelMessage());
+            return getFutureResult(call, toolName, "cancellation");
         }
 
         try {
@@ -951,11 +949,11 @@ public final class McpProtocolHandler {
                 ? future.get()
                 : future.get(extra, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            interruptWorker(workerThread);
+            call.interruptWorker();
             return ToolResult.error(toolError(toolName, "timed out after extended " + extra + "s wait"));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            interruptWorker(workerThread);
+            call.interruptWorker();
             return ToolResult.error("Error: MCP handler interrupted during extended wait for '" + toolName + "'");
         } catch (ExecutionException e) {
             return unwrapExecutionException(toolName, e);
@@ -965,27 +963,19 @@ public final class McpProtocolHandler {
     }
 
     /**
-     * Waits for {@code future} without a timeout, translating all exceptions to error results.
+     * Waits for {@code call} without a timeout, translating all exceptions to error results.
      */
-    private ToolResult getFutureResult(CompletableFuture<ToolResult> future, AtomicReference<Thread> workerThread,
-                                       String toolName, String phase) {
+    private ToolResult getFutureResult(RunningToolCall call, String toolName, String phase) {
         try {
-            return future.get();
+            return call.future().get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            interruptWorker(workerThread);
+            call.interruptWorker();
             return ToolResult.error("Error: MCP handler interrupted during " + phase + " for '" + toolName + "'");
         } catch (ExecutionException e) {
             return unwrapExecutionException(toolName, e);
         } catch (CancellationException e) {
             return ToolResult.error(toolError(toolName, "was unexpectedly cancelled during " + phase));
-        }
-    }
-
-    private static void interruptWorker(@NotNull AtomicReference<Thread> workerThread) {
-        Thread worker = workerThread.get();
-        if (worker != null) {
-            worker.interrupt();
         }
     }
 
