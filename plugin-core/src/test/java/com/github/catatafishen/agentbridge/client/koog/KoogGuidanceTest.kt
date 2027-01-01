@@ -85,7 +85,7 @@ class KoogGuidanceTest {
 
             for (needle in listOf(
                 "run_command", "git_*", "create_scratch_file", "auto_format_and_optimize_imports",
-                "get_compilation_errors", "prompt_user", "wait=false"
+                "get_compilation_errors", "prompt_user", "wait=false", "![description]("
             )) {
                 assertTrue(text.contains(needle), "missing '$needle'")
             }
