@@ -1,5 +1,7 @@
 package com.github.catatafishen.agentbridge.psi.tools;
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall;
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.ToolLayerSettings;
 import com.github.catatafishen.agentbridge.psi.ToolWindowFollowPolicy;
@@ -139,24 +141,20 @@ public final class RunPanelExecutor {
                 ToolWindowFollowPolicy.Action action = ToolWindowFollowPolicy.decide(
                     project, ToolLayerSettings.getInstance(project).getRaiseRunWindow());
                 boolean activate = action == ToolWindowFollowPolicy.Action.ACTIVATE;
-                new RunContentExecutor(project, processHandler)
+                RunContentExecutor executor = new RunContentExecutor(project, processHandler)
                     .withTitle(title)
                     .withActivateToolWindow(activate)
-                    .withFocusToolWindow(activate)
-                    .run();
-                tagRunTab(project, processHandler, runId);
-                if (action == ToolWindowFollowPolicy.Action.SHOW) {
-                    ToolWindow runWindow = ToolWindowManager.getInstance(project).getToolWindow(ToolWindowId.RUN);
-                    if (runWindow != null) runWindow.show();
-                }
+                    .withFocusToolWindow(activate);
+                DetachedCall.run(project, executor::run)
+                    .thenRun(() -> {
+                        tagRunTab(project, processHandler, runId);
+                        if (action == ToolWindowFollowPolicy.Action.SHOW) showRunWindow(project);
+                    })
+                    .whenComplete((done, failure) -> {
+                        if (failure != null) startAfterFailure(processHandler, failure);
+                    });
             } catch (Exception e) {
-                // RunContentExecutor.run() may have already called startNotify() before
-                // throwing (e.g. if the Run panel fails to register the content descriptor).
-                // Only call startNotify() here if the process was not yet started, so the
-                // process output listeners can still receive events and the exit future completes.
-                if (!processHandler.isStartNotified()) {
-                    processHandler.startNotify();
-                }
+                startAfterFailure(processHandler, e);
             }
         });
 
@@ -176,6 +174,23 @@ public final class RunPanelExecutor {
             processHandler.destroyProcess();
             Thread.currentThread().interrupt();
             throw e;
+        }
+    }
+
+    private static void showRunWindow(@NotNull Project project) {
+        ToolWindow runWindow = ToolWindowManager.getInstance(project).getToolWindow(ToolWindowId.RUN);
+        if (runWindow != null) DetachedUi.showToolWindow(project, runWindow, false);
+    }
+
+    /**
+     * Starts the process without its Run tab. {@code RunContentExecutor.run()} may already have called
+     * {@code startNotify()} before it failed (e.g. if the Run panel could not register the content descriptor).
+     * Otherwise it is called here, so that the output listeners still receive events and the exit future completes.
+     */
+    private static void startAfterFailure(@NotNull ProcessHandler processHandler, @NotNull Throwable failure) {
+        LOG.warn("Could not show a process in the Run tool window", failure);
+        if (!processHandler.isStartNotified()) {
+            processHandler.startNotify();
         }
     }
 

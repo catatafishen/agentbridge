@@ -184,7 +184,7 @@ public class TerminalToolsTest extends BasePlatformTestCase {
             contents.add(content);
         }
         when(toolWindowManager.getToolWindow("Terminal")).thenReturn(toolWindow);
-        when(toolWindow.getContentManager()).thenReturn(contentManager);
+        when(toolWindow.getContentManagerIfCreated()).thenReturn(contentManager);
         when(contentManager.getContents()).thenReturn(contents.toArray(Content[]::new));
         when(contentManager.removeContent(any(Content.class), eq(true))).thenReturn(removeSucceeds);
         replaceProjectService(ToolWindowManager.class, toolWindowManager);

@@ -1,10 +1,12 @@
 package com.github.catatafishen.agentbridge.psi.tools.terminal;
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.services.AgentTabTracker;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.wm.ToolWindowManager;
+import com.intellij.ui.content.ContentManager;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.concurrent.CompletableFuture;
@@ -16,6 +18,8 @@ import java.util.concurrent.TimeoutException;
  * Closes an integrated terminal owned by the current MCP session.
  */
 public final class CloseTerminalTool extends TerminalTool {
+
+    private static final String CLOSE_FAILED_PREFIX = "Error: Failed to close terminal: ";
 
     public CloseTerminalTool(Project project) {
         super(project);
@@ -97,10 +101,10 @@ public final class CloseTerminalTool extends TerminalTool {
         } catch (ExecutionException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             LOG.warn("Terminal close failed", cause);
-            return "Error: Failed to close terminal: " + failureDetail(cause);
+            return CLOSE_FAILED_PREFIX + failureDetail(cause);
         } catch (Exception e) {
             LOG.warn("Terminal close failed", e);
-            return "Error: Failed to close terminal: " + failureDetail(e);
+            return CLOSE_FAILED_PREFIX + failureDetail(e);
         }
     }
 
@@ -168,22 +172,28 @@ public final class CloseTerminalTool extends TerminalTool {
 
             var toolWindow = ToolWindowManager.getInstance(project)
                 .getToolWindow(TERMINAL_TOOL_WINDOW_ID);
-            if (toolWindow == null
-                || !toolWindow.getContentManager().removeContent(terminal.content(), true)) {
-                resultFuture.complete(closeFailureMessage(terminal, toolWindow == null));
+            ContentManager manager = toolWindow != null ? toolWindow.getContentManagerIfCreated() : null;
+            if (manager == null) {
+                resultFuture.complete(closeFailureMessage(terminal, true));
                 return;
             }
-
-            AgentTabTracker.getInstance(project)
-                .untrackTerminal(ownerId, terminal.terminalId());
-            TerminalCommandMarks.forget(terminal.terminalId());
-            resultFuture.complete(
-                "Closed AgentBridge terminal '" + terminal.displayName()
-                    + "' [terminal_id=" + terminal.terminalId() + "].");
+            DetachedCall.call(project, manager::removeContent, terminal.content(), true)
+                .thenApply(removed -> closeResult(ownerId, terminal, Boolean.TRUE.equals(removed)))
+                .whenComplete((result, failure) -> resultFuture.complete(failure == null
+                    ? result
+                    : CLOSE_FAILED_PREFIX + failureDetail(DetachedCall.cause(failure))));
         } catch (Exception e) {
             LOG.warn("Failed to close terminal " + selectorDescription(terminalId, tabName), e);
-            resultFuture.complete(
-                "Error: Failed to close terminal: " + failureDetail(e));
+            resultFuture.complete(CLOSE_FAILED_PREFIX + failureDetail(e));
         }
+    }
+
+    private @NotNull String closeResult(
+        @NotNull String ownerId, @NotNull AgentTabTracker.AgentTerminal terminal, boolean removed) {
+        if (!removed) return closeFailureMessage(terminal, false);
+        AgentTabTracker.getInstance(project).untrackTerminal(ownerId, terminal.terminalId());
+        TerminalCommandMarks.forget(terminal.terminalId());
+        return "Closed AgentBridge terminal '" + terminal.displayName()
+            + "' [terminal_id=" + terminal.terminalId() + "].";
     }
 }

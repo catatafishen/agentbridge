@@ -1,9 +1,9 @@
 package com.github.catatafishen.agentbridge.psi.tools.git;
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.McpErrorCode;
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
-import com.github.catatafishen.agentbridge.psi.PsiBridgeService;
 import com.github.catatafishen.agentbridge.psi.ToolError;
 import com.github.catatafishen.agentbridge.psi.ToolLayerSettings;
 import com.github.catatafishen.agentbridge.psi.tools.Tool;
@@ -605,8 +605,8 @@ public abstract class GitTool extends Tool {
      * Reads HEAD from the supplied repo root (not the project base) so multi-repo commits
      * navigate to the correct commit. See {@code docs/bugs/COMMIT-NOT-FOUND-IN-LOG-BUG.md}.
      *
-     * <p>Uses {@code tw.show()} instead of {@code tw.activate()} when the chat prompt has focus,
-     * preventing keystroke leaks to the VCS tool window.
+     * <p>The VCS tool window is only shown, not activated, when the chat prompt has focus,
+     * preventing keystroke leaks to it.
      *
      * @param repoRoot absolute path of the repository the commit was made in
      */
@@ -619,21 +619,12 @@ public abstract class GitTool extends Tool {
                 if (fullHash.length() != 40) return;
 
                 // Build the VCS tool window callback separately so it runs only AFTER the
-                // graph is confirmed fresh. tw.activate(null) on a stale graph triggers
+                // graph is confirmed fresh. Activating the tool window on a stale graph triggers
                 // IntelliJ 2025.3's "highlight current revision" which tries to navigate to
                 // the new commit before it is in the visible PermanentGraph, emitting the
                 // "commit not found" bubble. See COMMIT-NOT-FOUND-IN-LOG-BUG.md § Cause 5.
-                Runnable openVcsTw = () -> {
-                    var twm = com.intellij.openapi.wm.ToolWindowManager.getInstance(project);
-                    var tw = twm.getToolWindow(com.intellij.openapi.wm.ToolWindowId.VCS);
-                    if (tw != null) {
-                        if (PsiBridgeService.isChatToolWindowActive(project)) {
-                            tw.show();
-                        } else {
-                            tw.activate(null);
-                        }
-                    }
-                };
+                Runnable openVcsTw = () ->
+                    DetachedUi.followToolWindow(project, com.intellij.openapi.wm.ToolWindowId.VCS);
 
                 EdtUtil.invokeLater(() ->
                     PlatformApiCompat.showRevisionInLogAfterRefresh(project, fullHash, repoRoot, openVcsTw));

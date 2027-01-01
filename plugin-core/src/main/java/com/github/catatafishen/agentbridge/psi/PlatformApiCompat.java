@@ -810,7 +810,8 @@ public final class PlatformApiCompat {
         if (preNavigationCallback != null) preNavigationCallback.run();
         // Do not skip selection when chat is active: follow-mode must still move the VCS Log
         // selection without stealing focus (that is handled inside the callback itself).
-        com.intellij.vcs.log.impl.VcsProjectLog.showRevisionInMainLog(project, repoRoot, hash);
+        // The callback may queue its own EDT work (opening the tool window); this is queued behind it.
+        DetachedUi.showCommitInLog(project, repoRoot, hash);
     }
 
     private static boolean isCommitIndexed(
@@ -1341,22 +1342,6 @@ public final class PlatformApiCompat {
     public static void writeActionRunAndWait(@NotNull Runnable action) throws Exception {
         com.intellij.openapi.application.WriteAction.runAndWait(
             (com.intellij.util.ThrowableRunnable<Exception>) action::run);
-    }
-
-    /**
-     * Wraps the given action in a read action. This method is intended to be called from
-     * EDT event handlers (mouse listeners, action callbacks, {@code invokeLater} runnables)
-     * that need to access IntelliJ's document or PSI model.
-     *
-     * <p><b>Why extracted:</b> IntelliJ 2025.3+ asserts read access is held before performing
-     * internal model operations (e.g. {@code FileDocumentManagerBase.getDocument} triggered when
-     * closing scratch files during {@code FileEditorManager.openFile}). EDT event handlers
-     * (mouse listeners, action callbacks) must wrap such calls in a read action. We use
-     * {@code ApplicationManager.getApplication().runReadAction(Runnable)} rather than
-     * {@code WriteIntentReadAction} because the latter is marked {@code @ApiStatus.Experimental}.</p>
-     */
-    public static void edtReadAction(@NotNull Runnable action) {
-        com.intellij.openapi.application.ApplicationManager.getApplication().runReadAction(action);
     }
 
     /**

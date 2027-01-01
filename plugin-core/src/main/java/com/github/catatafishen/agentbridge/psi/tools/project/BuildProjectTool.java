@@ -1,6 +1,10 @@
 package com.github.catatafishen.agentbridge.psi.tools.project;
 
-import com.github.catatafishen.agentbridge.psi.PsiBridgeService;
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
+import com.github.catatafishen.agentbridge.psi.EdtUtil;
+import com.github.catatafishen.agentbridge.psi.ToolLayerSettings;
+import com.github.catatafishen.agentbridge.psi.ToolReadinessGate;
+import com.github.catatafishen.agentbridge.psi.java.ProjectBuildSupport;
 import com.github.catatafishen.agentbridge.ui.renderers.BuildResultRenderer;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.project.Project;
@@ -74,8 +78,7 @@ public final class BuildProjectTool extends ProjectTool {
 
     @Override
     public @NotNull String execute(@NotNull JsonObject args) throws Exception {
-        String externalBuildErr = com.github.catatafishen.agentbridge.psi.ToolReadinessGate
-            .checkNoBuildInProgress(project, id());
+        String externalBuildErr = ToolReadinessGate.checkNoBuildInProgress(project, id());
         if (externalBuildErr != null) return externalBuildErr;
 
         // Parse before taking the guard: a malformed argument (e.g. mode: null, files: [null]) must not
@@ -89,7 +92,7 @@ public final class BuildProjectTool extends ProjectTool {
 
         showBuildWindowIfFollowing();
 
-        return com.github.catatafishen.agentbridge.psi.java.ProjectBuildSupport.buildProject(
+        return ProjectBuildSupport.buildProject(
             project, request.moduleName(), request.rebuild(), request.files(), buildInProgress);
     }
 
@@ -97,17 +100,9 @@ public final class BuildProjectTool extends ProjectTool {
      * In follow mode, shows the Build tool window without stealing focus from the chat prompt.
      */
     private void showBuildWindowIfFollowing() {
-        if (!com.github.catatafishen.agentbridge.psi.ToolLayerSettings.getInstance(project).followsToolWindows()) {
+        if (!ToolLayerSettings.getInstance(project).followsToolWindows()) {
             return;
         }
-        com.github.catatafishen.agentbridge.psi.EdtUtil.invokeLater(() -> {
-            var tw = com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Build");
-            if (tw == null) return;
-            if (PsiBridgeService.isChatToolWindowActive(project)) {
-                tw.show();
-            } else {
-                tw.activate(null);
-            }
-        });
+        EdtUtil.invokeLater(() -> DetachedUi.followToolWindow(project, "Build"));
     }
 }

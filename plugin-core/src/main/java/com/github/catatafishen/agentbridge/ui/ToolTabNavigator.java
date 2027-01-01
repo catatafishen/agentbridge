@@ -1,5 +1,7 @@
 package com.github.catatafishen.agentbridge.ui;
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall;
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.ToolWindowFollowPolicy;
 import com.github.catatafishen.agentbridge.psi.tools.RunPanelExecutor;
 import com.github.catatafishen.agentbridge.services.AgentTabTracker;
@@ -66,12 +68,8 @@ public final class ToolTabNavigator {
         if (contentManager.getIndexOfContent(content) < 0) return;
 
         boolean focus = action == ToolWindowFollowPolicy.Action.ACTIVATE;
-        contentManager.setSelectedContent(content, focus);
-        if (focus) {
-            toolWindow.activate(null);
-        } else {
-            toolWindow.show();
-        }
+        DetachedCall.accept(project, contentManager::setSelectedContent, content, focus);
+        DetachedUi.showToolWindow(project, toolWindow, focus);
     }
 
     public static void reveal(

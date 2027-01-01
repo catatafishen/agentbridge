@@ -1,13 +1,16 @@
 package com.github.catatafishen.agentbridge.ui
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall
+import com.github.catatafishen.agentbridge.psi.DetachedUi
 import com.github.catatafishen.agentbridge.psi.PsiBridgeService
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.util.concurrency.AppExecutorUtil
@@ -58,23 +61,24 @@ class FileNavigator(private val project: Project) {
         ApplicationManager.getApplication().invokeLater {
             try {
                 val focus = !PsiBridgeService.isUserTypingInChat(project)
+                val opened = DetachedUi.openFileAtLine(project, vf, maxOf(0, parsed.startLine - 1), focus)
                 if (parsed.endLine != null && parsed.startLine > 0) {
-                    val editor = FileEditorManager.getInstance(project)
-                        .openTextEditor(OpenFileDescriptor(project, vf, maxOf(0, parsed.startLine - 1), 0), focus)
-                    if (editor != null) {
-                        val doc = editor.document
-                        val startOffset = doc.getLineStartOffset(maxOf(0, parsed.startLine - 1))
-                        val endLine = maxOf(parsed.startLine - 1, minOf(doc.lineCount - 1, parsed.endLine - 1))
-                        val endOffset = doc.getLineEndOffset(endLine)
-                        editor.selectionModel.setSelection(startOffset, endOffset)
-                    }
-                } else {
-                    OpenFileDescriptor(project, vf, maxOf(0, parsed.startLine - 1), 0).navigate(focus)
+                    DetachedCall.then(opened) { selectLines(vf, parsed.startLine, parsed.endLine) }
                 }
             } catch (e: Exception) {
                 log.warn("Failed to navigate to file $normalizedPath:${parsed.startLine}", e)
             }
         }
+    }
+
+    /** Selects [startLine] to [endLine] (one-based, inclusive) in the open text editor of [file]. */
+    private fun selectLines(file: VirtualFile, startLine: Int, endLine: Int) {
+        val editor = FileEditorManager.getInstance(project).getEditors(file)
+            .filterIsInstance<TextEditor>().firstOrNull()?.editor ?: return
+        val doc = editor.document
+        if (startLine > doc.lineCount) return
+        val lastLine = maxOf(startLine - 1, minOf(doc.lineCount - 1, endLine - 1))
+        editor.selectionModel.setSelection(doc.getLineStartOffset(startLine - 1), doc.getLineEndOffset(lastLine))
     }
 
     fun markdownToHtml(text: String): String =
@@ -161,7 +165,7 @@ class FileNavigator(private val project: Project) {
         val indexed = dm != null && dm.storage.containsCommit(commitId)
         if (indexed || attemptsLeft <= 0) {
             ApplicationManager.getApplication().invokeLater {
-                VcsProjectLog.showRevisionInMainLog(project, root, hash)
+                DetachedUi.showCommitInLog(project, root, hash)
             }
             return
         }

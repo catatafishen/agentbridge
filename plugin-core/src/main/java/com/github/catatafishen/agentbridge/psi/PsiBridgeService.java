@@ -1507,20 +1507,15 @@ public final class PsiBridgeService implements Disposable {
             try {
                 VirtualFile target = vf != null
                     ? vf : ToolUtils.resolveVirtualFile(project, path);
-                if (target != null) {
-                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project)
-                        .openFile(target, false);
-                    // Explicitly restart daemon analysis so it doesn't wait for its own
-                    // heuristic scheduling — avoids timeout in DaemonWaiter.await().
-                    com.intellij.psi.PsiFile psiFile =
-                        com.intellij.psi.PsiManager.getInstance(project).findFile(target);
-                    if (psiFile != null) {
-                        com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(project)
-                            .restart(psiFile, "Agent: file opened for highlight analysis");
-                    }
+                if (target == null) {
+                    opened.complete(null);
+                    return;
                 }
-            } finally {
-                opened.complete(null);
+                DetachedUi.openFile(project, target, false)
+                    .thenRun(() -> restartDaemonAfterOpening(target))
+                    .whenComplete((done, failure) -> completeWith(opened, failure));
+            } catch (RuntimeException e) {
+                opened.completeExceptionally(e);
             }
         });
         try {
@@ -1530,6 +1525,26 @@ public final class PsiBridgeService implements Disposable {
             LOG.info("openFileSilently interrupted for " + path);
         } catch (Exception e) {
             LOG.info("openFileSilently timed out or failed for " + path + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * Restarts daemon analysis explicitly, so it does not wait for its own heuristic scheduling. Avoids a timeout
+     * in {@code DaemonWaiter.await()}.
+     */
+    private void restartDaemonAfterOpening(@NotNull VirtualFile file) {
+        com.intellij.psi.PsiFile psiFile = com.intellij.psi.PsiManager.getInstance(project).findFile(file);
+        if (psiFile != null) {
+            com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(project)
+                .restart(psiFile, "Agent: file opened for highlight analysis");
+        }
+    }
+
+    private static void completeWith(@NotNull CompletableFuture<Void> future, @Nullable Throwable failure) {
+        if (failure == null) {
+            future.complete(null);
+        } else {
+            future.completeExceptionally(failure);
         }
     }
 

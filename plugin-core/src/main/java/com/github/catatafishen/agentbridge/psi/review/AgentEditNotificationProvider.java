@@ -1,8 +1,8 @@
 package com.github.catatafishen.agentbridge.psi.review;
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.settings.McpServerSettings;
 import com.intellij.diff.DiffContentFactory;
-import com.intellij.diff.DiffManager;
 import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
@@ -145,7 +145,7 @@ public final class AgentEditNotificationProvider implements EditorNotificationPr
             "Agent edits: " + file.getName(),
             left, right,
             "Before agent edits", "Current");
-        DiffManager.getInstance().showDiff(project, request);
+        DetachedUi.showDiff(project, request);
     }
 
     private static void navigateFromBanner(@NotNull Project project,

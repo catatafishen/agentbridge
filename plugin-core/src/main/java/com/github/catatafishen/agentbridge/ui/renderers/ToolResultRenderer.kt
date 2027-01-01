@@ -1,16 +1,14 @@
 package com.github.catatafishen.agentbridge.ui.renderers
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi
 import com.github.catatafishen.agentbridge.services.ToolRegistry
 import com.intellij.diff.DiffContentFactory
-import com.intellij.diff.DiffManager
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.icons.AllIcons
 import com.intellij.ide.scratch.ScratchFileService
 import com.intellij.ide.scratch.ScratchRootType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.colors.EditorColorsManager
-import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -266,7 +264,7 @@ object ToolRenderers {
             val basePath = project.basePath ?: continue
             val absPath = if (java.io.File(path).isAbsolute) path else "$basePath/$path"
             val vFile = LocalFileSystem.getInstance().findFileByPath(absPath) ?: continue
-            OpenFileDescriptor(project, vFile, maxOf(0, line - 1), 0).navigate(true)
+            DetachedUi.openFileAtLine(project, vFile, maxOf(0, line - 1), true)
             return
         }
     }
@@ -350,7 +348,7 @@ object ToolRenderers {
                             null
                         }
                     })
-                    if (file != null) FileEditorManager.getInstance(project).openFile(file, true)
+                    if (file != null) DetachedUi.openFile(project, file, true)
                 }
             }
         }
@@ -375,7 +373,7 @@ object ToolRenderers {
                     val left = DiffContentFactory.getInstance().create(leftContent)
                     val right = DiffContentFactory.getInstance().create(rightContent)
                     val request = SimpleDiffRequest(label, left, right, leftTitle, rightTitle)
-                    DiffManager.getInstance().showDiff(project, request)
+                    DetachedUi.showDiff(project, request)
                 }
             }
         }

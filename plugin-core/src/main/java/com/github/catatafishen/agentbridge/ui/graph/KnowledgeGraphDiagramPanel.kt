@@ -1,11 +1,11 @@
 package com.github.catatafishen.agentbridge.ui.graph
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi
 import com.github.catatafishen.agentbridge.ui.JcefCompat
 import com.github.catatafishen.agentbridge.psi.graph.CodeGraphStore
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -156,7 +156,7 @@ class KnowledgeGraphDiagramPanel(private val project: Project) : Disposable {
             val fullPath = "$base/$relativePath"
             val vf = LocalFileSystem.getInstance().findFileByPath(fullPath)
             if (vf != null) {
-                FileEditorManager.getInstance(project).openFile(vf, true)
+                DetachedUi.openFile(project, vf, true)
             } else {
                 LOG.debug("Could not navigate: file not found: $fullPath")
             }

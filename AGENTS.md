@@ -157,6 +157,11 @@ Do not skip this because the workaround is easy. Whether it is a real bug is for
 - API calls that differ across supported IDE versions go through `PlatformApiCompat`, with a Javadoc
   `<b>Why extracted:</b>` block. Check it for an existing wrapper before calling a JetBrains API directly, and never
   bypass it from business code.
+- **Do not keep the plugin loaded.** An update needs an IDE restart if anything still references the old classes.
+  - Open editors, diffs, tool windows and run tabs through `DetachedUi` or `DetachedCall`. The platform records where
+    such objects were created, and a plugin class on that call stack stays loaded until the tab is closed.
+  - Queue UI work with `UiTaskScope` instead of a plain `invokeLater`, so it is dropped once its component is disposed.
+  - Cancel scheduled tasks and remove entries from static maps on dispose. Do not look up services in `dispose()`.
 - Keep defensive null checks even when annotated `@NotNull`.
 - Code is Java 21; use Kotlin only where the IntelliJ API needs it.
 
