@@ -95,15 +95,70 @@ class GrepCommandSafetyTest {
         }
 
         @ParameterizedTest
-        @DisplayName("after a possible directory change, relative operands cannot be placed")
+        @DisplayName("after a directory change that cannot be followed, relative operands cannot be placed")
         @ValueSource(strings = {
-            "cd src && grep x *.java",
-            "cd src; grep x Main.java",
             "pushd src && grep x Main.java",
             "(cd src && grep x Main.java)",
+            "cd \"$DIR\" && grep x Main.java",
+            "ls; cd src; grep x Main.java",
         })
         void directoryChangeMakesRelativeOperandsUnknown(String command) {
             assertNull(GrepCommandSafety.analyze(command).getFirst().paths());
+        }
+
+        /**
+         * Regression coverage for issue #1420: a grep for a file in scratch space was rejected because any
+         * {@code cd} made every relative operand unknown.
+         */
+        @Test
+        @DisplayName("after a leading cd, a relative operand is placed in both directories it can name")
+        void leadingCdPlacesRelativeOperandsInBothDirectories() {
+            GrepCommandSafety.GrepInvocation found = GrepCommandSafety.analyze(
+                "cd .agent-work/dumps && jstack 1 > a.txt 2>&1; grep -c -i blobkeep a.txt").getFirst();
+
+            assertEquals(List.of("a.txt", ".agent-work/dumps/a.txt"), found.paths(),
+                "the cd can fail, and the grep after ';' then runs in the starting directory");
+        }
+
+        @Test
+        @DisplayName("after a leading cd, a relative glob expands under both directories")
+        void leadingCdPlacesRelativeGlobsInBothDirectories() {
+            GrepCommandSafety.GrepInvocation found =
+                GrepCommandSafety.analyze("cd src && grep x *.java").getFirst();
+
+            assertEquals(List.of(), found.paths());
+            assertEquals(List.of(".", "src"), found.globRoots());
+        }
+
+        @ParameterizedTest
+        @DisplayName("an operand the shell rewrites counts as its directory, not as the file it spells out")
+        @ValueSource(strings = {
+            "f=src/A.java; grep x $f",
+            "f=src/A.java; grep x \"$f\"",
+            "grep x {src,lib}/A.java",
+            "(echo ok; grep -r x src)",
+            "grep -r x src&",
+        })
+        void rewrittenOperandIsNotAFile(String command) {
+            GrepCommandSafety.GrepInvocation found = GrepCommandSafety.analyze(command).getFirst();
+
+            assertEquals(List.of(), found.paths());
+            assertEquals(List.of("."), found.globRoots());
+        }
+
+        @Test
+        @DisplayName("a variable file name in a literal directory expands below that directory")
+        void variableFileNameKeepsItsLiteralDirectory() {
+            assertEquals(List.of("/tmp/ci"),
+                GrepCommandSafety.analyze("grep x /tmp/ci/$run.log").getFirst().globRoots());
+        }
+
+        @Test
+        @DisplayName("a glob that climbs out of its directory cannot be placed")
+        void climbingGlobHasNoRoot() {
+            assertNull(GrepCommandSafety.globRoot("logs/*/../../src/A.java"));
+            assertEquals("../logs", GrepCommandSafety.globRoot("../logs/*.log"),
+                "a .. before the glob is part of the literal directory");
         }
 
         @ParameterizedTest
@@ -119,7 +174,7 @@ class GrepCommandSafetyTest {
             List<GrepCommandSafety.GrepInvocation> found =
                 GrepCommandSafety.analyze("cd src && n=$(grep -c x Main.java)");
 
-            assertNull(found.getLast().paths());
+            assertEquals(List.of("Main.java", "src/Main.java"), found.getLast().paths());
         }
 
         @Test
@@ -139,13 +194,6 @@ class GrepCommandSafetyTest {
 
             assertEquals(List.of("/var/log/a.log"), found.paths());
             assertEquals(List.of("/var/log"), found.globRoots());
-        }
-
-        @ParameterizedTest
-        @DisplayName("words that merely contain cd are not directory changes")
-        @ValueSource(strings = {"grep abcd file.log", "grep x cdrom.log", "abcd && grep x a.log", "grep x src/cd/a.log"})
-        void cdInsideWordsIsNotADirectoryChange(String command) {
-            assertFalse(GrepCommandSafety.changesDirectory(command));
         }
 
         @Test
@@ -196,6 +244,34 @@ class GrepCommandSafetyTest {
         })
         void plainCommandsAreNotFlagged(String command) {
             assertFalse(GrepCommandSafety.hidesCommands(command), command);
+        }
+
+        /**
+         * Regression coverage for issue #1424: the end anchor and closing quote of a single-quoted regex were
+         * read as the start of an ANSI-C string, so a grep that only filtered piped output was rejected.
+         */
+        @Test
+        @DisplayName("a single-quoted regex ending in $ keeps the pipe filter")
+        void endAnchorBeforeClosingQuoteIsNotFlagged() {
+            String command = "echo a:9648 | grep -E ':9648$'; touch .agent-work/x.txt";
+
+            assertFalse(GrepCommandSafety.hidesCommands(command));
+            List<GrepCommandSafety.GrepInvocation> found = GrepCommandSafety.analyze(command);
+            assertEquals(1, found.size());
+            assertTrue(found.getFirst().isPipeFilter());
+        }
+
+        @ParameterizedTest
+        @DisplayName("single quotes do not hide a command that still runs")
+        @ValueSource(strings = {
+            "echo 'a$' `grep x src/A.java`",
+            "echo \"it's `grep x src/A.java` isn't\"",
+            "watch 'ls; eval grep x src/A.java'",
+            "sh -c 'grep x src/A.java'",
+            "echo \\'; cat <(grep x src/A.java); echo \\'",
+        })
+        void singleQuotesDoNotHideRunningCommands(String command) {
+            assertTrue(GrepCommandSafety.hidesCommands(command), command);
         }
     }
 

@@ -3,6 +3,7 @@ package com.github.catatafishen.agentbridge.psi;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectFileIndex;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
@@ -1068,14 +1069,14 @@ public final class ToolUtils {
         if (invocation.isPipeFilter()) return true;
 
         java.util.List<String> paths = invocation.paths();
-        // null = an operand that cannot be placed: a relative one after the command may have changed
-        // directory, or a ~user glob. Relative operands otherwise resolve against the project base path,
+        // null = an operand that cannot be placed: a relative one after a directory change that cannot be
+        // followed, or a ~user glob. Relative operands otherwise resolve against the project base path,
         // where run_command starts the shell. No operand at all and nothing piped in searches the working
         // directory (rg) or the terminal (grep). Neither can be proven safe.
         if (paths == null || (paths.isEmpty() && invocation.globRoots().isEmpty())) return false;
 
         for (String pathStr : paths) {
-            if (!isPathOutsideSourceRoots(pathStr, base, index)) return false;
+            if (!isPathOutsideSourceRoots(pathStr, base, index, sourceRoots)) return false;
         }
         for (String globRoot : invocation.globRoots()) {
             if (!isGlobRootClearOfSourceRoots(globRoot, base, sourceRoots)) return false;
@@ -1102,15 +1103,17 @@ public final class ToolUtils {
     private static boolean isPathOutsideSourceRoots(
         @NotNull String pathStr,
         @Nullable java.nio.file.Path base,
-        @NotNull com.intellij.openapi.roots.ProjectFileIndex index
+        @NotNull com.intellij.openapi.roots.ProjectFileIndex index,
+        @NotNull java.util.List<java.nio.file.Path> sourceRoots
     ) {
         java.nio.file.Path resolved = resolveCommandPath(pathStr, base);
         if (resolved == null) return false;
 
         VirtualFile vf = LocalFileSystem.getInstance().findFileByNioFile(resolved);
         if (vf == null) {
-            // File doesn't exist (yet?). Allow only when clearly outside the project root.
-            return base == null || !resolved.startsWith(base);
+            // Not there yet, or not known to the VFS: the command itself may write the file before grep reads
+            // it. Its path alone then tells whether it lies in a source root.
+            return GrepCommandSafety.isClearOf(resolved, sourceRoots);
         }
         return PlatformApiCompat.readActionCompute(() ->
             !index.isInSource(vf) || index.isInGeneratedSources(vf));
@@ -1119,9 +1122,12 @@ public final class ToolUtils {
     @Nullable
     private static java.nio.file.Path resolveCommandPath(@NotNull String pathStr, @Nullable java.nio.file.Path base) {
         try {
-            String expanded = pathStr.startsWith("~")
-                ? SystemProperties.getUserHome() + pathStr.substring(1)
-                : pathStr;
+            // Except on Windows, where it separates directories, a backslash only escapes the next character:
+            // the shell reads src\/A.java as src/A.java.
+            String unescaped = SystemInfo.isWindows ? pathStr : pathStr.replace("\\", "");
+            String expanded = unescaped.startsWith("~")
+                ? SystemProperties.getUserHome() + unescaped.substring(1)
+                : unescaped;
             java.nio.file.Path p = java.nio.file.Path.of(expanded);
             java.nio.file.Path candidate = p.isAbsolute() || base == null ? p : base.resolve(p);
             return candidate.normalize();
@@ -1261,10 +1267,11 @@ public final class ToolUtils {
                 + "stale disk files). Use search_text or search_symbols to search live editor buffers. "
                 + "Note: grep IS allowed when it filters piped output (e.g. `gh pr checks 1 | grep -i build`) "
                 + "or targets paths outside the source roots (log files, downloaded CI artifacts, build/ "
-                + "output) — pipe into it, or pass an explicit file/dir argument, to use it. A glob operand "
-                + "is accepted only with an absolute directory outside the source roots "
-                + "(e.g. `/var/log/app.*.log`); a relative glob expands against the shell's working "
-                + "directory, which cannot be checked.";
+                + "output) — pipe into it, or pass an explicit file/dir argument, to use it. A glob or "
+                + "variable operand needs a literal directory outside the source roots in front of it "
+                + "(e.g. `build/reports/*.xml`). Relative operands are checked from the project root, and "
+                + "also from <dir> when the command starts with `cd <dir> &&`; after any other directory "
+                + "change, pass absolute paths.";
             case "find" -> "Error: find commands are not allowed via " + toolName + ". "
                 + "Use list_project_files to find files instead.";
             case "compile" -> "Error: Gradle compile tasks are not allowed via " + toolName + ". "
