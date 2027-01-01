@@ -107,7 +107,9 @@ class RunConfigurationServiceStaticMethodsTest {
                 // "test" alone doesn't match general abuse patterns, only gradle-specific check
                 Arguments.of("test --info", "application"),
                 // null configType means we only run general abuse detection (test alone won't match)
-                Arguments.of("test --info", null)
+                Arguments.of("test --info", null),
+                Arguments.of("grep -r TODO src", "application"),
+                Arguments.of("sed -i 's/foo/bar/g' file.txt", "application")
             );
         }
 
@@ -122,8 +124,7 @@ class RunConfigurationServiceStaticMethodsTest {
         Stream<Arguments> blockedCommands() {
             return Stream.of(
                 Arguments.of("git push origin main", "application", "Error:"),
-                Arguments.of("test --info", "gradle", "run_tests"),
-                Arguments.of("sed -i 's/foo/bar/g' file.txt", "application", "edit_text")
+                Arguments.of("test --info", "gradle", "run_tests")
             );
         }
 

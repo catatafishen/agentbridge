@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -400,26 +401,6 @@ class ToolUtilsTest {
         }
 
         @Test
-        void catMessageStartsWithError() {
-            assertTrue(ToolUtils.getCommandAbuseMessage("cat").startsWith("Error:"));
-        }
-
-        @Test
-        void sedMessageStartsWithError() {
-            assertTrue(ToolUtils.getCommandAbuseMessage("sed").startsWith("Error:"));
-        }
-
-        @Test
-        void grepMessageStartsWithError() {
-            assertTrue(ToolUtils.getCommandAbuseMessage("grep").startsWith("Error:"));
-        }
-
-        @Test
-        void findMessageStartsWithError() {
-            assertTrue(ToolUtils.getCommandAbuseMessage("find").startsWith("Error:"));
-        }
-
-        @Test
         void compileMessageStartsWithError() {
             assertTrue(ToolUtils.getCommandAbuseMessage("compile").startsWith("Error:"));
         }
@@ -430,28 +411,13 @@ class ToolUtilsTest {
         }
 
         @Test
-        void unknownTypeReturnsDefaultError() {
-            assertTrue(ToolUtils.getCommandAbuseMessage("unknown").startsWith("Error:"));
+        void unknownTypeIsRejected() {
+            assertThrows(IllegalArgumentException.class, () -> ToolUtils.getCommandAbuseMessage("unknown"));
         }
 
         @Test
         void gitMessageMentionsGitTools() {
             assertTrue(ToolUtils.getCommandAbuseMessage("git").contains("git_status"));
-        }
-
-        @Test
-        void catMessageMentionsReadFile() {
-            assertTrue(ToolUtils.getCommandAbuseMessage("cat").contains("read"));
-        }
-
-        @Test
-        void sedMessageMentionsEditText() {
-            assertTrue(ToolUtils.getCommandAbuseMessage("sed").contains("edit_text"));
-        }
-
-        @Test
-        void grepMessageMentionsSearchText() {
-            assertTrue(ToolUtils.getCommandAbuseMessage("grep").contains("search_text"));
         }
     }
 

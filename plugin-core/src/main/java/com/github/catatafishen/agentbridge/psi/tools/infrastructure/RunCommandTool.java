@@ -57,8 +57,8 @@ public final class RunCommandTool extends InfrastructureTool {
     @Override
     public @NotNull String description() {
         return "Run a shell command with paginated output. Prefer this over the built-in bash tool. " +
-            "Search project source and test files with search_text or search_symbols, not grep or rg; " +
-            "those commands are only allowed for piped output or explicit targets outside source roots. " +
+            "To search project source and test files, prefer search_text or search_symbols: they also see unsaved " +
+            "editor changes, which grep and rg miss. " +
             "Returns stdout/stderr with exit code, and a closing run_id line that identifies the command's Run tab. " +
             "Use offset parameter to paginate large output. " +
             "Default timeout: " + DEFAULT_TIMEOUT_SECONDS + "s, capped at "
@@ -92,7 +92,7 @@ public final class RunCommandTool extends InfrastructureTool {
     public @NotNull JsonObject inputSchema() {
         String configuredShell = project != null ? ShellEnvironment.getShellPath(project) : "IDE-configured shell";
         return schema(
-            Param.required(PARAM_COMMAND, TYPE_STRING, "Shell command to execute (e.g., 'gradle build', 'cat file.txt'). Use search_text or search_symbols instead of grep/rg for project source and test files; grep/rg is allowed only for piped output or explicit non-source-root targets."),
+            Param.required(PARAM_COMMAND, TYPE_STRING, "Shell command to execute (e.g., 'gradle build', 'cat file.txt')."),
             Param.optional(PARAM_SHELL, TYPE_STRING,
                 "Shell executable to use (default: '" + configuredShell + "', the IDE-configured terminal shell). "
                     + "Override with any shell path available on this system, e.g. '/usr/bin/zsh' or 'pwsh'."),
@@ -115,13 +115,6 @@ public final class RunCommandTool extends InfrastructureTool {
     @SuppressWarnings("java:S112") // generic exceptions are caught at the JSON-RPC dispatch level
     public @NotNull String execute(@NotNull JsonObject args) throws Exception {
         String command = args.get(PARAM_COMMAND).getAsString();
-        String abuseType = ToolUtils.detectCommandAbuseType(command);
-        if ("grep".equals(abuseType) && ToolUtils.grepTargetsOnlyOutsideSourceRoots(project, command)) {
-            abuseType = null;
-        }
-        if ("grep".equals(abuseType)) {
-            return ToolUtils.getCommandAbuseMessage("grep");
-        }
 
         // Most commands, including concurrent read-only queries, do not depend on editor buffers.
         // Avoid serializing every call behind a synchronous EDT document save; callers that need

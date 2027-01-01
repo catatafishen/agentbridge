@@ -6,7 +6,6 @@ import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
-import com.intellij.util.SystemProperties;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -51,7 +50,7 @@ public final class ToolUtils {
     // Precompiled patterns for abuse detection — using find() avoids leading/trailing .*
     // which Sonar flags for ReDoS (S5852). All patterns are anchored or use word boundaries.
     // Patterns that previously used .* between two literals are replaced with indexOf() chains
-    // in helper methods (see isFindCommand, isGradlewTestCommand, isPythonPytestCommand).
+    // in helper methods (see isGradlewTestCommand, isPythonPytestCommand).
     private static final java.util.regex.Pattern GRADLE_WORD_PATTERN =
         java.util.regex.Pattern.compile("\\bgradle\\s");
     private static final java.util.regex.Pattern COMPILE_TASK_PATTERN =
@@ -70,24 +69,11 @@ public final class ToolUtils {
         java.util.regex.Pattern.compile("mvn\\s+(verify|package|install|deploy)(\\s|$)");
 
     /**
-     * Matches a heredoc body: the text between the opening {@code <<[-]['"]?DELIM['"]?\n}
-     * and the closing {@code \nDELIM} line. Used by {@link #stripHeredocBodies(String)}.
-     * {@code DOTALL} is required so {@code .*?} crosses newlines.
-     * Backreference {@code \1} ties the closing delimiter to the opening one.
-     */
-    private static final java.util.regex.Pattern HEREDOC_BODY_PATTERN =
-        java.util.regex.Pattern.compile(
-            "<<-?[\"']?([A-Za-z_][A-Za-z0-9_]*)[\"']?\\n.*?\\n\\1(?=\\n|$)",
-            java.util.regex.Pattern.DOTALL
-        );
-
-    /**
      * A flag that carries prose ({@code --body}, {@code --title}, {@code --notes},
-     * {@code --message}) followed by {@code =} or whitespace. Used by
-     * {@link #stripQuotedProseArguments(String)}, which only tries it outside quotes.
+     * {@code --message}) with a quoted value: text handed to the program, not a command it runs.
      */
-    private static final java.util.regex.Pattern PROSE_FLAG_PATTERN =
-        java.util.regex.Pattern.compile("--(?:body|title|notes|message)(?:=|\\s+)");
+    private static final java.util.regex.Pattern QUOTED_PROSE_PATTERN =
+        java.util.regex.Pattern.compile("(--(?:body|title|notes|message)[=\\s])(?:'[^']*'|\"[^\"]*\")");
 
     /**
      * Maximum levels to walk up the PSI parent chain when searching for a named ancestor.
@@ -877,275 +863,28 @@ public final class ToolUtils {
     }
 
     /**
-     * Detect if a shell command is an abuse pattern that should use a dedicated IntelliJ tool.
-     * Used by RunCommandTool (test-redirect and grep-with-source-root-exemption) and
-     * RunConfigurationService (program-args abuse check).
-     * Hard-blocks for git, cat, sed, find, and compile are primarily enforced by the PERMISSION
-     * hooks in {@code .agentbridge/hooks/run_command.json}.
+     * Detects program arguments of a run configuration that do what a dedicated IntelliJ tool should do.
+     * Commands given to {@code run_command} and {@code run_in_terminal} are not checked here: the
+     * permission hooks in {@code .agentbridge/hooks/} decide on those, so users can change the policy.
      *
-     * @param command the shell command string (will be lowercased and trimmed)
-     * @return the abuse type ("git", "cat", "sed", "grep", "find", "test", "compile") or null if allowed
+     * @param command the program arguments (will be lowercased and trimmed)
+     * @return the abuse type ("git", "compile", "test") or null if allowed
      */
     public static String detectCommandAbuseType(String command) {
-        // Strip heredoc bodies and quoted --body/--title/--notes/--message values before
-        // classification — they
-        // contain arbitrary user-supplied text (e.g. a PR description mentioning "./gradlew test")
-        // that should not influence routing.
-        String cmd = stripQuotedProseArguments(stripHeredocBodies(command)).toLowerCase().trim();
+        // A quoted --body/--title/--notes/--message value is arbitrary text (e.g. one mentioning
+        // "./gradlew test") that should not influence the classification.
+        String cmd = QUOTED_PROSE_PATTERN.matcher(command).replaceAll("$1''").toLowerCase().trim();
 
         // Block git — causes IntelliJ editor buffer desync
-        if (isGitCommand(cmd)) {
-            return "git";
-        }
-
-        // Block cat/head/tail/less/more — should use intellij_read_file for live buffer access
-        if (isFileViewerCommand(cmd)) {
-            return "cat";
-        }
-
-        // Block sed — should use edit_text for proper undo/redo and live buffer access
-        if (cmd.startsWith("sed ") || cmd.contains("| sed") ||
-            cmd.contains("&& sed") || cmd.contains("; sed")) {
-            return "sed";
-        }
-
-        // Block grep/rg — should use search_text or search_symbols for live buffer search
-        if (cmd.startsWith("grep ") || cmd.startsWith("rg ") ||
-            cmd.contains("| grep") || cmd.contains("&& grep") || cmd.contains("; grep") ||
-            cmd.contains("| rg ") || cmd.contains("&& rg ") || cmd.contains("; rg ")) {
-            return "grep";
-        }
-
-        // Block find — should use list_project_files
-        if (isFindCommand(cmd) ||
-            cmd.startsWith("find .") || cmd.startsWith("find /")) {
-            return "find";
-        }
+        if (isGitCommand(cmd)) return "git";
 
         // Block direct Gradle compile tasks — should use build_project (IntelliJ incremental compiler)
         if (isGradleCompileCommand(cmd)) return "compile";
 
-        // Block build/check tasks that implicitly run tests — should use build_project or run_tests
-        if (isBuildCommand(cmd)) return "test";
-
-        // Block test commands — should use run_tests
-        if (isTestCommand(cmd)) return "test";
+        // Block test commands, and build/check tasks that implicitly run tests — should use run_tests
+        if (isBuildCommand(cmd) || isTestCommand(cmd)) return "test";
 
         return null;
-    }
-
-    /**
-     * Strips heredoc body text from {@code command}, leaving the opening {@code <<DELIM} and
-     * closing {@code DELIM} markers in place. The body is arbitrary user-supplied content
-     * (e.g. a PR description) and must not influence abuse-type classification.
-     *
-     * <p>Example: {@code gh pr create --body <<'EOF'\nRun ./gradlew test first\nEOF} becomes
-     * {@code gh pr create --body <<EOF\nEOF} after stripping.
-     */
-    static String stripHeredocBodies(String command) {
-        return HEREDOC_BODY_PATTERN.matcher(command).replaceAll(mr ->
-            "<<" + java.util.regex.Matcher.quoteReplacement(mr.group(1))
-                + "\n" + java.util.regex.Matcher.quoteReplacement(mr.group(1))
-        );
-    }
-
-    /**
-     * Empties the quoted value of each prose flag ({@code --body}, {@code --title},
-     * {@code --notes}, {@code --message}), keeping the flag itself. Like a heredoc body, the value
-     * is text handed to the program, not a command the shell runs.
-     *
-     * <p>Example: {@code gh pr create --body "filter it with | grep"} becomes
-     * {@code gh pr create --body ''}. A double-quoted value that the shell expands
-     * ({@code --body "$(cat notes.md)"}) is left as it is, and so is a flag that sits inside
-     * quotes ({@code echo "--body 'x"; grep -r foo src}), where it is text, not a flag. Nothing
-     * is stripped from a command that may run its arguments as code ({@code eval},
-     * {@code bash -c}) or quotes in ways this scan does not follow
-     * ({@link GrepCommandSafety#hidesCommands(String)}).
-     */
-    static String stripQuotedProseArguments(String command) {
-        if (GrepCommandSafety.hidesCommands(command)) return command;
-        StringBuilder out = new StringBuilder(command.length());
-        java.util.regex.Matcher flag = PROSE_FLAG_PATTERN.matcher(command);
-        char quote = 0;
-        int i = 0;
-        while (i < command.length()) {
-            char c = command.charAt(i);
-            int next = quote == 0 && c == '-' ? stripProseFlagAt(command, i, flag, out) : -1;
-            if (next > 0) {
-                i = next;
-                continue;
-            }
-            if (c == '\\' && quote != '\'' && i + 1 < command.length()) {
-                out.append(c).append(command.charAt(i + 1));
-                i += 2;
-                continue;
-            }
-            if (quote == 0 && (c == '\'' || c == '"')) quote = c;
-            else if (c == quote) quote = 0;
-            out.append(c);
-            i++;
-        }
-        return out.toString();
-    }
-
-    /**
-     * When a prose flag with a quoted value starts at {@code i}, appends the flag and an empty
-     * value to {@code out} and returns the index past the value; otherwise returns {@code -1}.
-     */
-    private static int stripProseFlagAt(
-        String command, int i, java.util.regex.Matcher flag, StringBuilder out
-    ) {
-        boolean wordStart = i == 0 || Character.isWhitespace(command.charAt(i - 1));
-        if (!wordStart || !flag.region(i, command.length()).lookingAt()) return -1;
-        int valueEnd = quotedProseValueEnd(command, flag.end());
-        if (valueEnd < 0) return -1;
-        out.append(command, i, flag.end()).append("''");
-        return valueEnd;
-    }
-
-    /**
-     * Returns the index just past the quoted value starting at {@code start}, or {@code -1} when
-     * there is no quoted value there, it is unterminated, or it is double-quoted and holds
-     * {@code $} or a backtick (the shell expands those, so they may run a command) or a
-     * backslash (it may escape the closing quote, so the value's end is unknown).
-     */
-    private static int quotedProseValueEnd(String command, int start) {
-        if (start >= command.length()) return -1;
-        char open = command.charAt(start);
-        if (open != '\'' && open != '"') return -1;
-        int close = command.indexOf(open, start + 1);
-        if (close < 0) return -1;
-        if (open == '"') {
-            for (int j = start + 1; j < close; j++) {
-                char c = command.charAt(j);
-                if (c == '$' || c == '`' || c == '\\') return -1;
-            }
-        }
-        return close + 1;
-    }
-
-    /**
-     * Returns {@code true} when every {@code grep}/{@code rg} invocation in {@code command} is
-     * safe to run on disk — either because it only filters piped stdout, or because all of its
-     * file operands sit outside the project's source roots (log files, {@code /tmp} scratch
-     * output, {@code build/} artifacts). Those files are never mirrored in an editor buffer, so
-     * there is nothing stale to read.
-     *
-     * <p>Returns {@code false} when the command invokes no grep at all, so callers can keep
-     * treating "not a grep command" as "no exemption".
-     *
-     * @see GrepCommandSafety for how each invocation is parsed out of the command
-     */
-    public static boolean grepTargetsOnlyOutsideSourceRoots(@Nullable Project project, @NotNull String command) {
-        if (project == null) return false;
-
-        if (GrepCommandSafety.hidesCommands(command)) return false;
-        java.util.List<GrepCommandSafety.GrepInvocation> invocations = GrepCommandSafety.analyze(command);
-        if (invocations.isEmpty()) return false;
-
-        String basePath = project.getBasePath();
-        java.nio.file.Path base = basePath != null ? java.nio.file.Path.of(basePath) : null;
-        com.intellij.openapi.roots.ProjectFileIndex index =
-            com.intellij.openapi.roots.ProjectFileIndex.getInstance(project);
-        java.util.List<java.nio.file.Path> sourceRoots = PlatformApiCompat.readActionCompute(() ->
-            java.util.Arrays.stream(com.intellij.openapi.roots.ProjectRootManager.getInstance(project)
-                    .getContentSourceRoots())
-                .map(VirtualFile::toNioPath)
-                .toList());
-
-        for (GrepCommandSafety.GrepInvocation invocation : invocations) {
-            if (!isInvocationSafe(invocation, base, index, sourceRoots)) return false;
-        }
-        return true;
-    }
-
-    private static boolean isInvocationSafe(
-        @NotNull GrepCommandSafety.GrepInvocation invocation,
-        @Nullable java.nio.file.Path base,
-        @NotNull com.intellij.openapi.roots.ProjectFileIndex index,
-        @NotNull java.util.List<java.nio.file.Path> sourceRoots
-    ) {
-        if (invocation.isPipeFilter()) return true;
-
-        java.util.List<String> paths = invocation.paths();
-        // null = an operand that cannot be placed: a relative one after the command may have changed
-        // directory, or a ~user glob. Relative operands otherwise resolve against the project base path,
-        // where run_command starts the shell. No operand at all and nothing piped in searches the working
-        // directory (rg) or the terminal (grep). Neither can be proven safe.
-        if (paths == null || (paths.isEmpty() && invocation.globRoots().isEmpty())) return false;
-
-        for (String pathStr : paths) {
-            if (!isPathOutsideSourceRoots(pathStr, base, index)) return false;
-        }
-        for (String globRoot : invocation.globRoots()) {
-            if (!isGlobRootClearOfSourceRoots(globRoot, base, sourceRoots)) return false;
-        }
-        return true;
-    }
-
-    /**
-     * A glob can match anything below its literal directory, so that directory must neither contain a source root
-     * nor lie inside one. {@code /var/log/idea.*.log} and {@code build/test-results/*.xml} pass; {@code ~/*} does
-     * not when the project lives under the home directory, nor does {@code *.java}, whose directory is the
-     * project base.
-     */
-    private static boolean isGlobRootClearOfSourceRoots(
-        @NotNull String globRoot,
-        @Nullable java.nio.file.Path base,
-        @NotNull java.util.List<java.nio.file.Path> sourceRoots
-    ) {
-        java.nio.file.Path dir = resolveCommandPath(globRoot, base);
-        if (dir == null) return false;
-        return GrepCommandSafety.isClearOf(dir, sourceRoots);
-    }
-
-    private static boolean isPathOutsideSourceRoots(
-        @NotNull String pathStr,
-        @Nullable java.nio.file.Path base,
-        @NotNull com.intellij.openapi.roots.ProjectFileIndex index
-    ) {
-        java.nio.file.Path resolved = resolveCommandPath(pathStr, base);
-        if (resolved == null) return false;
-
-        VirtualFile vf = LocalFileSystem.getInstance().findFileByNioFile(resolved);
-        if (vf == null) {
-            // File doesn't exist (yet?). Allow only when clearly outside the project root.
-            return base == null || !resolved.startsWith(base);
-        }
-        return PlatformApiCompat.readActionCompute(() ->
-            !index.isInSource(vf) || index.isInGeneratedSources(vf));
-    }
-
-    @Nullable
-    private static java.nio.file.Path resolveCommandPath(@NotNull String pathStr, @Nullable java.nio.file.Path base) {
-        try {
-            String expanded = pathStr.startsWith("~")
-                ? SystemProperties.getUserHome() + pathStr.substring(1)
-                : pathStr;
-            java.nio.file.Path p = java.nio.file.Path.of(expanded);
-            java.nio.file.Path candidate = p.isAbsolute() || base == null ? p : base.resolve(p);
-            return candidate.normalize();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /**
-     * Returns the explicit non-glob path operands of the first {@code grep}/{@code rg} invocation in
-     * {@code command}, or an empty list when there are none, when an operand contains a relative
-     * glob, or when the command does not invoke grep.
-     */
-    static java.util.List<String> extractGrepPaths(@NotNull String command) {
-        return GrepCommandSafety.firstInvocationPaths(command);
-    }
-
-    /**
-     * Tokenize a shell command string respecting single and double quotes.
-     * Backslash escapes inside quotes are NOT handled — adequate for the simple paths we care about.
-     */
-    @NotNull
-    static java.util.List<String> tokenizeShellCommand(@NotNull String command) {
-        return GrepCommandSafety.tokenize(command);
     }
 
     private static boolean isGradleCompileCommand(String cmd) {
@@ -1170,15 +909,6 @@ public final class ToolUtils {
         return GRADLE_BUILD_PATTERN.matcher(cmd).find() ||
             GRADLEW_BUILD_PATTERN.matcher(cmd).find() ||
             MVN_LIFECYCLE_PATTERN.matcher(cmd).find();
-    }
-
-    /**
-     * Checks if a command is a {@code find} command with {@code -name} or {@code -type} flags.
-     * Uses indexOf chains instead of regex to avoid Sonar S5852 (ReDoS) hotspots.
-     */
-    private static boolean isFindCommand(String cmd) {
-        if (!cmd.startsWith("find ")) return false;
-        return cmd.contains("-name") || cmd.contains("-type");
     }
 
     /**
@@ -1219,16 +949,6 @@ public final class ToolUtils {
     }
 
     /**
-     * Detects cat/head/tail/less/more commands (including piped variants).
-     * Uses startsWith/contains instead of regex for Sonar S5852 compliance.
-     */
-    private static boolean isFileViewerCommand(String cmd) {
-        return cmd.startsWith("cat ") || cmd.startsWith("head ") || cmd.startsWith("tail ") ||
-            cmd.startsWith("less ") || cmd.startsWith("more ") ||
-            cmd.contains("| cat ") || cmd.contains("&& cat ") || cmd.contains("; cat ");
-    }
-
-    /**
      * Checks if a command starts with a bare test runner name (jest, vitest, mocha, etc.).
      * Uses startsWith instead of regex for Sonar S5852 compliance.
      */
@@ -1241,45 +961,19 @@ public final class ToolUtils {
     }
 
     /**
-     * Map abuse type to a human-readable error message for MCP tool responses.
-     *
-     * @param abuseType the detected abuse category
-     * @param toolName  the tool that detected the abuse (e.g. "run_command", "run_in_terminal")
-     */
-    public static String getCommandAbuseMessage(String abuseType, String toolName) {
-        return switch (abuseType) {
-            case "git" -> "Error: git commands are not allowed via " + toolName + " (causes IntelliJ buffer desync). "
-                + "Use the dedicated git tools instead: git_status, git_diff, git_log, git_commit, "
-                + "git_stage, git_unstage, git_branch, git_stash, git_show, git_blame, git_push, git_remote, "
-                + "git_fetch, git_pull, git_merge, git_rebase, git_cherry_pick, git_tag, git_reset.";
-            case "cat" ->
-                "Error: cat/head/tail/less/more are not allowed via " + toolName + " (reads stale disk files). "
-                    + "Use intellij_read_file to read live editor buffers instead.";
-            case "sed" -> "Error: sed is not allowed via " + toolName + " (bypasses IntelliJ editor buffers). "
-                + "Use edit_text with old_str/new_str for file editing instead.";
-            case "grep" -> "Error: grep/rg on project source files is not allowed via " + toolName + " (searches "
-                + "stale disk files). Use search_text or search_symbols to search live editor buffers. "
-                + "Note: grep IS allowed when it filters piped output (e.g. `gh pr checks 1 | grep -i build`) "
-                + "or targets paths outside the source roots (log files, downloaded CI artifacts, build/ "
-                + "output) — pipe into it, or pass an explicit file/dir argument, to use it. A glob operand "
-                + "is accepted only with an absolute directory outside the source roots "
-                + "(e.g. `/var/log/app.*.log`); a relative glob expands against the shell's working "
-                + "directory, which cannot be checked.";
-            case "find" -> "Error: find commands are not allowed via " + toolName + ". "
-                + "Use list_project_files to find files instead.";
-            case "compile" -> "Error: Gradle compile tasks are not allowed via " + toolName + ". "
-                + "Use build_project to compile via IntelliJ's incremental compiler instead.";
-            case "test" -> "Error: test commands are not allowed via " + toolName + " (including build/check/verify " +
-                "which implicitly run tests). Use run_tests to run tests with proper IntelliJ integration instead.";
-            default -> "Error: this command is not allowed via " + toolName + ". Use dedicated IntelliJ tools instead.";
-        };
-    }
-
-    /**
-     * Map abuse type to a human-readable error message for MCP tool responses.
-     * Uses "run_command" as the default tool name for backward compatibility.
+     * Maps an abuse type from {@link #detectCommandAbuseType} to the error message for the MCP tool response.
      */
     public static String getCommandAbuseMessage(String abuseType) {
-        return getCommandAbuseMessage(abuseType, "run_command");
+        return switch (abuseType) {
+            case "git" -> "Error: git commands are not allowed in a run configuration (causes IntelliJ buffer "
+                + "desync). Use the dedicated git tools instead: git_status, git_diff, git_log, git_commit, "
+                + "git_stage, git_unstage, git_branch, git_stash, git_show, git_blame, git_push, git_remote, "
+                + "git_fetch, git_pull, git_merge, git_rebase, git_cherry_pick, git_tag, git_reset.";
+            case "compile" -> "Error: Gradle compile tasks are not allowed in a run configuration. "
+                + "Use build_project to compile via IntelliJ's incremental compiler instead.";
+            case "test" -> "Error: test commands are not allowed in a run configuration (including build/check/verify "
+                + "which implicitly run tests). Use run_tests to run tests with proper IntelliJ integration instead.";
+            default -> throw new IllegalArgumentException("Unknown abuse type: " + abuseType);
+        };
     }
 }

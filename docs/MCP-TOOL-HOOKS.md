@@ -119,13 +119,14 @@ Each file is named after the MCP tool it applies to: `<tool-id>.json`.
 
 ### Entry Fields
 
-| Field          | Type    | Default                      | Description                            |
-|----------------|---------|------------------------------|----------------------------------------|
-| `script`       | string  | *required*                   | Path to script (relative to hooks dir) |
-| `failSilently` | boolean | `true` (permission: `false`) | Log and continue on script failure     |
-| `async`        | boolean | `false`                      | Fire-and-forget (no result read)       |
-| `timeout`      | int     | `10`                         | Max seconds before process kill        |
-| `env`          | object  | `{}`                         | Extra environment variables            |
+| Field             | Type    | Default    | Description                                                       |
+|-------------------|---------|------------|-------------------------------------------------------------------|
+| `script`          | string  | *required* | Path to script (relative to hooks dir)                            |
+| `failSilently`    | boolean | `true`     | Log and continue on script failure (ignored for permission hooks) |
+| `rejectOnFailure` | boolean | `true`     | Permission hooks only: refuse the tool call on script failure     |
+| `async`           | boolean | `false`    | Fire-and-forget (no result read)                                  |
+| `timeout`         | int     | `10`       | Max seconds before process kill                                   |
+| `env`             | object  | `{}`       | Extra environment variables                                       |
 
 ### Static Text Modifiers
 
@@ -706,6 +707,57 @@ case "$classification" in
 esac
 ```
 
+## Example: Block `grep` on Source Files
+
+`grep` and `rg` read files from disk, so they miss unsaved editor changes. By default they run, and the
+result ends with a reminder to prefer `search_text` or `search_symbols`. To refuse them on source and test
+files instead, save this script as `scripts/block-source-grep.js` in the hooks directory:
+
+```js
+// block-source-grep.js: permission hook for run_command.
+// parseCommands() and looksLikePath() come from the bundled _lib.js.
+(function () {
+    var commands = parseCommands(Hook.arg('command'));
+    for (var i = 0; i < commands.length; i++) {
+        if (commands[i].name !== 'grep' && commands[i].name !== 'rg') continue;
+        var argv = commands[i].argv;
+        for (var j = 0; j < argv.length; j++) {
+            if (looksLikePath(argv[j]) && Hook.isSourceOrTest(argv[j])) {
+                Hook.deny('Use search_text or search_symbols to search ' + argv[j] + '.');
+                return;
+            }
+        }
+    }
+})();
+```
+
+Then add it to the `permission` list in `run_command.json`, after the bundled entry:
+
+```json
+{
+  "permission": [
+    {
+      "script": "scripts/run-command-abuse.js",
+      "rejectOnFailure": true,
+      "timeout": 10
+    },
+    {
+      "script": "scripts/block-source-grep.js",
+      "rejectOnFailure": false,
+      "timeout": 10
+    }
+  ]
+}
+```
+
+Keep the other triggers in the file, such as `success`, as they are. For the terminal, add the same entry to
+`run_in_terminal.json`.
+
+The script only recognises paths written out in the command, such as `src/main/App.java` or `src/`. Filtering
+piped output (`npm test | grep FAIL`) and searching logs still work, but so do `grep -r foo .`, a bare `src`
+and globs. To refuse every `grep`, piped output included, replace the inner loop with a plain
+`Hook.deny(...)`.
+
 ## Identity Enforcement Example
 
 A project can prevent the agent from posting GitHub content (PRs, comments, issues) as the
@@ -867,7 +919,8 @@ The storage location is configured in **Settings → Tools → AgentBridge → S
 The plugin bundles a set of default hooks that are **automatically provisioned** when you first
 open a project (if no hook JSON configs exist in the hooks directory). These provide:
 
-- **Command safety** — dangerous `run_command` patterns blocked, terminal abuse detection
+- **Command safety** — `git` and shell writes to source files are blocked in `run_command` and
+  `run_in_terminal`; other commands with a dedicated tool, such as `grep`, run and get a reminder
 - **Post-execution quality checks** — naming convention checks after file writes
 
 The defaults focus on generic safety and quality guardrails that apply to any project.
