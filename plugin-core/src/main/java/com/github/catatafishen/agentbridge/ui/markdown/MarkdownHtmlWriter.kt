@@ -19,7 +19,8 @@ internal const val FOOTNOTE_START = "[^"
 internal class MarkdownHtmlWriter private constructor(
     private val source: String,
     private val root: ASTNode,
-    private val references: MarkdownReferences
+    private val references: MarkdownReferences,
+    private val highlightCode: (code: String, language: String) -> String?
 ) {
     private val html = StringBuilder()
     private val linkDefinitions = LinkMap.buildLinkMap(root, source)
@@ -119,9 +120,24 @@ internal class MarkdownHtmlWriter private constructor(
         html.append("<pre><code")
         if (language.isNotEmpty()) html.append(" data-lang=\"${escapeHtml(language)}\"")
         html.append('>')
-        for (line in codeLines(node)) html.append(codeLine(line, language)).append('\n')
+        val lines = codeLines(node)
+        if (lines.isNotEmpty()) {
+            html.append(highlighted(node, lines, language) ?: plain(lines, language))
+            // Swing shows a line break after a last element as an empty line.
+            if (!html.endsWith("</span>")) html.append('\n')
+        }
         html.append("</code></pre>")
     }
+
+    /** A block is coloured once it is complete, so that a long one is not read again with every chunk of a message. */
+    private fun highlighted(node: ASTNode, lines: List<String>, language: String): String? {
+        val isComplete = node.findChildOfType(MarkdownTokenTypes.CODE_FENCE_END) != null
+        if (!isComplete || language.isEmpty() || language == DIFF) return null
+        return highlightCode(lines.joinToString("\n"), language)
+    }
+
+    private fun plain(lines: List<String>, language: String): String =
+        lines.joinToString("\n") { codeLine(it, language) }
 
     private fun codeLines(node: ASTNode): List<String> {
         val isFence = node.type == MarkdownElementTypes.CODE_FENCE
@@ -136,8 +152,8 @@ internal class MarkdownHtmlWriter private constructor(
 
     /** Only class names, so that the chat's stylesheet can colour a diff to match the IDE theme. */
     private fun codeLine(line: String, language: String): String = when {
-        language == "diff" && line.startsWith("+") -> "<span class=\"diff-add\">${escapeHtml(line)}</span>"
-        language == "diff" && line.startsWith("-") -> "<span class=\"diff-del\">${escapeHtml(line)}</span>"
+        language == DIFF && line.startsWith("+") -> "<span class=\"diff-add\">${escapeHtml(line)}</span>"
+        language == DIFF && line.startsWith("-") -> "<span class=\"diff-del\">${escapeHtml(line)}</span>"
         else -> escapeHtml(line)
     }
 
@@ -145,6 +161,7 @@ internal class MarkdownHtmlWriter private constructor(
 
     companion object {
         private const val INDENTED_CODE_INDENT = 4
+        private const val DIFF = "diff"
 
         private val REFERENCE_LINKS =
             setOf(MarkdownElementTypes.FULL_REFERENCE_LINK, MarkdownElementTypes.SHORT_REFERENCE_LINK)
@@ -165,9 +182,14 @@ internal class MarkdownHtmlWriter private constructor(
             MarkdownElementTypes.ATX_6 to "h6"
         )
 
-        fun toHtml(markdown: String, references: MarkdownReferences): String = try {
+        /** @param highlightCode see [com.github.catatafishen.agentbridge.ui.MarkdownRenderer.markdownToHtml] */
+        fun toHtml(
+            markdown: String,
+            references: MarkdownReferences,
+            highlightCode: (code: String, language: String) -> String?
+        ): String = try {
             val root = MarkdownParser(ChatMarkdownFlavour, false).buildMarkdownTreeFromString(markdown)
-            MarkdownHtmlWriter(markdown, root, references).write()
+            MarkdownHtmlWriter(markdown, root, references, highlightCode).write()
         } catch (_: StackOverflowError) {
             // The parser recurses into nested blocks, and nothing limits how deep a message nests them.
             "<pre><code>${escapeHtml(markdown)}</code></pre>"

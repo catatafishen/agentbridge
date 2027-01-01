@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.ui
 
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat
+import com.github.catatafishen.agentbridge.ui.markdown.CodeHighlighter
 import com.github.catatafishen.agentbridge.ui.renderers.ToolRenderers
 import com.github.catatafishen.agentbridge.ui.NativeMarkdownPane.Companion.RESIZE_SETTLE_MS
 import com.intellij.openapi.util.Disposer
@@ -68,7 +69,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
     /** True while the render timer is scheduled within the current throttle window. */
     private var renderScheduled = false
     private val renderTimer = Timer(1) { renderNow() }.apply { isRepeats = false }
-    private val schemeDisposable = Disposer.newDisposable("NativeMarkdownPane")
+    private val lifetime = Disposer.newDisposable("NativeMarkdownPane")
 
     /** Until an image is loaded, the message links to it; then it is rendered again, with the image in place. */
     private val images = PaneImages {
@@ -76,6 +77,8 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
         revalidate()
         repaint()
     }
+
+    private val codeHighlighter = CodeHighlighter(fileNavigator.project, lifetime) { renderThrottled() }
 
     /**
      * Version counter incremented on every [renderNow]. Used together with [cachedForWidth]
@@ -143,7 +146,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
             }
         }
 
-        PlatformApiCompat.subscribeEditorColorSchemeChanges(schemeDisposable) {
+        PlatformApiCompat.subscribeEditorColorSchemeChanges(lifetime) {
             SwingUtilities.invokeLater { rebuildStylesheet() }
         }
     }
@@ -166,8 +169,12 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
         if (wasEmpty) {
             // First token: always render immediately so the bubble appears at once.
             renderNow()
-            return
+        } else {
+            renderThrottled()
         }
+    }
+
+    private fun renderThrottled() {
         val delay = StreamRenderThrottle.delayMs(System.currentTimeMillis(), lastRenderEndMs, lastRenderDurationMs)
         if (delay <= 0) {
             renderNow()
@@ -214,7 +221,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
 
     private fun renderHtml() {
         val displayText = QUICK_REPLY_TAG_REGEX.replace(rawText.toString(), "").trimEnd()
-        val html = fileNavigator.markdownToHtml(displayText, images::request)
+        val html = fileNavigator.markdownToHtml(displayText, images::request, codeHighlighter::toHtml)
         // Replace the stale document with a fresh empty one before setText(). When the existing
         // document's element tree is in a transient null state, AbstractDocument.handleRemove()
         // NPEs at Utilities.isComposedTextElement(null) because getCharacterElement(0) returns null.
@@ -252,12 +259,12 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
         rebuildStylesheet()
     }
 
-    /** Stops the render timer and disconnects the color scheme subscription. */
+    /** Stops the render timer, the work in the background and the color scheme subscription. */
     fun dispose() {
         renderTimer.stop()
         resizeSettleTimer.stop()
         images.dispose()
-        Disposer.dispose(schemeDisposable)
+        Disposer.dispose(lifetime)
     }
 
     /**
