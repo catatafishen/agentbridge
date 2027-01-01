@@ -37,11 +37,12 @@ object MarkdownRenderer {
         val boldPattern = """\*\*(.+?)\*\*"""
         val italicPattern = """\*([^*\n]+)\*"""
         val inlineCodePattern = "`([^`]+)`"
+        val mdImagePattern = """!\[([^\]]*)]\(([^)]+)\)"""
         val mdLinkPattern = """\[([^\]]+)]\(([^)]+)\)"""
         // The last character may not be sentence punctuation, so "see https://x.com." links only
         // "https://x.com". Punctuation inside the URL (paths, query strings) is still matched.
         val urlLinkPattern = """(https?://[^\s<>\[\]()]*[^\s<>\[\]().,;:!?'"])"""
-        Regex("$boldPattern|$italicPattern|$inlineCodePattern|$mdLinkPattern|$urlLinkPattern")
+        Regex("$boldPattern|$italicPattern|$inlineCodePattern|$mdImagePattern|$mdLinkPattern|$urlLinkPattern")
     }
 
     /** Matches standard HTML named/numeric/hex entities such as `&nbsp;`, `&#160;`, `&#x00A0;`. */
@@ -57,13 +58,29 @@ object MarkdownRenderer {
         var inImplicitCode: Boolean = false
     )
 
+    /** What the caller knows about the files, commits and images a message mentions. */
+    private class References(
+        val resolveFileReference: (String) -> Pair<String, Int?>?,
+        val resolveFilePath: (String) -> String?,
+        val isGitCommit: (String) -> Boolean,
+        val canShowImage: (String) -> Boolean
+    )
+
+    /**
+     * @param canShowImage whether the image file at this absolute path can be shown. If so, `![alt](path)` becomes an
+     *                     `<img>` whose `src` is that path, otherwise a link to the file. An image on the web is only
+     *                     ever linked: fetching it would send the URL, and any data the agent put in it, to a server
+     *                     without the user having clicked anything.
+     */
     @JvmOverloads
     fun markdownToHtml(
         text: String,
         resolveFileReference: (String) -> Pair<String, Int?>? = { null },
         resolveFilePath: (String) -> String? = { null },
-        isGitCommit: (String) -> Boolean = { false }
+        isGitCommit: (String) -> Boolean = { false },
+        canShowImage: (String) -> Boolean = { false }
     ): String {
+        val refs = References(resolveFileReference, resolveFilePath, isGitCommit, canShowImage)
         val lines = preprocessXmlTagsOutsideCodeBlocks(text)
         val sb = StringBuilder()
         val state = MarkdownState()
@@ -95,20 +112,13 @@ object MarkdownRenderer {
                     // Continue the implicit code block unless a major block element starts
                     if (isMajorBlockElement(t)) {
                         closeImplicitCode(sb, state)
-                        processBlockElement(sb, state, t, resolveFileReference, resolveFilePath, isGitCommit)
+                        processBlockElement(sb, state, t, refs)
                     } else {
                         sb.append(escapeHtml(t)).append("\n")
                     }
                 }
 
-                processBlockElement(
-                    sb,
-                    state,
-                    t,
-                    resolveFileReference,
-                    resolveFilePath,
-                    isGitCommit
-                ) -> { /* handled by helper */
+                processBlockElement(sb, state, t, refs) -> { /* handled by helper */
                 }
 
                 isCodeLikeLine(t) -> {
@@ -118,7 +128,7 @@ object MarkdownRenderer {
                     sb.append(escapeHtml(t)).append("\n")
                 }
 
-                else -> sb.append("<p>").append(formatInline(line, resolveFileReference, resolveFilePath, isGitCommit))
+                else -> sb.append("<p>").append(formatInline(line, refs))
                     .append("</p>")
             }
         }
@@ -245,9 +255,7 @@ object MarkdownRenderer {
 
     private fun processBlockElement(
         sb: StringBuilder, state: MarkdownState, t: String,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
+        refs: References
     ): Boolean {
         if (handleHorizontalRule(sb, state, t)) return true
         val hm = HEADING_REGEX.find(t)
@@ -255,13 +263,13 @@ object MarkdownRenderer {
             closeAllInlineBlocks(sb, state)
             val lv = hm.groupValues[1].length + 1
             sb.append("<h$lv>")
-                .append(formatInline(hm.groupValues[2], resolveFileReference, resolveFilePath, isGitCommit))
+                .append(formatInline(hm.groupValues[2], refs))
                 .append("</h$lv>")
             return true
         }
-        if (handleBlockquote(sb, state, t, resolveFileReference, resolveFilePath, isGitCommit)) return true
-        if (handleTableRow(sb, state, t, resolveFileReference, resolveFilePath, isGitCommit)) return true
-        if (handleListItem(sb, state, t, resolveFileReference, resolveFilePath, isGitCommit)) return true
+        if (handleBlockquote(sb, state, t, refs)) return true
+        if (handleTableRow(sb, state, t, refs)) return true
+        if (handleListItem(sb, state, t, refs)) return true
         if (state.inBlockquote) {
             sb.append(HTML_BLOCKQUOTE_CLOSE); state.inBlockquote = false
         }
@@ -279,9 +287,7 @@ object MarkdownRenderer {
 
     private fun handleBlockquote(
         sb: StringBuilder, state: MarkdownState, t: String,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
+        refs: References
     ): Boolean {
         if (!t.startsWith("> ") && t != ">") return false
         closeListAndTable(sb, state)
@@ -290,7 +296,7 @@ object MarkdownRenderer {
         }
         val content = t.removePrefix("> ").removePrefix(">").trim()
         if (content.isNotEmpty()) {
-            sb.append("<p>").append(formatInline(content, resolveFileReference, resolveFilePath, isGitCommit))
+            sb.append("<p>").append(formatInline(content, refs))
                 .append("</p>")
         }
         return true
@@ -298,9 +304,7 @@ object MarkdownRenderer {
 
     private fun handleTableRow(
         sb: StringBuilder, state: MarkdownState, t: String,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
+        refs: References
     ): Boolean {
         if (!(t.startsWith("|") && t.endsWith("|") && t.count { it == '|' } >= 3)) {
             if (state.inTable) {
@@ -318,7 +322,7 @@ object MarkdownRenderer {
         val cells = t.split("|").drop(1).dropLast(1).map { it.trim() }
         val tag = if (state.firstTR) "th" else "td"
         sb.append("<tr>"); cells.forEach {
-            sb.append("<$tag>").append(formatInline(it, resolveFileReference, resolveFilePath, isGitCommit))
+            sb.append("<$tag>").append(formatInline(it, refs))
                 .append("</$tag>")
         }
         sb.append("</tr>"); state.firstTR = false
@@ -327,9 +331,7 @@ object MarkdownRenderer {
 
     private fun handleListItem(
         sb: StringBuilder, state: MarkdownState, t: String,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
+        refs: References
     ): Boolean {
         if (!(t.startsWith("- ") || t.startsWith("* "))) {
             if (state.inList) {
@@ -341,14 +343,7 @@ object MarkdownRenderer {
             sb.append("<ul>"); state.inList = true
         }
         sb.append("<li>")
-            .append(
-                formatInline(
-                    t.removePrefix("- ").removePrefix("* "),
-                    resolveFileReference,
-                    resolveFilePath,
-                    isGitCommit
-                )
-            )
+            .append(formatInline(t.removePrefix("- ").removePrefix("* "), refs))
             .append("</li>")
         return true
     }
@@ -399,158 +394,108 @@ object MarkdownRenderer {
         if (state.inBlockquote) sb.append(HTML_BLOCKQUOTE_CLOSE)
     }
 
-    private fun formatInline(
-        text: String,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
-    ): String {
+    private fun formatInline(text: String, refs: References): String {
         val result = StringBuilder()
         var lastEnd = 0
         for (match in INLINE_FORMATTING_REGEX.findAll(text)) {
-            result.append(formatNonCode(text.substring(lastEnd, match.range.first), resolveFilePath, isGitCommit))
-            result.append(formatInlineMatch(match, resolveFileReference, resolveFilePath, isGitCommit))
+            result.append(formatNonCode(text.substring(lastEnd, match.range.first), refs))
+            result.append(formatInlineMatch(match, refs))
             lastEnd = match.range.last + 1
         }
-        result.append(formatNonCode(text.substring(lastEnd), resolveFilePath, isGitCommit))
+        result.append(formatNonCode(text.substring(lastEnd), refs))
         return result.toString()
     }
 
-    private fun formatInlineMatch(
-        match: MatchResult,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
-    ): String = when {
-        match.groupValues[1].isNotEmpty() -> formatBold(
-            match.groupValues[1],
-            resolveFileReference,
-            resolveFilePath,
-            isGitCommit
-        )
+    private fun formatInlineMatch(match: MatchResult, refs: References): String {
+        val groups = match.groupValues
+        return when {
+            groups[1].isNotEmpty() -> "<b>${formatInline(groups[1], refs)}</b>"
+            groups[2].isNotEmpty() -> "<em>${formatInline(groups[2], refs)}</em>"
+            groups[3].isNotEmpty() -> formatInlineCode(groups[3], refs)
+            groups[5].isNotEmpty() -> formatImage(groups[4], groups[5].trim(), refs) ?: escapeHtml(match.value)
+            groups[6].isNotEmpty() -> formatMarkdownLink(groups[6], groups[7].trim(), refs)
+                ?: escapeHtml(match.value)
 
-        match.groupValues[2].isNotEmpty() -> formatItalic(
-            match.groupValues[2],
-            resolveFileReference,
-            resolveFilePath,
-            isGitCommit
-        )
-
-        match.groupValues[3].isNotEmpty() -> formatInlineCode(match.groupValues[3], resolveFileReference, isGitCommit)
-        match.groupValues[4].isNotEmpty() -> formatMarkdownLink(
-            match,
-            resolveFileReference,
-            resolveFilePath,
-            isGitCommit
-        )
-
-        match.groupValues[6].isNotEmpty() -> formatBareUrl(match.groupValues[6])
-        else -> ""
+            groups[8].isNotEmpty() -> anchor(groups[8], escapeHtml(groups[8]))
+            else -> ""
+        }
     }
 
-    private fun formatBold(
-        content: String,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
-    ): String = "<b>${formatInline(content, resolveFileReference, resolveFilePath, isGitCommit)}</b>"
-
-    private fun formatItalic(
-        content: String,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
-    ): String = "<em>${formatInline(content, resolveFileReference, resolveFilePath, isGitCommit)}</em>"
-
-    private fun formatInlineCode(
-        content: String,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        isGitCommit: (String) -> Boolean
-    ): String {
-        val resolved = resolveFileReference(content)
+    private fun formatInlineCode(content: String, refs: References): String {
+        val resolved = refs.resolveFileReference(content)
         return when {
             resolved != null -> {
                 // Use the already-resolved line number directly to avoid re-parsing content,
                 // which would break on Windows drive-letter colons (e.g. C:\path\File.kt:42).
                 val lineSpec = if (resolved.second != null) ":${resolved.second}" else ""
-                val href = escapeHtml(resolved.first + lineSpec)
                 // The entire inline code span is a file reference — a plain link is enough;
                 // there's no need for the monospace/background code styling.
-                "<a href='openfile://$href'>${escapeHtml(content)}</a>"
+                anchor("openfile://${resolved.first}$lineSpec", escapeHtml(content))
             }
 
             // &#8239; = U+202F NARROW NO-BREAK SPACE: non-breaking so the span never
             // wraps to the next line leaving an empty highlighted box.
-            GIT_SHA_REGEX.matches(content) && isGitCommit(content) ->
-                "<a href='gitshow://$content'><code>&#8239;${escapeHtml(content)}&#8239;</code></a>"
+            GIT_SHA_REGEX.matches(content) && refs.isGitCommit(content) ->
+                anchor("gitshow://$content", "<code>&#8239;${escapeHtml(content)}&#8239;</code>")
 
             else -> "<code>&#8239;${escapeHtml(content)}&#8239;</code>"
         }
     }
 
-    private fun formatMarkdownLink(
-        match: MatchResult,
-        resolveFileReference: (String) -> Pair<String, Int?>?,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
-    ): String {
-        val linkText = escapeHtml(match.groupValues[4])
-        val rawTarget = match.groupValues[5].trim()
-        val resolved = resolveFileReference(rawTarget)
-            ?: resolveFilePath(rawTarget.removePrefix("file://"))?.let { it to null }
-        return formatMarkdownLinkTarget(linkText, rawTarget, resolved, isGitCommit)
-    }
-
-    private fun formatMarkdownLinkTarget(
-        linkText: String,
-        rawTarget: String,
-        resolved: Pair<String, Int?>?,
-        isGitCommit: (String) -> Boolean
-    ): String = when {
-        rawTarget.startsWith("openfile://") || rawTarget.startsWith("gitshow://") ->
-            "<a href='${escapeHtml(rawTarget)}'>$linkText</a>"
-
-        resolved != null -> {
-            val colonIdx = rawTarget.indexOf(':')
-            val lineSpec = if (colonIdx > 0 && resolved.second != null) rawTarget.substring(colonIdx) else ""
-            "<a href='openfile://${escapeHtml(resolved.first + lineSpec)}'>$linkText</a>"
+    /** The image itself when the caller can show it, else a link to it; null when [target] leads nowhere. */
+    private fun formatImage(alt: String, target: String, refs: References): String? {
+        val path = resolveTarget(target, refs)?.first
+        if (path != null && refs.canShowImage(path)) {
+            return anchor("openfile://$path", "<img src='${escapeAttribute(path)}' alt='${escapeAttribute(alt)}'>")
         }
-
-        GIT_SHA_REGEX.matches(rawTarget) && isGitCommit(rawTarget) ->
-            "<a href='gitshow://${escapeHtml(rawTarget)}'>$linkText</a>"
-
-        rawTarget.startsWith("http://") || rawTarget.startsWith("https://") ->
-            "<a href='${escapeHtml(rawTarget)}'>$linkText</a>"
-
-        else -> "[${linkText}](${escapeHtml(rawTarget)})"
+        return formatMarkdownLink(alt.ifBlank { target.substringAfterLast('/') }, target, refs)
     }
 
-    private fun formatBareUrl(urlText: String): String {
-        val url = escapeHtml(urlText)
-        return "<a href='$url'>$url</a>"
+    /** A link to the file, commit or web page [target] names; null when it is none of these. */
+    private fun formatMarkdownLink(text: String, target: String, refs: References): String? {
+        val linkText = escapeHtml(text)
+        val resolved = resolveTarget(target, refs)
+        return when {
+            target.startsWith("openfile://") || target.startsWith("gitshow://") -> anchor(target, linkText)
+
+            resolved != null -> {
+                val colonIdx = target.indexOf(':')
+                val lineSpec = if (colonIdx > 0 && resolved.second != null) target.substring(colonIdx) else ""
+                anchor("openfile://${resolved.first}$lineSpec", linkText)
+            }
+
+            GIT_SHA_REGEX.matches(target) && refs.isGitCommit(target) -> anchor("gitshow://$target", linkText)
+            target.startsWith("http://") || target.startsWith("https://") -> anchor(target, linkText)
+            else -> null
+        }
     }
 
-    private fun formatNonCode(
-        text: String,
-        resolveFilePath: (String) -> String?,
-        isGitCommit: (String) -> Boolean
-    ): String {
+    private fun resolveTarget(target: String, refs: References): Pair<String, Int?>? =
+        refs.resolveFileReference(target)
+            ?: refs.resolveFilePath(target.removePrefix("file://"))?.let { it to null }
+
+    private fun formatNonCode(text: String, refs: References): String {
         var html = escapeHtmlPreservingEntities(text)
         html = FILE_PATH_REGEX.replace(html) { m ->
             val parts = m.value.split(":")
-            val pathPart = parts[0]
-            val lineSpec = parts.getOrNull(1)
-            val resolved = resolveFilePath(pathPart)
-            if (resolved != null) "<a href='openfile://$resolved${lineSpec?.let { ":$it" } ?: ""}'>${m.value}</a>"
-            else m.value
+            val lineSpec = parts.getOrNull(1)?.let { ":$it" } ?: ""
+            val resolved = refs.resolveFilePath(parts[0])
+            if (resolved != null) anchor("openfile://$resolved$lineSpec", m.value) else m.value
         }
         html = BARE_GIT_SHA_REGEX.replace(html) { m ->
             val sha = m.groupValues[1]
-            if (isGitCommit(sha)) "<a href='gitshow://$sha' class='git-commit-link' title='Show commit $sha'>$sha</a>"
-            else m.value
+            if (refs.isGitCommit(sha)) {
+                "<a href='gitshow://$sha' class='git-commit-link' title='Show commit $sha'>$sha</a>"
+            } else m.value
         }
         return html
     }
+
+    private fun anchor(href: String, contentHtml: String): String =
+        "<a href='${escapeAttribute(href)}'>$contentHtml</a>"
+
+    /** For a single-quoted attribute value, which [escapeHtml] alone lets an apostrophe end early. */
+    private fun escapeAttribute(text: String): String = escapeHtml(text).replace("'", "&#39;")
 
     private fun escapeHtml(text: String): String = text
         .replace("&", "&amp;").replace("<", "&lt;")

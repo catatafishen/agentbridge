@@ -70,6 +70,13 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
     private val renderTimer = Timer(1) { renderNow() }.apply { isRepeats = false }
     private val schemeDisposable = Disposer.newDisposable("NativeMarkdownPane")
 
+    /** Until an image is loaded, the message links to it; then it is rendered again, with the image in place. */
+    private val images = PaneImages {
+        renderNow()
+        revalidate()
+        repaint()
+    }
+
     /**
      * Version counter incremented on every [renderNow]. Used together with [cachedForWidth]
      * to decide when [getPreferredSize] can skip the expensive HTML re-layout.
@@ -124,7 +131,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
         caret.updatePolicy = DefaultCaret.NEVER_UPDATE
         setCaret(caret)
 
-        val kit = ScrollableHTMLEditorKit()
+        val kit = ScrollableHTMLEditorKit(images::get)
         kit.styleSheet = createStyleSheet()
         editorKit = kit
 
@@ -207,7 +214,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
 
     private fun renderHtml() {
         val displayText = QUICK_REPLY_TAG_REGEX.replace(rawText.toString(), "").trimEnd()
-        val html = fileNavigator.markdownToHtml(displayText)
+        val html = fileNavigator.markdownToHtml(displayText, images::request)
         // Replace the stale document with a fresh empty one before setText(). When the existing
         // document's element tree is in a transient null state, AbstractDocument.handleRemove()
         // NPEs at Utilities.isComposedTextElement(null) because getCharacterElement(0) returns null.
@@ -249,6 +256,7 @@ class NativeMarkdownPane(private val fileNavigator: FileNavigator) : JEditorPane
     fun dispose() {
         renderTimer.stop()
         resizeSettleTimer.stop()
+        images.dispose()
         Disposer.dispose(schemeDisposable)
     }
 
@@ -936,12 +944,19 @@ internal class WrappingInlineView(elem: Element) : InlineView(elem) {
  * An [HTMLEditorKit] whose view factory creates [ScrollableCodeView] for `<pre>` elements and
  * [WrappingInlineView] for the text everywhere else. The body can shrink below its children's
  * minimum width so a wide table does not force surrounding paragraphs beyond the pane.
+ *
+ * @param images the image to show for the `src` of an `<img>`. Any other `<img>` is left blank: Swing's own view for
+ *               it would fetch whatever URL the message names.
  */
-internal class ScrollableHTMLEditorKit : HTMLEditorKit() {
+internal class ScrollableHTMLEditorKit(private val images: (String) -> ChatImage? = { null }) : HTMLEditorKit() {
     private val factory = object : HTMLFactory() {
         override fun create(elem: Element): View {
             val tag = tagOf(elem)
             if (tag == HTML.Tag.PRE) return ScrollableCodeView(elem)
+            if (tag == HTML.Tag.IMG) {
+                val image = (elem.attributes.getAttribute(HTML.Attribute.SRC) as? String)?.let(images)
+                return if (image != null) ChatImageView(elem, image) else InlineView(elem)
+            }
             if (tag == HTML.Tag.BODY) return object : BlockView(elem, View.Y_AXIS) {
                 // A table's minimum width must not widen sibling prose beyond the pane.
                 override fun getMinimumSpan(axis: Int): Float =
