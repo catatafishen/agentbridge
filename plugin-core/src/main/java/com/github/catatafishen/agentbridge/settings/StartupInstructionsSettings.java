@@ -8,10 +8,6 @@ import com.intellij.openapi.components.Storage;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-
 /**
  * Persists customizable startup instructions for all agents.
  * Allows users to modify the default template via Settings UI.
@@ -51,14 +47,13 @@ public final class StartupInstructionsSettings implements PersistentStateCompone
     }
 
     /**
-     * Gets the effective startup instructions - either custom or default template.
+     * Gets the effective startup instructions: the custom or default template, always followed by the
+     * explanation of tool output annotations (see {@link StartupInstructions}).
      */
     @NotNull
     public String getInstructions() {
-        if (state.getCustomInstructions() != null && !state.getCustomInstructions().trim().isEmpty()) {
-            return state.getCustomInstructions();
-        }
-        return getDefaultTemplate();
+        return StartupInstructions.withAnnotations(
+            isUsingCustomInstructions() ? state.getCustomInstructions() : getDefaultTemplate());
     }
 
     /**
@@ -87,17 +82,10 @@ public final class StartupInstructionsSettings implements PersistentStateCompone
     }
 
     /**
-     * Loads the default template from resources.
+     * Gets the bundled template, which is the part of the instructions the user can replace.
      */
     @NotNull
     public String getDefaultTemplate() {
-        try (InputStream is = getClass().getResourceAsStream("/default-startup-instructions.md")) {
-            if (is != null) {
-                return InstructionBuilder.build(new String(is.readAllBytes(), StandardCharsets.UTF_8));
-            }
-        } catch (IOException e) {
-            // Fallback if resource not found
-        }
-        return InstructionBuilder.buildDefault();
+        return StartupInstructions.defaultTemplate();
     }
 }

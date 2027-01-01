@@ -293,8 +293,7 @@ class McpProtocolHandlerTest {
         JsonObject content = contents.get(0).getAsJsonObject();
         assertEquals("resource://default-startup-instructions.md", content.get("uri").getAsString());
         assertEquals("text/markdown", content.get("mimeType").getAsString());
-        assertNotNull(content.get("text").getAsString());
-        assertFalse(content.get("text").getAsString().isEmpty());
+        assertTrue(content.get("text").getAsString().contains("[User nudge]"));
     }
 
     @Test

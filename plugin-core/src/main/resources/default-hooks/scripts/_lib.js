@@ -299,17 +299,20 @@ function sourceWriteDeny(path) {
         + '(old_str/new_str) or write_file instead. Shell writes to non-source paths are allowed.';
 }
 
-var SEARCH_NUDGE = '\n\n⚠️ Prefer search_text or search_symbols over shell grep — they search live '
+// Label for automatic messages. The startup instructions (tool-output-annotations.md) tell agents what it means.
+var SYSTEM_NOTICE = '\n\n[System notice] ';
+
+var SEARCH_NUDGE = SYSTEM_NOTICE + 'Prefer search_text or search_symbols over shell grep — they search live '
     + 'editor buffers and support semantic lookup.';
-var READ_NUDGE = '\n\n⚠️ Prefer read_file over shell cat/head/tail — it reads live editor buffers, '
+var READ_NUDGE = SYSTEM_NOTICE + 'Prefer read_file over shell cat/head/tail — it reads live editor buffers, '
     + 'not stale disk content.';
-var FIND_NUDGE = '\n\n⚠️ Prefer list_project_files or list_directory_tree over shell find — they '
+var FIND_NUDGE = SYSTEM_NOTICE + 'Prefer list_project_files or list_directory_tree over shell find — they '
     + 'respect project structure and exclusions.';
-var LIST_NUDGE = '\n\n⚠️ Prefer list_project_files or list_directory_tree over shell ls/tree — they '
+var LIST_NUDGE = SYSTEM_NOTICE + 'Prefer list_project_files or list_directory_tree over shell ls/tree — they '
     + 'respect project structure and exclusions.';
-var TEST_NUDGE = '\n\n⚠️ Prefer run_tests over shell test commands — it provides structured pass/fail '
+var TEST_NUDGE = SYSTEM_NOTICE + 'Prefer run_tests over shell test commands — it provides structured pass/fail '
     + 'results with IntelliJ test runner integration.';
-var COMPILE_NUDGE = '\n\n⚠️ Prefer build_project over shell compile commands — it uses IntelliJ '
+var COMPILE_NUDGE = SYSTEM_NOTICE + 'Prefer build_project over shell compile commands — it uses IntelliJ '
     + 'incremental compiler with structured error reporting.';
 
 var NUDGE_BY_COMMAND = {

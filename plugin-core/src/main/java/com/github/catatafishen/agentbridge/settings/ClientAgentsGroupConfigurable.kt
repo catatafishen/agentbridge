@@ -91,7 +91,8 @@ class ClientAgentsGroupConfigurable(private val project: Project) :
             row {
                 comment(
                     "<i>Sent to all agents at the start of each session. " +
-                        "Changes take effect for new sessions only.</i>"
+                        "Changes take effect for new sessions only. " +
+                        "An explanation of your nudges and the plugin's notices in tool results is always added.</i>"
                 )
             }
             row {

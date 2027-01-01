@@ -180,7 +180,7 @@ class JsHookEngineTest {
     void reprimandNudgesGrep(@TempDir Path dir) throws IOException {
         String json = run(dir, "command-reprimand.js", commandResult("grep -r foo .", "out", false));
         assertTrue(json.contains("\"append\""), json);
-        assertTrue(json.contains("search_text"), json);
+        assertTrue(json.contains("[System notice] Prefer search_text"), json);
     }
 
     @Test
@@ -229,7 +229,7 @@ class JsHookEngineTest {
         HookPayload payload = HookPayload.forPostExecution(
             "write_file", args, "Written: Foo.java (200 lines)", false, "test", "ts", 0);
         String json = run(dir, "check-stale-naming.js", payload);
-        assertTrue(json.contains("Stale naming check"), json);
+        assertTrue(json.contains("[System notice] **Stale naming check**"), json);
     }
 
     @Test

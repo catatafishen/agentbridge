@@ -208,6 +208,8 @@ class InstructionsManagerTest {
 
         assertTrue(content.contains("TRUST TOOL OUTPUTS"),
             "default startup instructions must be included when custom instructions are disabled");
+        assertTrue(content.contains("[User nudge]"),
+            "the explanation of tool output annotations must be included");
     }
 
     @Test
