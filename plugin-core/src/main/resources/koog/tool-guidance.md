@@ -26,6 +26,8 @@
 
 8. **FILE REFERENCES.** Use `FileName.ext:123-456` (colon format); it creates clickable links in the UI. Don't write
    "lines 123-456".
+   To show the user a local image (screenshot, chart, diagram), write `![description](path/to/image.png)` in your
+   message; it appears inline in the IDE chat. Images on the web only become links.
 
 9. **GRAMMAR FIXES.** `GrazieInspection` does not support `apply_quickfix`; use `edit_text` (or `write_file`) instead.
 
