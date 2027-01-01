@@ -81,8 +81,9 @@ class FileNavigator(private val project: Project) {
         editor.selectionModel.setSelection(doc.getLineStartOffset(startLine - 1), doc.getLineEndOffset(lastLine))
     }
 
-    fun markdownToHtml(text: String): String =
-        MarkdownRenderer.markdownToHtml(text, ::resolveFileReference, ::resolveFilePath, ::isGitCommit)
+    /** @param canShowImage see [MarkdownRenderer.markdownToHtml] */
+    fun markdownToHtml(text: String, canShowImage: (String) -> Boolean): String =
+        MarkdownRenderer.markdownToHtml(text, ::resolveFileReference, ::resolveFilePath, ::isGitCommit, canShowImage)
 
     companion object {
         /**
