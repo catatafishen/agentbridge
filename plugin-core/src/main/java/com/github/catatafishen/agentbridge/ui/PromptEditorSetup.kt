@@ -56,6 +56,7 @@ internal class PromptEditorSetup(
         val authPendingError: Any?
     }
 
+    private val tasks = UiTaskScope(parentDisposable)
     private val history = PromptHistory()
 
     private var autocompletePopup: com.intellij.openapi.ui.popup.JBPopup? = null
@@ -366,7 +367,7 @@ internal class PromptEditorSetup(
         val lastQueued = callbacks.queuedTexts.removeLastOrNull() ?: return
         promptTextArea.text = lastQueued
         AgentNudgeService.getInstance(project).removeQueuedMessage(lastQueued)
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             callbacks.consolePanel.removeQueuedMessageByText(lastQueued)
             callbacks.refreshShortcutHints()
         }
@@ -477,7 +478,7 @@ internal class PromptEditorSetup(
                 val isAfterSpace = offset > 0 && text[offset - 1] == ' '
                 if (!isAtStart && !isAfterSpace) return
 
-                ApplicationManager.getApplication().invokeLater {
+                tasks.invokeLater {
                     com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) {
                         val doc = editor.document
                         val end = offset + trigger.length
@@ -521,7 +522,7 @@ internal class PromptEditorSetup(
 
         val projectSource = contextManager.findClipboardSourceInProject(clipText)
         event.consume()
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             if (editor.isDisposed) return@invokeLater
             if (projectSource != null) {
                 contextManager.insertInlineChip(editor, projectSource)
@@ -554,7 +555,7 @@ internal class PromptEditorSetup(
             }
             if (image != null) {
                 event.consume()
-                ApplicationManager.getApplication().executeOnPooledThread {
+                tasks.executeOnPooledThread {
                     pasteAttachmentHandler.handleImagePaste(image)
                 }
                 return true
@@ -572,7 +573,7 @@ internal class PromptEditorSetup(
             }
             if (!files.isNullOrEmpty()) {
                 event.consume()
-                ApplicationManager.getApplication().executeOnPooledThread {
+                tasks.executeOnPooledThread {
                     pasteAttachmentHandler.handleFilePaste(files)
                 }
                 return true
@@ -647,7 +648,7 @@ internal class PromptEditorSetup(
         }
 
         val projectSource = contextManager.findTextSourceInOpenEditors(text)
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             if (editor.isDisposed) return@invokeLater
             if (projectSource != null) {
                 contextManager.insertInlineChip(editor, projectSource)
