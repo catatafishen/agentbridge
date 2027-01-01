@@ -161,9 +161,14 @@ public class DetachedCallTest extends BasePlatformTestCase {
         assertSame(failure, DetachedCall.cause(failure));
     }
 
+    /**
+     * Returns a copy for the test to wait on, made before the call can run. A thread blocked in
+     * {@link CompletableFuture#get()} helps to run the follow-ups of that same future, so waiting on the original
+     * would now and then run them on the test thread instead of the EDT.
+     */
     private static <T> CompletableFuture<T> onEdt(Supplier<CompletableFuture<T>> call) {
         AtomicReference<CompletableFuture<T>> future = new AtomicReference<>();
-        ApplicationManager.getApplication().invokeAndWait(() -> future.set(call.get()));
+        ApplicationManager.getApplication().invokeAndWait(() -> future.set(call.get().copy()));
         return future.get();
     }
 
