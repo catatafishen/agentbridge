@@ -210,7 +210,8 @@ public final class JunitXmlParser {
             if (failNodes.getLength() > 0) {
                 String tcName = tc.getAttributes().getNamedItem("name").getNodeValue();
                 String cls = tc.getAttributes().getNamedItem("classname").getNodeValue();
-                String msg = failNodes.item(0).getAttributes().getNamedItem(ATTR_MESSAGE).getNodeValue();
+                // Empty when the attribute is absent, as it is for an exception without a message.
+                String msg = ((Element) failNodes.item(0)).getAttribute(ATTR_MESSAGE);
                 failures.add(String.format("  %s.%s: %s", cls, tcName, msg));
             }
         }

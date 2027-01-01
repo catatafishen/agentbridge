@@ -216,6 +216,26 @@ class JunitXmlParserTest {
     }
 
     @Test
+    void parseTestSuiteXml_failureWithoutMessageKeepsTheSuite(@TempDir Path tempDir) throws IOException {
+        String xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuite name="Suite" tests="1" failures="1" errors="0" skipped="0" time="0.1">
+              <testcase name="test1" classname="com.A" time="0.1">
+                <failure type="java.lang.NullPointerException">trace</failure>
+              </testcase>
+            </testsuite>
+            """;
+        Path xmlFile = tempDir.resolve("TEST-nomessage.xml");
+        Files.writeString(xmlFile, xml);
+
+        JunitXmlParser.TestSuiteResult result = JunitXmlParser.parseTestSuiteXml(xmlFile);
+
+        assertNotNull(result, "one missing attribute must not drop the whole suite from the counts");
+        assertEquals(1, result.failed());
+        assertTrue(result.failures().getFirst().contains("com.A.test1"));
+    }
+
+    @Test
     void parseTestSuiteXml_missingAttributes_defaultsToZero(@TempDir Path tempDir) throws IOException {
         // testsuite with no failures/errors/skipped/time attributes
         String xml = """
