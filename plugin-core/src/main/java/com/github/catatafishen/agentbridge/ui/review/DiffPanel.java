@@ -1,5 +1,7 @@
 package com.github.catatafishen.agentbridge.ui.review;
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall;
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.review.AgentEditHighlighter;
 import com.github.catatafishen.agentbridge.psi.review.AgentEditSession;
 import com.github.catatafishen.agentbridge.psi.review.RevertReasonDialog;
@@ -17,7 +19,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.actionSystem.ToggleAction;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -361,8 +362,8 @@ public final class DiffPanel extends JPanel implements Disposable {
         if (item.status() == ReviewItem.Status.DELETED) return;
         VirtualFile vf = LocalFileSystem.getInstance().findFileByPath(item.path());
         if (vf == null) return;
-        FileEditorManager.getInstance(project).openFile(vf, true);
-        AgentEditHighlighter.getInstance(project).flashForNavigation(vf);
+        DetachedCall.then(DetachedUi.openFile(project, vf, true),
+            editors -> AgentEditHighlighter.getInstance(project).flashForNavigation(vf));
     }
 
     private void showRevertDialog(@NotNull ReviewItem item) {

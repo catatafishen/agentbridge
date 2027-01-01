@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.psi.tools.infrastructure;
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.services.AgentTabTracker;
 import com.github.catatafishen.agentbridge.ui.renderers.HttpRequestRenderer;
@@ -323,15 +324,15 @@ public final class HttpRequestTool extends InfrastructureTool {
                     }
                 };
 
-                new RunContentExecutor(project, processHandler)
+                RunContentExecutor executor = new RunContentExecutor(project, processHandler)
                     .withTitle(tabTitle)
                     .withConsole(view)
                     .withActivateToolWindow(false)
-                    .withFocusToolWindow(false)
-                    .run();
-
-                view.print(text, com.intellij.execution.ui.ConsoleViewContentType.SYSTEM_OUTPUT);
-                processHandler.destroyProcess();
+                    .withFocusToolWindow(false);
+                DetachedCall.then(DetachedCall.run(project, executor::run), done -> {
+                    view.print(text, com.intellij.execution.ui.ConsoleViewContentType.SYSTEM_OUTPUT);
+                    processHandler.destroyProcess();
+                });
             } catch (Exception e) {
                 LOG.warn("Failed to show HTTP request in Run panel", e);
             }

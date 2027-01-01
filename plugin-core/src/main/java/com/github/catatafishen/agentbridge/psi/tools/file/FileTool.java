@@ -1,6 +1,7 @@
 package com.github.catatafishen.agentbridge.psi.tools.file;
 
 import com.github.catatafishen.agentbridge.attribution.PromptAttributionService;
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.FollowAgentScope;
 import com.github.catatafishen.agentbridge.psi.PsiBridgeService;
@@ -27,13 +28,13 @@ import com.intellij.openapi.editor.markup.HighlighterTargetArea;
 import com.intellij.openapi.editor.markup.TextAttributes;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.FileEditorManager;
-import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.fileEditor.TextEditor;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.util.ProgressIndicatorBase;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Key;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.psi.PsiDocumentManager;
@@ -52,7 +53,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -647,10 +647,10 @@ public abstract class FileTool extends Tool {
      * Guard against reentrant navigate() calls. IntelliJ's navigate() pumps EDT events
      * while waiting for tab creation, which can dispatch another followFileIfEnabled.
      * Two overlapping tab insertions race inside JBTabsImpl.updateText() causing NPE.
-     * Per-project map ensures one navigation at a time per window.
+     * Set on the project while a navigation is in progress, so there is one at a time per window.
+     * EDT only.
      */
-    private static final ConcurrentHashMap<Project, AtomicBoolean> NAVIGATING =
-        new ConcurrentHashMap<>();
+    private static final Key<Boolean> NAVIGATING = Key.create("agentbridge.followingFile");
 
     private static final long PROJECT_VIEW_COOLDOWN_MS = 5_000;
     private static volatile long lastProjectViewSelectMs;
@@ -784,37 +784,35 @@ public abstract class FileTool extends Tool {
         preparseForNavigation(project, pathStr);
 
         EdtUtil.invokeLater(() -> {
-            AtomicBoolean nav = NAVIGATING.computeIfAbsent(project, k -> new AtomicBoolean(false));
-            if (!nav.compareAndSet(false, true)) {
+            if (project.isDisposed()) return;
+            if (project.getUserData(NAVIGATING) != null) {
                 LOG.info("followFileIfEnabled skipped: already navigating for project " + project.getName());
                 return;
             }
-            try {
-                VirtualFile vf = ToolUtils.resolveVirtualFile(project, pathStr);
-                if (vf == null) {
-                    LOG.warn("followFileIfEnabled failed: file not found: " + pathStr);
-                    return;
-                }
-
-                // Don't steal focus when the user is actively typing in the chat prompt.
-                boolean focus = !PsiBridgeService.isUserTypingInChat(project);
-
-                FileEditorManager fem = FileEditorManager.getInstance(project);
-                int midLine = (startLine > 0 && endLine > 0)
-                    ? (startLine + endLine) / 2
-                    : Math.max(startLine, 1);
-                commitBeforeOpening(project, vf);
-                if (midLine > 0) {
-                    new OpenFileDescriptor(project, vf, midLine - 1, 0).navigate(focus);
-                    scrollAndHighlight(fem, vf, startLine, endLine, midLine, highlightColor, actionLabel);
-                } else {
-                    fem.openFile(vf, focus);
-                }
-
-                selectInProjectView(project, vf);
-            } finally {
-                nav.set(false);
+            VirtualFile vf = ToolUtils.resolveVirtualFile(project, pathStr);
+            if (vf == null) {
+                LOG.warn("followFileIfEnabled failed: file not found: " + pathStr);
+                return;
             }
+
+            // Don't steal focus when the user is actively typing in the chat prompt.
+            boolean focus = !PsiBridgeService.isUserTypingInChat(project);
+            int midLine = (startLine > 0 && endLine > 0)
+                ? (startLine + endLine) / 2
+                : Math.max(startLine, 1);
+            commitBeforeOpening(project, vf);
+
+            project.putUserData(NAVIGATING, Boolean.TRUE);
+            DetachedUi.openFileAtLine(project, vf, midLine - 1, focus)
+                .thenRun(() -> {
+                    scrollAndHighlight(FileEditorManager.getInstance(project), vf,
+                        startLine, endLine, midLine, highlightColor, actionLabel);
+                    selectInProjectView(project, vf);
+                })
+                .whenComplete((done, failure) -> {
+                    project.putUserData(NAVIGATING, null);
+                    if (failure != null) LOG.warn("followFileIfEnabled failed for " + pathStr, failure);
+                });
         });
     }
 

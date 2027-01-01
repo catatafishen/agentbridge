@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.ui
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat
 import com.github.catatafishen.agentbridge.settings.ScratchTypeSettings
 import com.intellij.icons.AllIcons
@@ -176,7 +177,7 @@ class PasteToScratchHandler(
                     }
                 )
                 if (file != null) {
-                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openFile(file, true)
+                    DetachedUi.openFile(project, file, true)
                     val promptEditor = promptTextArea.editor as? EditorEx
                     if (promptEditor != null) {
                         contextManager.insertInlineChip(

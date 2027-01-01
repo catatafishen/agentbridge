@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.psi.tools.editor;
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
 import com.github.catatafishen.agentbridge.ui.renderers.ScratchFileRenderer;
@@ -17,7 +18,6 @@ import com.intellij.execution.scratch.JavaScratchConfigurationType;
 import com.intellij.ide.scratch.ScratchFileService;
 import com.intellij.ide.scratch.ScratchRootType;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleManager;
 import com.intellij.openapi.project.Project;
@@ -109,7 +109,7 @@ public final class RunScratchFileTool extends EditorTool {
             return;
         }
 
-        FileEditorManager.getInstance(project).openFile(scratchFile, false);
+        DetachedUi.openFile(project, scratchFile, false);
 
         String extension = scratchFile.getExtension();
         var configType = findScratchConfigType(extension);

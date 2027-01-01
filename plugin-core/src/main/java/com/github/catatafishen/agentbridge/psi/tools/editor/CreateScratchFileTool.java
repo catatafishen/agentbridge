@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.psi.tools.editor;
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.FollowAgentScope;
 import com.github.catatafishen.agentbridge.psi.PsiBridgeService;
@@ -14,7 +15,6 @@ import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
-import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -199,7 +199,7 @@ public final class CreateScratchFileTool extends EditorTool {
                 boolean focusScratch = ToolLayerSettings.getInstance(project)
                     .followsFiles(FollowAgentScope.Operation.EDIT)
                     && !PsiBridgeService.isUserTypingInChat(project);
-                FileEditorManager.getInstance(project).openFile(resultFile[0], focusScratch);
+                DetachedUi.openFile(project, resultFile[0], focusScratch);
                 AgentScratchTracker.getInstance(project).trackScratchFile(resultFile[0].getPath());
             }
         } catch (Exception e) {

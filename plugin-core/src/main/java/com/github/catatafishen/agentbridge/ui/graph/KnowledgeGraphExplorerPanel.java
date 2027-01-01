@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.ui.graph;
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.graph.CodeGraphStore;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
@@ -214,7 +215,7 @@ public final class KnowledgeGraphExplorerPanel implements Disposable {
         if (basePath == null) return;
         VirtualFile vf = LocalFileSystem.getInstance().findFileByPath(basePath + "/" + row.path());
         if (vf != null) {
-            new OpenFileDescriptor(project, vf).navigate(true);
+            DetachedUi.navigate(new OpenFileDescriptor(project, vf), true);
         }
     }
 

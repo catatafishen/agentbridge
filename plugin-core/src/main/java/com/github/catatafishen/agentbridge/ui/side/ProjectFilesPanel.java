@@ -1,9 +1,8 @@
 package com.github.catatafishen.agentbridge.ui.side;
 
-import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager;
 import com.intellij.icons.AllIcons;
-import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.openapi.fileTypes.UnknownFileType;
 import com.intellij.openapi.project.Project;
@@ -188,7 +187,7 @@ final class ProjectFilesPanel extends JPanel {
         if (!file.exists()) return;
         VirtualFile vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file);
         if (vf != null) {
-            PlatformApiCompat.edtReadAction(() -> FileEditorManager.getInstance(project).openFile(vf, true));
+            DetachedUi.openFile(project, vf, true);
         }
         refresh();
     }

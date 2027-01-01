@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.ui
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import com.intellij.ide.BrowserUtil
@@ -221,7 +222,7 @@ internal object ToolCallParamsPanel {
                 LocalFileSystem.getInstance().findFileByPath(Paths.get(base, expandedPath).toString())
             } ?: return
         ApplicationManager.getApplication().invokeLater {
-            OpenFileDescriptor(project, vf).navigate(true)
+            DetachedUi.navigate(OpenFileDescriptor(project, vf), true)
         }
     }
 

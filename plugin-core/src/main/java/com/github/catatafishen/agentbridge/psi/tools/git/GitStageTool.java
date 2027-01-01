@@ -1,13 +1,12 @@
 package com.github.catatafishen.agentbridge.psi.tools.git;
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
-import com.github.catatafishen.agentbridge.psi.PsiBridgeService;
 import com.github.catatafishen.agentbridge.psi.ToolLayerSettings;
 import com.github.catatafishen.agentbridge.ui.renderers.GitStageRenderer;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.changes.ChangesViewManager;
-import com.intellij.openapi.wm.ToolWindowManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -148,17 +147,8 @@ public final class GitStageTool extends GitTool {
             return;
         }
         ChangesViewManager.getInstance(project).scheduleRefresh();
-        EdtUtil.invokeLater(() -> {
-            String toolWindowName = ChangesViewManager.getLocalChangesToolWindowName(project);
-            var tw = ToolWindowManager.getInstance(project).getToolWindow(toolWindowName);
-            if (tw == null) return;
-            // Don't steal focus from the chat prompt while the user is typing.
-            if (PsiBridgeService.isChatToolWindowActive(project)) {
-                tw.show();
-            } else {
-                tw.activate(null);
-            }
-        });
+        EdtUtil.invokeLater(() ->
+            DetachedUi.followToolWindow(project, ChangesViewManager.getLocalChangesToolWindowName(project)));
     }
 
     /**

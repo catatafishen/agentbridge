@@ -1,15 +1,18 @@
 package com.github.catatafishen.agentbridge.psi.tools.editor;
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall;
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.ToolUtils;
 import com.github.catatafishen.agentbridge.ui.renderers.IdeInfoRenderer;
 import com.google.gson.JsonObject;
 import com.intellij.diff.DiffContentFactory;
-import com.intellij.diff.DiffManager;
+import com.intellij.diff.requests.DiffRequest;
 import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -20,6 +23,7 @@ public final class ShowDiffTool extends EditorTool {
     private static final String PARAM_TITLE = "title";
     private static final String PARAM_FILE2 = "file2";
     private static final String DIFF_LABEL_CURRENT = "Current";
+    private static final String DIFF_FAILED_PREFIX = "Error showing diff: ";
 
     public ShowDiffTool(Project project) {
         super(project);
@@ -88,41 +92,54 @@ public final class ShowDiffTool extends EditorTool {
                     resultFuture.complete(ToolUtils.ERROR_PREFIX + ToolUtils.ERROR_FILE_NOT_FOUND + pathStr);
                     return;
                 }
-                resultFuture.complete(showDiffForFile(args, vf, pathStr));
+                DiffToShow diff = diffForFile(args, vf, pathStr);
+                if (diff.request() == null) {
+                    resultFuture.complete(diff.message());
+                    return;
+                }
+                DetachedUi.showDiff(project, diff.request())
+                    .whenComplete((done, failure) -> resultFuture.complete(failure == null
+                        ? diff.message()
+                        : DIFF_FAILED_PREFIX + DetachedCall.cause(failure).getMessage()));
             } catch (Exception e) {
-                resultFuture.complete("Error showing diff: " + e.getMessage());
+                resultFuture.complete(DIFF_FAILED_PREFIX + e.getMessage());
             }
         });
 
         return resultFuture.get(10, TimeUnit.SECONDS);
     }
 
-    private String showDiffForFile(JsonObject args, VirtualFile vf, String pathStr) {
+    /**
+     * What to show and what to tell the agent about it. Without a request, {@code message} is the error.
+     */
+    private record DiffToShow(@Nullable DiffRequest request, @NotNull String message) {
+    }
+
+    private DiffToShow diffForFile(JsonObject args, VirtualFile vf, String pathStr) {
         if (args.has(PARAM_FILE2)) {
-            return showTwoFileDiff(args, vf, pathStr);
+            return twoFileDiff(args, vf, pathStr);
         } else if (args.has(PARAM_CONTENT)) {
-            return showContentDiff(args, vf, pathStr);
+            return contentDiff(args, vf, pathStr);
         } else {
-            return showVcsDiff(vf, pathStr);
+            return vcsDiff(vf, pathStr);
         }
     }
 
-    private String showTwoFileDiff(JsonObject args, VirtualFile vf, String pathStr) {
+    private DiffToShow twoFileDiff(JsonObject args, VirtualFile vf, String pathStr) {
         String pathStr2 = args.get(PARAM_FILE2).getAsString();
         VirtualFile vf2 = resolveVirtualFile(pathStr2);
         if (vf2 == null) {
-            return "Error: Second file not found: " + pathStr2;
+            return new DiffToShow(null, "Error: Second file not found: " + pathStr2);
         }
         var content1 = DiffContentFactory.getInstance().create(project, vf);
         var content2 = DiffContentFactory.getInstance().create(project, vf2);
         var request = new SimpleDiffRequest(
             "Diff: " + vf.getName() + " vs " + vf2.getName(),
             content1, content2, vf.getName(), vf2.getName());
-        DiffManager.getInstance().showDiff(project, request);
-        return "Showing diff: " + pathStr + " vs " + pathStr2;
+        return new DiffToShow(request, "Showing diff: " + pathStr + " vs " + pathStr2);
     }
 
-    private String showContentDiff(JsonObject args, VirtualFile vf, String pathStr) {
+    private DiffToShow contentDiff(JsonObject args, VirtualFile vf, String pathStr) {
         String newContent = args.get(PARAM_CONTENT).getAsString();
         String title = args.has(PARAM_TITLE) ? args.get(PARAM_TITLE).getAsString() : "Proposed Changes";
         var content1 = DiffContentFactory.getInstance().create(project, vf);
@@ -130,16 +147,14 @@ public final class ShowDiffTool extends EditorTool {
             .create(project, newContent, vf.getFileType());
         var request = new SimpleDiffRequest(
             title, content1, content2, DIFF_LABEL_CURRENT, "Proposed");
-        DiffManager.getInstance().showDiff(project, request);
-        return "Showing diff for " + pathStr + ": current vs proposed changes";
+        return new DiffToShow(request, "Showing diff for " + pathStr + ": current vs proposed changes");
     }
 
-    private String showVcsDiff(VirtualFile vf, String pathStr) {
+    private DiffToShow vcsDiff(VirtualFile vf, String pathStr) {
         var content1 = DiffContentFactory.getInstance().create(project, vf);
-        DiffManager.getInstance().showDiff(project,
-            new SimpleDiffRequest(
-                "File: " + vf.getName(), content1, content1, DIFF_LABEL_CURRENT, DIFF_LABEL_CURRENT));
-        return "Opened " + pathStr + " in diff viewer. " +
-            "Tip: pass 'file2' for two-file diff, or 'content' to diff against proposed changes.";
+        var request = new SimpleDiffRequest(
+            "File: " + vf.getName(), content1, content1, DIFF_LABEL_CURRENT, DIFF_LABEL_CURRENT);
+        return new DiffToShow(request, "Opened " + pathStr + " in diff viewer. " +
+            "Tip: pass 'file2' for two-file diff, or 'content' to diff against proposed changes.");
     }
 }

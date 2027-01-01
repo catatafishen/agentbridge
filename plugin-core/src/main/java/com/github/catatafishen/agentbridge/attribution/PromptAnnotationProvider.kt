@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.attribution
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi
 import com.github.catatafishen.agentbridge.session.db.LineAttributionStore
 import com.github.catatafishen.agentbridge.ui.side.HistoryContextWindow
 import com.intellij.openapi.actionSystem.AnAction
@@ -12,7 +13,6 @@ import com.intellij.openapi.editor.colors.ColorKey
 import com.intellij.openapi.editor.colors.EditorColors
 import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.editor.ex.EditorGutterComponentEx
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.PopupStep
@@ -172,7 +172,7 @@ internal class PromptAnnotationProvider(
 
     private fun openFile(path: String) {
         val vf = LocalFileSystem.getInstance().findFileByPath(path) ?: return
-        FileEditorManager.getInstance(project).openFile(vf, true)
+        DetachedUi.openFile(project, vf, true)
     }
 
     companion object {

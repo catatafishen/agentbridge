@@ -72,7 +72,9 @@ public class EditorToolsTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         try {
             // Close any editors opened during this test to prevent DisposalException
-            // in the next test or when the fixture is torn down.
+            // in the next test or when the fixture is torn down. Tools may return before
+            // the editor opens, so let a queued opening happen first.
+            UIUtil.dispatchAllInvocationEvents();
             FileEditorManager fem = FileEditorManager.getInstance(getProject());
             for (VirtualFile f : fem.getOpenFiles()) {
                 fem.closeFile(f);

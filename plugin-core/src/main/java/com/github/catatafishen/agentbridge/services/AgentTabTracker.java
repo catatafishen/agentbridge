@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.services;
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.settings.McpServerSettings;
 import com.intellij.execution.process.ProcessHandler;
@@ -19,6 +20,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -300,19 +302,18 @@ public final class AgentTabTracker implements Disposable {
         ApplicationManager.getApplication().invokeLater(() -> {
             ToolWindow toolWindow = ToolWindowManager.getInstance(project)
                 .getToolWindow(TERMINAL_TOOL_WINDOW_ID);
-            ContentManager manager = toolWindow != null ? toolWindow.getContentManager() : null;
+            ContentManager manager = toolWindow != null ? toolWindow.getContentManagerIfCreated() : null;
 
             for (TerminalRef ref : candidates) {
-                try {
-                    boolean open = manager != null && containsIdentity(manager.getContents(), ref.content());
-                    if (!open || manager.removeContent(ref.content(), true)) {
-                        removeTerminalRef(ref);
-                        LOG.debug("Released agent terminal " + ref.terminalId()
-                            + " for owner " + ref.ownerId());
-                    }
-                } catch (Exception e) {
-                    LOG.debug("Failed to release agent terminal " + ref.terminalId(), e);
+                if (manager == null || !containsIdentity(manager.getContents(), ref.content())) {
+                    removeTerminalRef(ref);
+                    continue;
                 }
+                CompletableFuture<Boolean> removal =
+                    DetachedCall.call(project, manager::removeContent, ref.content(), true);
+                DetachedCall.then(removal, removed -> {
+                    if (Boolean.TRUE.equals(removed)) removeTerminalRef(ref);
+                });
             }
         });
     }
@@ -353,13 +354,18 @@ public final class AgentTabTracker implements Disposable {
         return false;
     }
 
+    /**
+     * Only asks for content that exists already: {@code getContentManager()} would create the tool window's content
+     * from here, and a window without content has no open terminals.
+     */
     private static @NotNull List<Content> readOpenTerminalContents(@NotNull Project project) {
         List<Content> contents = new ArrayList<>();
         EdtUtil.invokeAndWait(() -> {
             ToolWindow toolWindow = ToolWindowManager.getInstance(project)
                 .getToolWindow(TERMINAL_TOOL_WINDOW_ID);
-            if (toolWindow != null) {
-                contents.addAll(List.of(toolWindow.getContentManager().getContents()));
+            ContentManager manager = toolWindow != null ? toolWindow.getContentManagerIfCreated() : null;
+            if (manager != null) {
+                contents.addAll(List.of(manager.getContents()));
             }
         });
         return contents;
@@ -396,9 +402,7 @@ public final class AgentTabTracker implements Disposable {
         ApplicationManager.getApplication().invokeLater(() -> {
             for (TabRef ref : candidates) {
                 try {
-                    if (closeTab(ref)) {
-                        removeTrackedRef(ref);
-                    }
+                    closeTab(ref);
                 } catch (Exception e) {
                     LOG.debug("Failed to close tab " + ref.toolWindowId() + "/" + ref.tabName(), e);
                 }
@@ -422,26 +426,27 @@ public final class AgentTabTracker implements Disposable {
         return RUN_TOOL_WINDOW_ID.equals(toolWindowId) && isProcessActive;
     }
 
-    private boolean closeTab(TabRef ref) {
+    /**
+     * Closes the tab and stops tracking it. A Run tab whose process is still active stays open and tracked.
+     */
+    private void closeTab(TabRef ref) {
         boolean processActive = RUN_TOOL_WINDOW_ID.equals(ref.toolWindowId())
             && isRunProcessStillActive(ref.tabName());
-        if (shouldSkipClose(ref.toolWindowId(), false, processActive)) {
-            return false;
-        }
+        if (shouldSkipClose(ref.toolWindowId(), false, processActive)) return;
 
         ToolWindow toolWindow = ToolWindowManager.getInstance(project)
             .getToolWindow(ref.toolWindowId());
-        if (toolWindow == null) return true;
+        ContentManager manager = toolWindow != null ? toolWindow.getContentManagerIfCreated() : null;
+        Content content = manager != null ? findByDisplayName(manager.getContents(), ref.tabName()) : null;
+        removeTrackedRef(ref);
+        if (content != null) DetachedCall.call(project, manager::removeContent, content, true);
+    }
 
-        ContentManager contentManager = toolWindow.getContentManager();
-        for (Content content : contentManager.getContents()) {
-            if (ref.tabName().equals(content.getDisplayName())) {
-                contentManager.removeContent(content, true);
-                LOG.debug("Closed agent tab: " + ref.toolWindowId() + "/" + ref.tabName());
-                return true;
-            }
+    private static @Nullable Content findByDisplayName(@NotNull Content[] contents, @NotNull String displayName) {
+        for (Content content : contents) {
+            if (displayName.equals(content.getDisplayName())) return content;
         }
-        return true;
+        return null;
     }
 
     private synchronized void removeTrackedRef(TabRef ref) {

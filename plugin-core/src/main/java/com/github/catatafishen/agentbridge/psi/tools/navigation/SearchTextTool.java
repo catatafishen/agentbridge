@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.psi.tools.navigation;
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall;
 import com.github.catatafishen.agentbridge.psi.FollowAgentScope;
 import com.github.catatafishen.agentbridge.psi.ToolLayerSettings;
 import com.github.catatafishen.agentbridge.psi.ToolUtils;
@@ -18,6 +19,7 @@ import com.intellij.usageView.UsageInfo;
 import com.intellij.usages.Usage;
 import com.intellij.usages.UsageInfo2UsageAdapter;
 import com.intellij.usages.UsageTarget;
+import com.intellij.usages.UsageView;
 import com.intellij.usages.UsageViewManager;
 import com.intellij.usages.UsageViewPresentation;
 import org.jetbrains.annotations.NotNull;
@@ -27,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
@@ -303,14 +306,17 @@ public final class SearchTextTool extends NavigationTool {
             UsageViewPresentation pres = new UsageViewPresentation();
             String tabText = "Search: " + query;
             pres.setTabText(tabText);
-            com.intellij.usages.UsageView view =
-                UsageViewManager.getInstance(project).showUsages(UsageTarget.EMPTY_ARRAY, usages, pres);
-            AgentTabTracker.getInstance(project).trackTab("Find", tabText);
-            // Auto-expand all groups so the agent's results are immediately visible —
-            // by default the Find tool window collapses every file group, requiring an
-            // extra click before any usages are shown. Schedule expansion on a later EDT
-            // pump because usage nodes are appended asynchronously after showUsages returns.
-            ApplicationManager.getApplication().invokeLater(() -> expandUsageViewIfSupported(view));
+            UsageViewManager manager = UsageViewManager.getInstance(project);
+            CompletableFuture<UsageView> shown =
+                DetachedCall.call(project, manager::showUsages, UsageTarget.EMPTY_ARRAY, usages, pres);
+            DetachedCall.then(shown, view -> {
+                AgentTabTracker.getInstance(project).trackTab("Find", tabText);
+                // Auto-expand all groups so the agent's results are immediately visible —
+                // by default the Find tool window collapses every file group, requiring an
+                // extra click before any usages are shown. Schedule expansion on a later EDT
+                // pump because usage nodes are appended asynchronously after showUsages returns.
+                ApplicationManager.getApplication().invokeLater(() -> expandUsageViewIfSupported(view));
+            });
         });
     }
 

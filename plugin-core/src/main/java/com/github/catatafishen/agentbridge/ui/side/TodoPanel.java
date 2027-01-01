@@ -1,13 +1,13 @@
 package com.github.catatafishen.agentbridge.ui.side;
 
 import com.github.catatafishen.agentbridge.client.AbstractClient;
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.services.ActiveAgentManager;
 import com.github.catatafishen.agentbridge.ui.MarkdownRenderer;
 import com.github.catatafishen.agentbridge.ui.util.EmptyStateStyles;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -339,7 +339,7 @@ final class TodoPanel extends JPanel implements Disposable {
         ApplicationManager.getApplication().invokeLater(() -> {
             VirtualFile vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
             if (vf != null) {
-                FileEditorManager.getInstance(project).openFile(vf, true);
+                DetachedUi.openFile(project, vf, true);
             }
         });
     }

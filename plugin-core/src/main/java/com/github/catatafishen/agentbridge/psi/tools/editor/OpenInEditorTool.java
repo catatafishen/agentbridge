@@ -1,5 +1,7 @@
 package com.github.catatafishen.agentbridge.psi.tools.editor;
 
+import com.github.catatafishen.agentbridge.psi.DetachedCall;
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.PsiBridgeService;
 import com.github.catatafishen.agentbridge.psi.ToolLayerSettings;
@@ -8,8 +10,6 @@ import com.github.catatafishen.agentbridge.ui.renderers.SimpleStatusRenderer;
 import com.google.gson.JsonObject;
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.fileEditor.FileEditorManager;
-import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class OpenInEditorTool extends EditorTool {
 
+    private static final String OPEN_FAILED_PREFIX = "Error opening file: ";
     private static final String PARAM_FOCUS = "focus";
 
     public OpenInEditorTool(Project project) {
@@ -88,32 +89,37 @@ public final class OpenInEditorTool extends EditorTool {
 
     private void openFileSafely(@NotNull OpenRequest request, @NotNull CompletableFuture<String> resultFuture) {
         try {
-            resultFuture.complete(openFile(request));
+            openFile(request, resultFuture);
         } catch (Exception e) {
-            resultFuture.complete("Error opening file: " + e.getMessage());
+            resultFuture.complete(OPEN_FAILED_PREFIX + e.getMessage());
         }
     }
 
-    private String openFile(@NotNull OpenRequest request) {
+    private void openFile(@NotNull OpenRequest request, @NotNull CompletableFuture<String> resultFuture) {
         VirtualFile vf = resolveVirtualFile(request.pathStr());
         if (vf == null) {
-            return ToolUtils.ERROR_PREFIX + ToolUtils.ERROR_FILE_NOT_FOUND + request.pathStr();
+            resultFuture.complete(ToolUtils.ERROR_PREFIX + ToolUtils.ERROR_FILE_NOT_FOUND + request.pathStr());
+            return;
         }
 
         // Don't steal focus when the user is actively typing in the chat prompt.
         boolean effectiveFocus = request.focus() && !PsiBridgeService.isUserTypingInChat(project);
-        navigateToFile(vf, request.line(), effectiveFocus);
-        restartDaemonAnalysis(vf);
+        navigateToFile(vf, request.line(), effectiveFocus)
+            .thenRun(() -> restartDaemonAnalysis(vf))
+            .whenComplete((done, failure) -> resultFuture.complete(failure == null
+                ? successMessage(request)
+                : OPEN_FAILED_PREFIX + DetachedCall.cause(failure).getMessage()));
+    }
+
+    private static @NotNull String successMessage(@NotNull OpenRequest request) {
         return "Opened " + request.pathStr() + (request.line() > 0 ? " at line " + request.line() : "") +
             " (daemon analysis triggered - use get_highlights after a moment)";
     }
 
-    private void navigateToFile(@NotNull VirtualFile vf, int line, boolean effectiveFocus) {
-        if (line > 0) {
-            new OpenFileDescriptor(project, vf, line - 1, 0).navigate(effectiveFocus);
-        } else {
-            FileEditorManager.getInstance(project).openFile(vf, effectiveFocus);
-        }
+    private @NotNull CompletableFuture<?> navigateToFile(@NotNull VirtualFile vf, int line, boolean effectiveFocus) {
+        return line > 0
+            ? DetachedUi.openFileAtLine(project, vf, line - 1, effectiveFocus)
+            : DetachedUi.openFile(project, vf, effectiveFocus);
     }
 
     private void restartDaemonAnalysis(@NotNull VirtualFile vf) {

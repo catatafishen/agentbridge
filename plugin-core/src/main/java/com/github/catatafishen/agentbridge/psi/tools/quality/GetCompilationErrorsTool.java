@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.psi.tools.quality;
 
+import com.github.catatafishen.agentbridge.psi.DetachedUi;
 import com.github.catatafishen.agentbridge.psi.EdtUtil;
 import com.github.catatafishen.agentbridge.psi.FollowAgentScope;
 import com.github.catatafishen.agentbridge.psi.PlatformApiCompat;
@@ -95,7 +96,7 @@ public final class GetCompilationErrorsTool extends QualityTool {
     }
 
     private void collectCompilationErrors(String pathStr, CompletableFuture<String> resultFuture) {
-        Collection<VirtualFile> files = com.intellij.openapi.application.ReadAction.compute(() -> {
+        Collection<VirtualFile> files = PlatformApiCompat.readActionCompute(() -> {
             ProjectFileIndex fileIndex = ProjectRootManager.getInstance(project).getFileIndex();
             return collectFilesForCompilationAnalysis(pathStr, fileIndex, resultFuture);
         });
@@ -251,8 +252,8 @@ public final class GetCompilationErrorsTool extends QualityTool {
                     result.complete(new EditorOpenResult(false, false));
                     return;
                 }
-                PlatformApiCompat.edtReadAction(() -> editorManager.openFile(file, false));
-                result.complete(new EditorOpenResult(editorManager.isFileOpen(file), true));
+                DetachedUi.openFile(project, file, false).whenComplete((editors, failure) ->
+                    result.complete(new EditorOpenResult(failure == null && editorManager.isFileOpen(file), true)));
             } catch (Exception e) {
                 LOG.info("Failed to open file for compilation analysis: " + e.getMessage());
                 result.complete(new EditorOpenResult(false, false));
@@ -296,14 +297,14 @@ public final class GetCompilationErrorsTool extends QualityTool {
     }
 
     private List<VirtualFile> restartErrorAnalysis(Collection<VirtualFile> files) {
-        return com.intellij.openapi.application.ReadAction.compute(() -> {
+        return PlatformApiCompat.readActionCompute(() -> {
             var analyzer = com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(project);
             List<VirtualFile> analyzedFiles = new ArrayList<>();
             for (VirtualFile vf : files) {
                 Document doc = FileDocumentManager.getInstance().getDocument(vf);
                 PsiFile psiFile = PsiManager.getInstance(project).findFile(vf);
                 if (doc != null && psiFile != null) {
-                    analyzer.restart(psiFile);
+                    analyzer.restart(psiFile, "Agent: checking for compilation errors");
                     analyzedFiles.add(vf);
                 }
             }
@@ -312,7 +313,7 @@ public final class GetCompilationErrorsTool extends QualityTool {
     }
 
     private List<VirtualFile> findFilesWithPendingErrorAnalysis(Collection<VirtualFile> files) {
-        return com.intellij.openapi.application.ReadAction.compute(() -> {
+        return PlatformApiCompat.readActionCompute(() -> {
             var analyzer = com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerEx.getInstanceEx(project);
             List<VirtualFile> pendingFiles = new ArrayList<>();
             for (VirtualFile vf : files) {
