@@ -44,6 +44,8 @@ import java.util.function.Supplier;
  *   <li>Failures of the platform method are logged here and complete the future exceptionally. Attach follow-up
  *       work with {@link #then}, or handle its failure yourself. The future never completes when the project is
  *       closed first.</li>
+ *   <li>Do not block on the returned future when it has follow-up work: the waiting thread may then run that work
+ *       itself, off the EDT. Block on a future of your own that the follow-up work completes.</li>
  * </ul>
  *
  * <p>{@link DetachedUi} has the calls the plugin needs most.
