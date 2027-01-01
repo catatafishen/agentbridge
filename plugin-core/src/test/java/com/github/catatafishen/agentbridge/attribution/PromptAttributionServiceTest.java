@@ -172,6 +172,8 @@ public class PromptAttributionServiceTest extends BasePlatformTestCase {
             System.gc();
             return disposed.get() == null;
         }, 20);
+
+        assertNull(disposed.get());
     }
 
     /** In a method of its own, so that no local variable of the test keeps the service reachable. */
