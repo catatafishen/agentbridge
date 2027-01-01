@@ -61,6 +61,18 @@ class TestResultFormatterTest {
         }
 
         @Test
+        @DisplayName("countsFailures reads the counts line, not the text below it")
+        void countsFailures() {
+            assertTrue(TestResultFormatter.countsFailures(TestResultFormatter.formatTestResults(20, 10, 10, 0, 0)));
+            assertTrue(TestResultFormatter.countsFailures(TestResultFormatter.formatTestResults(2, 1, 0, 1, 0)));
+            assertFalse(TestResultFormatter.countsFailures(TestResultFormatter.formatTestResults(10, 10, 0, 0, 0)));
+            assertFalse(TestResultFormatter.countsFailures(
+                TestResultFormatter.formatTestResults(1, 1, 0, 0, 0) + "\n  PASSED reports 3 failed"));
+            assertFalse(TestResultFormatter.countsFailures("Tests FAILED, 1 failed"));
+            assertFalse(TestResultFormatter.countsFailures(""));
+        }
+
+        @Test
         @DisplayName("hasTestCounts only accepts the counts line prefix")
         void hasTestCounts() {
             assertTrue(TestResultFormatter.hasTestCounts(TestResultFormatter.formatTestResults(1, 1, 0, 0, 0)));

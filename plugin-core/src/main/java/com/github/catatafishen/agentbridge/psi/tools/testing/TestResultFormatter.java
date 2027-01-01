@@ -4,6 +4,8 @@ import com.github.catatafishen.agentbridge.psi.ToolUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.regex.Pattern;
+
 /**
  * Pure formatting utilities for test execution results.
  * No IDE dependencies — fully unit-testable.
@@ -11,6 +13,10 @@ import org.jetbrains.annotations.Nullable;
 final class TestResultFormatter {
 
     private static final String TEST_RESULT_COUNTS_PREFIX = "Test Results: ";
+    /**
+     * A failed or errors count above zero in the counts line.
+     */
+    private static final Pattern FAILURE_COUNT = Pattern.compile(" [1-9]\\d* (?:failed|errors)");
     private static final String TESTS_PASSED = "Tests PASSED";
     private static final String TESTS_FAILED_PREFIX = "Tests FAILED (exit code ";
     private static final String RESULTS_IN_RUNNER_PANEL = "\n(See detailed results in the IDE's Run panel)";
@@ -43,6 +49,13 @@ final class TestResultFormatter {
      */
     static boolean hasTestCounts(@NotNull String testOutput) {
         return testOutput.startsWith(TEST_RESULT_COUNTS_PREFIX);
+    }
+
+    /**
+     * Whether {@code testOutput} starts with a counts line that reports at least one failure or error.
+     */
+    static boolean countsFailures(@NotNull String testOutput) {
+        return hasTestCounts(testOutput) && FAILURE_COUNT.matcher(testOutput.lines().findFirst().orElse("")).find();
     }
 
     static @NotNull String withConsoleFallback(@NotNull String testOutput,

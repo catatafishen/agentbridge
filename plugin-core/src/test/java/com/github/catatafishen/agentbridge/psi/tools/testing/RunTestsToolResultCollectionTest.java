@@ -26,63 +26,70 @@ class RunTestsToolResultCollectionTest {
     }
 
     @Test
-    void failedRunNeverUsesExistingXmlResults() {
-        assertFalse(RunTestsTool.shouldUseXmlResults(1, "Test Results: 29 tests, 29 passed"));
-        assertTrue(RunTestsTool.shouldUseXmlResults(0, "Test Results: 29 tests, 29 passed"));
+    void successfulRunUsesItsXmlResults() {
+        assertTrue(RunTestsTool.shouldUseXmlResults(0, TestResultFormatter.formatTestResults(29, 29, 0, 0, 0)));
         assertFalse(RunTestsTool.shouldUseXmlResults(0, ""));
     }
 
     @Test
-    void failedRunWithoutTestCountsUsesCurrentCapturedOutput() {
-        String output = RunTestsTool.selectTestOutput(1,
-            () -> "\n=== Console Output ===\nolder tab text", "current run failed to compile");
+    void failedRunUsesItsXmlResultsWhenTheyHoldTheFailure() {
+        assertTrue(RunTestsTool.shouldUseXmlResults(1, TestResultFormatter.formatTestResults(103, 102, 1, 0, 0)));
+        assertTrue(RunTestsTool.shouldUseXmlResults(1, TestResultFormatter.formatTestResults(3, 1, 0, 2, 0)));
+    }
+
+    @Test
+    void failedRunDoesNotReportPassingXmlResults() {
+        assertFalse(RunTestsTool.shouldUseXmlResults(1, TestResultFormatter.formatTestResults(29, 29, 0, 0, 0)),
+            "the build failed for another reason, which passing counts would hide (#1083)");
+        assertFalse(RunTestsTool.shouldUseXmlResults(1, ""));
+    }
+
+    @Test
+    void outputWithoutTestCountsGivesWayToTheCapturedConsole() {
+        String output = RunTestsTool.selectTestOutput(
+            "\n=== Console Output ===\ntab text", "current run failed to compile");
 
         assertTrue(output.contains("current run failed to compile"));
-        assertFalse(output.contains("older tab text"));
+        assertFalse(output.contains("tab text"));
+    }
+
+    @Test
+    void tabTextIsKeptWhenNothingWasCaptured() {
+        assertEquals("tab text", RunTestsTool.selectTestOutput("tab text", ""));
+        assertEquals("", RunTestsTool.selectTestOutput("", ""));
     }
 
     private record Tab(String name, Object handler) {
     }
 
-    private static Tab findTab(List<Tab> tabs, Object runHandler, boolean thisRunOnly) {
-        return RunTestsTool.findTestRunDescriptor(tabs, Tab::name, Tab::handler, "MyTest", runHandler, thisRunOnly);
+    private static Tab findTab(List<Tab> tabs, Object runHandler) {
+        return RunTestsTool.findTestRunDescriptor(tabs, Tab::handler, runHandler);
     }
 
     @Test
-    void failedRunNeverReadsAnEarlierTabOfTheSameConfiguration() {
-        Object thisRun = new Object();
+    void anEarlierTabOfTheSameConfigurationIsNeverRead() {
         Tab stale = new Tab("MyTest", new Object());
 
-        assertNull(findTab(List.of(stale), thisRun, true));
-        assertEquals(stale, findTab(List.of(stale), thisRun, false));
+        assertNull(findTab(List.of(stale), new Object()));
     }
 
     @Test
     void theTabOfThisRunWinsOverASameNamedEarlierTab() {
         Object thisRun = new Object();
         Tab stale = new Tab("MyTest", new Object());
-        Tab current = new Tab("MyTest (1)", thisRun);
+        Tab current = new Tab("MyTest", thisRun);
 
-        assertEquals(current, findTab(List.of(stale, current), thisRun, true));
-        assertEquals(current, findTab(List.of(stale, current), thisRun, false));
+        assertEquals(current, findTab(List.of(stale, current), thisRun));
     }
 
     @Test
-    void failedRunReportsThisRunsStructuredResultsInsteadOfTheRawConsole() {
-        String output = RunTestsTool.selectTestOutput(255,
-            () -> "Test Results: 3 tests, 2 passed, 1 failed, 0 errors, 0 skipped\n\n=== Test Details ===\n",
+    void structuredResultsWinOverTheRawConsole() {
+        String output = RunTestsTool.selectTestOutput(
+            "Test Results: 3 tests, 2 passed, 1 failed, 0 errors, 0 skipped\n\n=== Test Details ===\n",
             "##teamcity[testStarted name='fails']");
 
         assertTrue(output.startsWith("Test Results: 3 tests, 2 passed, 1 failed"), output);
         assertFalse(output.contains("##teamcity"));
-    }
-
-    @Test
-    void successfulRunStillPrefersStructuredResults() {
-        String output = RunTestsTool.selectTestOutput(0,
-            () -> "Test Results: 2 tests, 2 passed", "current console output");
-
-        assertTrue(output.startsWith("Test Results: 2 tests, 2 passed"));
     }
 
     @Test

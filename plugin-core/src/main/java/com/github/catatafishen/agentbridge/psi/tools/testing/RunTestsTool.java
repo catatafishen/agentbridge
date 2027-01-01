@@ -85,16 +85,28 @@ public final class RunTestsTool extends TestingTool {
     private static final long RESULT_MODEL_POLL_DELAY_MILLIS = 100;
 
     /**
-     * Timeout in seconds for {@link #awaitProcessTermination}; set in {@link #execute}.
+     * What belongs to a single {@link #execute} call. Calls can overlap on the one tool instance, so none of
+     * this may live in its fields: a second call would replace the first one's timeout and baseline.
+     *
+     * @param timeoutSec     how long to wait for the test process
+     * @param basePath       the project directory
+     * @param reportBaseline report files as they were before the run started, for ignoring files written by an
+     *                       earlier run. Comparing against this is exact, unlike a time cutoff, which the file
+     *                       system's timestamp granularity and clock skew can blur
      */
-    private int timeoutSec = DEFAULT_TIMEOUT_SECONDS;
+    private record TestRun(int timeoutSec, @NotNull String basePath, @NotNull Map<Path, Long> reportBaseline) {
 
-    /**
-     * Report files as they were before the current run started, for ignoring files written by an earlier run;
-     * taken in {@link #execute}. Comparing against this is exact, unlike a time cutoff, which the file
-     * system's timestamp granularity and clock skew can blur.
-     */
-    private Map<Path, Long> reportBaseline = Map.of();
+        static TestRun starting(int timeoutSec, @NotNull String basePath) {
+            return new TestRun(timeoutSec, basePath, JunitXmlParser.snapshotReportTimes(basePath));
+        }
+
+        /**
+         * Results read from the report files this run wrote, or an empty string when it wrote none.
+         */
+        String xmlResults(@NotNull String module) {
+            return JunitXmlParser.parseJunitXmlResults(basePath, module, reportBaseline);
+        }
+    }
 
     public RunTestsTool(Project project) {
         super(project);
@@ -164,21 +176,19 @@ public final class RunTestsTool extends TestingTool {
             ? args.get(PARAM_TIMEOUT).getAsInt() : DEFAULT_TIMEOUT_SECONDS;
         String timeoutError = McpRequestDeadline.rejectNonPositive(requestedTimeout);
         if (timeoutError != null) return timeoutError;
-        this.timeoutSec = McpRequestDeadline.clamp(requestedTimeout);
         String basePath = project.getBasePath();
-        this.reportBaseline = basePath == null ? Map.of() : JunitXmlParser.snapshotReportTimes(basePath);
+        if (basePath == null) return ERROR_NO_PROJECT_PATH;
+        TestRun run = TestRun.starting(McpRequestDeadline.clamp(requestedTimeout), basePath);
         return McpRequestDeadline.prependNotice(
-            McpRequestDeadline.clampNotice(requestedTimeout), runResolvedTarget(args));
+            McpRequestDeadline.clampNotice(requestedTimeout), runResolvedTarget(run, args));
     }
 
-    private @NotNull String runResolvedTarget(@NotNull JsonObject args) {
+    private @NotNull String runResolvedTarget(@NotNull TestRun run, @NotNull JsonObject args) {
         String target = args.get(PARAM_TARGET).getAsString();
         String module = args.has(JSON_MODULE) ? args.get(JSON_MODULE).getAsString() : "";
         String testTask = args.has(PARAM_TEST_TASK) ? args.get(PARAM_TEST_TASK).getAsString() : "";
-        String basePath = project.getBasePath();
-        if (basePath == null) return ERROR_NO_PROJECT_PATH;
 
-        String configResult = tryRunTestConfig(target);
+        String configResult = tryRunTestConfig(run, target);
         if (configResult != null) return configResult;
 
         if (target.contains("*")) {
@@ -188,24 +198,24 @@ public final class RunTestsTool extends TestingTool {
             // (e.g. --add-opens for IntelliJ platform tests), which a native IDE JUnit run does not get (#1163).
             // Scope the task to the module that holds the matched classes; an unscoped `test` also runs modules
             // without a matching test, and Gradle then fails the whole build with "No tests found".
-            String gradleModule = module.isEmpty() ? matchedGradleModule(matches, basePath) : module;
-            if (gradleModule != null) return runTestsViaGradleConfig(target, gradleModule, testTask);
+            String gradleModule = module.isEmpty() ? matchedGradleModule(matches, run.basePath()) : module;
+            if (gradleModule != null) return runTestsViaGradleConfig(run, target, gradleModule, testTask);
 
-            String patternResult = tryRunJUnitPattern(target, matches);
+            String patternResult = tryRunJUnitPattern(run, target, matches);
             if (patternResult != null) return patternResult;
 
-            return runTestsViaGradleConfig(target, module, testTask);
+            return runTestsViaGradleConfig(run, target, module, testTask);
         }
 
         // Framework-agnostic: resolve the target to a PSI element and use ConfigurationContext
         // to auto-detect the right test framework (JUnit, TestNG, pytest, etc.)
-        String contextResult = tryRunViaConfigurationContext(target);
+        String contextResult = tryRunViaConfigurationContext(run, target);
         if (contextResult != null) return contextResult;
 
-        String junitResult = tryRunJUnitNatively(target);
+        String junitResult = tryRunJUnitNatively(run, target);
         if (junitResult != null) return junitResult;
 
-        return runTestsViaGradleConfig(target, module, testTask);
+        return runTestsViaGradleConfig(run, target, module, testTask);
     }
 
     // ── Run configuration lookup ─────────────────────────────
@@ -214,7 +224,7 @@ public final class RunTestsTool extends TestingTool {
         return PlatformApiCompat.findConfigurationTypeBySearch(JUNIT_TYPE_ID);
     }
 
-    private String tryRunTestConfig(String target) {
+    private String tryRunTestConfig(TestRun run, String target) {
         try {
             var configs = RunManager.getInstance(project).getAllSettings();
             for (var settings : configs) {
@@ -222,7 +232,7 @@ public final class RunTestsTool extends TestingTool {
                 if (!settings.isTemporary()
                     && (typeName.contains(JUNIT_TYPE_ID) || typeName.contains("test"))
                     && settings.getName().contains(target)) {
-                    return runTestConfigAndWait(settings);
+                    return runTestConfigAndWait(run, settings);
                 }
             }
         } catch (InterruptedException e) {
@@ -236,7 +246,7 @@ public final class RunTestsTool extends TestingTool {
 
     // ── Framework-agnostic runner via ConfigurationContext ────
 
-    private String tryRunViaConfigurationContext(String target) {
+    private String tryRunViaConfigurationContext(TestRun run, String target) {
         try {
             PsiElement testElement = resolveTestPsiElement(target);
             if (testElement == null) return null;
@@ -252,7 +262,7 @@ public final class RunTestsTool extends TestingTool {
 
             settings.setTemporary(true);
             RunManager.getInstance(project).addConfiguration(settings);
-            return runTestConfigAndWait(settings);
+            return runTestConfigAndWait(run, settings);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             LOG.warn("tryRunViaConfigurationContext interrupted", e);
@@ -324,7 +334,7 @@ public final class RunTestsTool extends TestingTool {
         return null;
     }
 
-    private String runTestConfigAndWait(RunnerAndConfigurationSettings settings) throws Exception {
+    private String runTestConfigAndWait(TestRun run, RunnerAndConfigurationSettings settings) throws Exception {
         String configName = settings.getName();
 
         TestExecutionTracker tracker = new TestExecutionTracker(project, configName);
@@ -347,12 +357,12 @@ public final class RunTestsTool extends TestingTool {
             }
         });
 
-        return awaitTestExecution(configName, launchFuture, tracker);
+        return awaitTestExecution(run, configName, launchFuture, tracker);
     }
 
     // ── Native JUnit runner ──────────────────────────────────
 
-    private String tryRunJUnitNatively(String target) {
+    private String tryRunJUnitNatively(TestRun run, String target) {
         try {
             var junitType = findJUnitConfigurationType();
             if (junitType == null) return null;
@@ -383,7 +393,7 @@ public final class RunTestsTool extends TestingTool {
                 }
             });
 
-            return awaitTestExecution(configName, launchFuture, tracker);
+            return awaitTestExecution(run, configName, launchFuture, tracker);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             LOG.warn("tryRunJUnitNatively failed", e);
@@ -418,7 +428,7 @@ public final class RunTestsTool extends TestingTool {
         });
     }
 
-    private String tryRunJUnitPattern(String target, MatchingTestClasses matches) {
+    private String tryRunJUnitPattern(TestRun run, String target, MatchingTestClasses matches) {
         try {
             var junitType = findJUnitConfigurationType();
             if (junitType == null) return null;
@@ -437,7 +447,7 @@ public final class RunTestsTool extends TestingTool {
             EdtUtil.invokeLater(() -> launchPatternConfig(
                 junitType, configName, matchingClasses, patternModule, launchFuture, tracker));
 
-            return awaitTestExecution(configName, launchFuture, tracker);
+            return awaitTestExecution(run, configName, launchFuture, tracker);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             LOG.warn("tryRunJUnitPattern failed", e);
@@ -559,7 +569,7 @@ public final class RunTestsTool extends TestingTool {
 
     // ── Gradle runner ────────────────────────────────────────
 
-    private String runTestsViaGradleConfig(String target, String module, String testTask) {
+    private String runTestsViaGradleConfig(TestRun run, String target, String module, String testTask) {
         try {
             String taskPrefix = buildGradleTaskPrefix(module);
             String resolvedTask = testTask.isEmpty() ? resolveTestTask(module) : testTask;
@@ -579,7 +589,7 @@ public final class RunTestsTool extends TestingTool {
                 }
             });
 
-            return awaitGradleTestExecution(configName, launchFuture, tracker, target, module);
+            return awaitGradleTestExecution(run, configName, launchFuture, tracker, target, module);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return "Error: Test execution interrupted";
@@ -778,10 +788,6 @@ public final class RunTestsTool extends TestingTool {
      */
     private static final int HANDLER_WAIT_SECONDS = 60;
 
-    private long handlerWaitSeconds() {
-        return handlerWaitSeconds(timeoutSec);
-    }
-
     /**
      * Never waits longer for the process handle than the caller was prepared to wait for the whole
      * run, so a short {@code timeout} still returns promptly.
@@ -790,14 +796,14 @@ public final class RunTestsTool extends TestingTool {
         return Math.clamp(timeoutSeconds, 1, HANDLER_WAIT_SECONDS);
     }
 
-    private String noProcessHandleError(String configName) {
+    private static String noProcessHandleError(TestRun run, String configName) {
         return "Error: Tests were launched as '" + configName + "' but the IDE did not report a "
-            + "process handle within " + handlerWaitSeconds() + "s, so the result could not be "
+            + "process handle within " + handlerWaitSeconds(run.timeoutSec()) + "s, so the result could not be "
             + "collected. The run is probably still in progress — use list_run_tabs to find the tab "
             + "and read_run_output to read the outcome.";
     }
 
-    private String awaitTestExecution(String configName,
+    private String awaitTestExecution(TestRun run, String configName,
                                       CompletableFuture<String> launchFuture,
                                       TestExecutionTracker tracker) throws Exception {
         String launchError = launchFuture.get(10, TimeUnit.SECONDS);
@@ -805,34 +811,10 @@ public final class RunTestsTool extends TestingTool {
             tracker.disconnect();
             return LAUNCH_FAILED.equals(launchError) ? null : launchError;
         }
-
-        ProcessHandler handler;
-        try {
-            handler = tracker.awaitHandler(handlerWaitSeconds());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            tracker.disconnect();
-            return noProcessHandleError(configName);
-        } catch (TimeoutException e) {
-            tracker.disconnect();
-            return noProcessHandleError(configName);
-        }
-
-        if (handler == null) return ERROR_PROCESS_FAILED_TO_START + configName;
-        int exitCode = awaitProcessTermination(handler);
-        if (exitCode == Integer.MIN_VALUE) return "Tests timed out after " + timeoutSec + " seconds: " + configName;
-
-        String testOutput = selectTestOutput(
-            exitCode, () -> collectTestRunOutput(configName, handler, exitCode != 0), tracker.capturedOutput());
-        if (exitCode == 0 && !TestResultFormatter.hasTestCounts(testOutput)) {
-            // The IDE reported no per-test results (Gradle runs often don't): count them from the report files.
-            String xmlResults = freshXmlResults("");
-            if (!xmlResults.isEmpty()) testOutput = xmlResults;
-        }
-        return formatTestSummary(exitCode, configName, testOutput);
+        return awaitTestResult(run, configName, tracker, "");
     }
 
-    private String awaitGradleTestExecution(String configName,
+    private String awaitGradleTestExecution(TestRun run, String configName,
                                             CompletableFuture<String> launchFuture,
                                             TestExecutionTracker tracker,
                                             String target, String module) throws Exception {
@@ -844,50 +826,49 @@ public final class RunTestsTool extends TestingTool {
             }
             return launchError;
         }
+        return awaitTestResult(run, configName, tracker, module);
+    }
 
+    /**
+     * Waits for a launched run to end and reports it.
+     *
+     * @param module the Gradle project whose report files to read, or an empty string for all of them
+     */
+    private String awaitTestResult(TestRun run, String configName, TestExecutionTracker tracker, String module) {
         ProcessHandler handler;
         try {
-            handler = tracker.awaitHandler(handlerWaitSeconds());
+            handler = tracker.awaitHandler(handlerWaitSeconds(run.timeoutSec()));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             tracker.disconnect();
-            return noProcessHandleError(configName);
+            return noProcessHandleError(run, configName);
         } catch (TimeoutException e) {
             tracker.disconnect();
-            return noProcessHandleError(configName);
+            return noProcessHandleError(run, configName);
         }
 
         if (handler == null) return ERROR_PROCESS_FAILED_TO_START + configName;
-        int exitCode = awaitProcessTermination(handler);
-        if (exitCode == Integer.MIN_VALUE) return "Tests timed out after " + timeoutSec + " seconds: " + configName;
-
-        String basePath = project.getBasePath();
-        if (basePath != null) {
-            String xmlResults = parseJunitXmlResults(basePath, module);
-            if (shouldUseXmlResults(exitCode, xmlResults)) return xmlResults;
+        int exitCode = awaitProcessTermination(handler, run.timeoutSec());
+        if (exitCode == Integer.MIN_VALUE) {
+            return "Tests timed out after " + run.timeoutSec() + " seconds: " + configName;
         }
 
-        String testOutput = selectTestOutput(
-            exitCode, () -> collectTestRunOutput(configName, handler, exitCode != 0), tracker.capturedOutput());
+        // The report files come first: the IDE often has no per-test results for a Gradle run.
+        String xmlResults = run.xmlResults(module);
+        String testOutput = shouldUseXmlResults(exitCode, xmlResults)
+            ? xmlResults
+            : selectTestOutput(collectTestRunOutput(handler), tracker.capturedOutput());
         return formatTestSummary(exitCode, configName, testOutput);
     }
 
     /**
      * Prefers the structured results model whatever the exit code: a failing run is the one whose failures the
-     * caller most needs. On a failure, {@code structuredOutput} must report only the run that just ended (see
-     * {@link #findTestRunDescriptor}), and anything without test counts gives way to this run's captured console.
+     * caller most needs. Anything without test counts gives way to this run's captured console.
      */
-    static @NotNull String selectTestOutput(
-        int exitCode,
-        @NotNull java.util.function.Supplier<String> structuredOutput,
-        @NotNull String capturedOutput
-    ) {
-        String structured = structuredOutput.get();
-        if (exitCode != 0 && !TestResultFormatter.hasTestCounts(structured)) {
-            String console = TestResultFormatter.withConsoleFallback("", capturedOutput);
-            return console.isEmpty() ? structured : console;
-        }
-        return TestResultFormatter.withConsoleFallback(structured, capturedOutput);
+    static @NotNull String selectTestOutput(@NotNull String structuredOutput, @NotNull String capturedOutput) {
+        if (TestResultFormatter.hasTestCounts(structuredOutput)) return structuredOutput;
+        String console = TestResultFormatter.withConsoleFallback("", capturedOutput);
+        return console.isEmpty() ? structuredOutput : console;
     }
 
     /**
@@ -908,7 +889,7 @@ public final class RunTestsTool extends TestingTool {
      * @return the process exit code on normal termination, or
      * {@link Integer#MIN_VALUE} on timeout or interruption
      */
-    private int awaitProcessTermination(@NotNull ProcessHandler handler) {
+    private static int awaitProcessTermination(@NotNull ProcessHandler handler, int timeoutSec) {
         CompletableFuture<Integer> doneFuture = new CompletableFuture<>();
         handler.addProcessListener(new ProcessListener() {
             @Override
@@ -1044,11 +1025,11 @@ public final class RunTestsTool extends TestingTool {
         return TestResultFormatter.formatTestSummary(exitCode, configName, testOutput);
     }
 
-    private String collectTestRunOutput(String configName, @NotNull ProcessHandler runHandler, boolean thisRunOnly) {
+    private String collectTestRunOutput(@NotNull ProcessHandler runHandler) {
         // Process termination can precede the Run-content model update. Retry the structured model
         // before falling back to console text, which is usually available earlier than test results.
         for (int attempt = 0; attempt < RESULT_MODEL_POLL_ATTEMPTS; attempt++) {
-            String testResults = collectTestRunOutputOnce(configName, runHandler, thisRunOnly, false);
+            String testResults = collectTestRunOutputOnce(runHandler, false);
             if (!testResults.isEmpty()) return testResults;
             try {
                 Thread.sleep(RESULT_MODEL_POLL_DELAY_MILLIS);
@@ -1057,18 +1038,15 @@ public final class RunTestsTool extends TestingTool {
                 return "";
             }
         }
-        return collectTestRunOutputOnce(configName, runHandler, thisRunOnly, true);
+        return collectTestRunOutputOnce(runHandler, true);
     }
 
-    private String collectTestRunOutputOnce(String configName, ProcessHandler runHandler, boolean thisRunOnly,
-                                            boolean includeConsoleText) {
+    private String collectTestRunOutputOnce(ProcessHandler runHandler, boolean includeConsoleText) {
         try {
             var manager = com.intellij.execution.ui.RunContentManager.getInstance(project);
             var descriptors = new ArrayList<>(manager.getAllDescriptors());
             com.intellij.execution.ui.RunContentDescriptor target = findTestRunDescriptor(descriptors,
-                com.intellij.execution.ui.RunContentDescriptor::getDisplayName,
-                com.intellij.execution.ui.RunContentDescriptor::getProcessHandler,
-                configName, runHandler, thisRunOnly);
+                com.intellij.execution.ui.RunContentDescriptor::getProcessHandler, runHandler);
             if (target == null || target.getExecutionConsole() == null) return "";
 
             Object console = target.getExecutionConsole();
@@ -1085,29 +1063,17 @@ public final class RunTestsTool extends TestingTool {
     }
 
     /**
-     * The run tab holding this run's results: the one whose process is {@code runHandler}. A tab found only by
-     * name may be an earlier run of the same configuration, so with {@code thisRunOnly} (a failed run, whose
-     * stale passing results would hide the failure) there is no name fallback.
+     * The run tab holding this run's results: the one whose process is {@code runHandler}, or {@code null} when
+     * it is not there (yet). A tab that only has the same name is not an answer: it may be an earlier run of the
+     * same configuration, whose results would be reported as this run's (#1083, #1408).
      */
     static <D> @Nullable D findTestRunDescriptor(@NotNull List<D> descriptors,
-                                                 @NotNull java.util.function.Function<D, String> displayNameOf,
                                                  @NotNull java.util.function.Function<D, ?> processHandlerOf,
-                                                 @NotNull String configName,
-                                                 @NotNull Object runHandler,
-                                                 boolean thisRunOnly) {
+                                                 @NotNull Object runHandler) {
         for (var descriptor : descriptors) {
             if (processHandlerOf.apply(descriptor) == runHandler) return descriptor;
         }
-        if (thisRunOnly) return null;
-        D substringFallback = null;
-        for (var descriptor : descriptors) {
-            String displayName = displayNameOf.apply(descriptor);
-            if (displayName != null) {
-                if (displayName.equals(configName)) return descriptor;
-                if (displayName.contains(configName)) substringFallback = descriptor;
-            }
-        }
-        return substringFallback;
+        return null;
     }
 
     @Nullable
@@ -1213,21 +1179,12 @@ public final class RunTestsTool extends TestingTool {
 
     // ── JUnit XML result parsing ─────────────────────────────
 
-    static boolean shouldUseXmlResults(int exitCode, @NotNull String xmlResults) {
-        return exitCode == 0 && !xmlResults.isEmpty();
-    }
-
-    private String parseJunitXmlResults(String basePath, String module) {
-        return JunitXmlParser.parseJunitXmlResults(basePath, module, reportBaseline);
-    }
-
     /**
-     * Result of this run read from the report files Gradle wrote, or an empty string when there are none. Used
-     * when the IDE's own test-results model has nothing, so a pass is still reported with counts.
+     * Whether the report files of a run explain its outcome. After a failure they do so only when they hold a
+     * failed test: otherwise the build failed for another reason, which passing counts would hide (#1083).
      */
-    private String freshXmlResults(String module) {
-        String basePath = project.getBasePath();
-        return basePath == null ? "" : parseJunitXmlResults(basePath, module);
+    static boolean shouldUseXmlResults(int exitCode, @NotNull String xmlResults) {
+        return exitCode == 0 ? !xmlResults.isEmpty() : TestResultFormatter.countsFailures(xmlResults);
     }
 
     static String buildJUnitConfigName(@NotNull String simpleName, @Nullable String testMethod) {
