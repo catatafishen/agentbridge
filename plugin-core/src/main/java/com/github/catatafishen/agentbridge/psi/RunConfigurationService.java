@@ -401,7 +401,7 @@ public final class RunConfigurationService {
     // ---- Helper Methods ----
 
     /**
-     * Check program_args for abuse patterns (same detection as run_command).
+     * Check program_args for commands that have a dedicated tool (git, Gradle compile, build and test commands).
      * Also blocks Gradle configs with test task args.
      *
      * @param args       the tool arguments
@@ -412,7 +412,6 @@ public final class RunConfigurationService {
         if (!args.has(PARAM_PROGRAM_ARGS)) return null;
         String progArgs = args.get(PARAM_PROGRAM_ARGS).getAsString();
 
-        // General abuse detection (git, cat, sed, grep, find, test commands)
         String abuseType = ToolUtils.detectCommandAbuseType(progArgs);
         if (abuseType != null) {
             return ToolUtils.getCommandAbuseMessage(abuseType);
