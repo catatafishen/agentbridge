@@ -94,7 +94,7 @@ class ChatToolWindowContent(
      * sees the chip land and can continue typing.
      */
     fun insertContextChip(data: ContextItemData) {
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             if (!::contextManager.isInitialized) return@invokeLater
             val editor = (promptTextArea.editor as? com.intellij.openapi.editor.ex.EditorEx) ?: return@invokeLater
             com.intellij.openapi.wm.ToolWindowManager.getInstance(project)
@@ -121,6 +121,7 @@ class ChatToolWindowContent(
         }
     }
 
+    private val tasks = UiTaskScope(toolWindow.disposable)
     private val cardLayout = CardLayout()
     private val mainPanel = JBPanel<JBPanel<*>>(cardLayout)
 
@@ -201,13 +202,13 @@ class ChatToolWindowContent(
     private var pauseTypingBalloon: com.intellij.openapi.ui.popup.Balloon? = null
 
     private val pauseTypingBubbleListener = McpPauseService.PauseListener { state ->
-        ApplicationManager.getApplication().invokeLater({
+        tasks.invokeLater {
             when (state) {
                 McpPauseService.PauseState.PAUSED -> if (typingPause.isPausedByTyping) showPauseTypingBubble()
                 McpPauseService.PauseState.RUNNING,
                 McpPauseService.PauseState.PENDING -> dismissPauseTypingBubble()
             }
-        }, com.intellij.openapi.util.Condition<Any?> { project.isDisposed })
+        }
     }
 
     /** Human-typed portion of the pending nudge bubble — for restore-to-input when a turn ends unhandled. */
@@ -241,6 +242,7 @@ class ChatToolWindowContent(
 
     init {
         instances[project] = this
+        Disposer.register(toolWindow.disposable) { instances.remove(project, this) }
         registerReviewPanelHandlers()
         setupUI()
         subscribeToFocusRestoreEvents()
@@ -331,13 +333,13 @@ class ChatToolWindowContent(
     private fun wireUpWebServerCallbacks() {
         ChatWebServer.getInstance(project)?.also { ws ->
             ws.setOnConnect { profileId ->
-                ApplicationManager.getApplication().invokeLater { connectToAgent(profileId) }
+                tasks.invokeLater { connectToAgent(profileId) }
             }
             ws.setOnResumeSession { profileId, sessionId ->
-                ApplicationManager.getApplication().invokeLater { resumeFromWeb(profileId, sessionId) }
+                tasks.invokeLater { resumeFromWeb(profileId, sessionId) }
             }
             ws.setOnDisconnect {
-                ApplicationManager.getApplication().invokeLater { disconnectFromAgent() }
+                tasks.invokeLater { disconnectFromAgent() }
             }
             ws.setProfilesJson(buildProfilesJson())
         }
@@ -594,7 +596,7 @@ class ChatToolWindowContent(
     }
 
     private fun updateSessionInfo() {
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             if (!::sessionInfoLabel.isInitialized) return@invokeLater
             val sid = if (::promptOrchestrator.isInitialized) promptOrchestrator.currentSessionId else null
             if (sid != null) {
@@ -634,7 +636,7 @@ class ChatToolWindowContent(
      * no models, so unrelated config-option changes never blank it.
      */
     private fun handleConfigOptionsChanged() {
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             if (modelSelector.syncFromClientModels() != null) {
                 ChatWebServer.getInstance(project)?.setModelsJson(modelSelector.buildModelsJson())
             }
@@ -674,7 +676,7 @@ class ChatToolWindowContent(
                 val file = java.io.File(filePath)
                 if (file.exists() && file.length() < 100_000) {
                     val content = file.readText()
-                    ApplicationManager.getApplication().invokeLater {
+                    tasks.invokeLater {
                         if (!::planRoot.isInitialized) return@invokeLater
                         val fileNode = FileTreeNode(file.name)
                         planRoot.add(fileNode)
@@ -690,7 +692,7 @@ class ChatToolWindowContent(
 
     private fun handlePlanUpdate(update: SessionUpdate.Plan) {
         val entries = update.entries()
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             if (!::planRoot.isInitialized) return@invokeLater
             val toRemove = mutableListOf<javax.swing.tree.DefaultMutableTreeNode>()
             for (i in 0 until planRoot.childCount) {
@@ -894,14 +896,14 @@ class ChatToolWindowContent(
         restoreSidePanelOpenState()
 
         // When the agent calls query_conversation_history with follow-agent enabled, open the side panel.
-        PromptDbService.getInstance(project).registerShowPanelCallback {
+        // Kept for the disposer below: during a plugin unload the service can no longer be looked up by then.
+        val promptDb = PromptDbService.getInstance(project)
+        promptDb.registerShowPanelCallback {
             if (rootSplitter.proportion < 0.01f) {
                 rootSplitter.proportion = defaultReviewProportion
             }
         }
-        Disposer.register(toolWindow.disposable) {
-            PromptDbService.getInstance(project).registerShowPanelCallback(null)
-        }
+        Disposer.register(toolWindow.disposable) { promptDb.registerShowPanelCallback(null) }
     }
 
     private fun restoreSidePanelOpenState() {
@@ -951,7 +953,7 @@ class ChatToolWindowContent(
             persistenceManager.setCurrentAgent(agentManager.activeProfile.displayName)
             promptOrchestrator.currentSessionId = null
             promptOrchestrator.conversationSummaryInjected = false
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 copilotBanner?.triggerCheck()
             }
         }
@@ -1327,7 +1329,7 @@ class ChatToolWindowContent(
             // restores the oldest copies first, newest copies last).
             val lastMatchingIndex = queuedTexts.lastIndexOf(text)
             if (lastMatchingIndex >= 0) queuedTexts.removeAt(lastMatchingIndex)
-            ApplicationManager.getApplication().invokeLater { refreshShortcutHints() }
+            tasks.invokeLater { refreshShortcutHints() }
         },
         onPostTurnBackgroundDetected = { showBackgroundAgentRunningBanner() },
         onPostTurnBackgroundEnded = { hideBackgroundAgentRunningBanner() },
@@ -1520,7 +1522,7 @@ class ChatToolWindowContent(
             McpPauseService.getInstance(project).isPaused, System.currentTimeMillis()
         )
         applyTypingPause(action, "cleared")
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             promptTextArea.revalidate()
             promptEditorSetup.checkSlashCommandAutocomplete()
             refreshToolbarsAfterKeystroke()
@@ -1537,12 +1539,12 @@ class ChatToolWindowContent(
         when (action) {
             TypingPauseTracker.Action.PAUSE -> {
                 McpPauseService.getInstance(project).pause(McpPauseService.PauseCause.TYPING)
-                ApplicationManager.getApplication().invokeLater { typingPauseIdleTimer.restart() }
+                tasks.invokeLater { typingPauseIdleTimer.restart() }
             }
 
             TypingPauseTracker.Action.RESUME -> {
                 McpPauseService.getInstance(project).resume(resumeReason)
-                ApplicationManager.getApplication().invokeLater { typingPauseIdleTimer.stop() }
+                tasks.invokeLater { typingPauseIdleTimer.stop() }
             }
 
             TypingPauseTracker.Action.NONE -> Unit
@@ -1681,7 +1683,7 @@ class ChatToolWindowContent(
     }
 
     private fun restorePromptText(rawText: String) {
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             promptTextArea.text = rawText
         }
     }
@@ -1825,13 +1827,13 @@ class ChatToolWindowContent(
             // and so the next keystroke starts fresh rather than seeing a stuck flag.
             typingPause.onTurnEnded()
             McpPauseService.getInstance(project).resume("turn ended")
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 typingPauseIdleTimer.stop()
                 dismissPauseTypingBubble()
             }
             restoreUnhandledNudgeIfNeeded()
         }
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             updatePromptPlaceholder()
             controlsToolbar.updateActionsAsync()
             innerInputToolbar.updateActionsAsync()
@@ -1843,7 +1845,7 @@ class ChatToolWindowContent(
     private fun showBackgroundAgentRunningBanner() {
         isBackgroundAgentRunning = true
         statusBanner?.showWarning(BACKGROUND_AGENT_RUNNING_MESSAGE)
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             controlsToolbar.updateActionsAsync()
         }
     }
@@ -1853,7 +1855,7 @@ class ChatToolWindowContent(
      * Stop button. A new turn or Stop may already have cleared them.
      */
     private fun hideBackgroundAgentRunningBanner() {
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             if (!isBackgroundAgentRunning) return@invokeLater
             isBackgroundAgentRunning = false
             statusBanner?.dismissIfShowing(BACKGROUND_AGENT_RUNNING_MESSAGE)
@@ -1871,7 +1873,7 @@ class ChatToolWindowContent(
         // Clear human nudges from the service (silent — no listener events).
         // Any pending reprimand stays so it is silently injected at the start of the next turn.
         nudgeService.clearHumanNudges()
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             consolePanel.removeNudgeBubble(bubbleId)
             humanText?.let { restoreUnhandledNudgeText(it) }
         }
@@ -2457,7 +2459,7 @@ class ChatToolWindowContent(
         }
 
         fun updateIconForActiveAgent() {
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 // This triggers update() to be called on the toolbar button
                 controlsToolbar.updateActionsAsync()
             }
@@ -2887,12 +2889,12 @@ class ChatToolWindowContent(
             ActivityTracker.getInstance().inc()
         }
         consolePanel.onQuickReply = { text ->
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 sendQuickReply(text)
             }
         }
         nativeChatPanel.onRestoreQueuedMessage = { id, text ->
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 if (id == SCHEDULED_SEND_ID) {
                     // Pulling a scheduled send back to the input cancels its timer.
                     scheduledSend.cancel()
@@ -2971,7 +2973,7 @@ class ChatToolWindowContent(
                 }
                 if (!entry.showBubble()) return
 
-                ApplicationManager.getApplication().invokeLater {
+                tasks.invokeLater {
                     val existingId = activeBubbleId
                     if (existingId != null) {
                         consolePanel.removeNudgeBubble(existingId)
@@ -2987,7 +2989,7 @@ class ChatToolWindowContent(
                 pendingHumanText = null
                 val bubbleId = activeBubbleId ?: return
                 activeBubbleId = null
-                ApplicationManager.getApplication().invokeLater {
+                tasks.invokeLater {
                     consolePanel.resolveNudgeBubble(bubbleId)
                     val source = entries.firstOrNull { it.source() == NudgeSource.HUMAN }?.source()
                         ?: entries.first().source()
@@ -3001,7 +3003,7 @@ class ChatToolWindowContent(
                 if (entry.id() == activeBubbleId) {
                     activeBubbleId = null
                     pendingHumanText = null
-                    ApplicationManager.getApplication().invokeLater {
+                    tasks.invokeLater {
                         consolePanel.removeNudgeBubble(entry.id())
                         refreshShortcutHints()
                     }
@@ -3013,42 +3015,42 @@ class ChatToolWindowContent(
     private fun setupWebServerCallbacks(ws: ChatWebServer) {
         val projectFiles = IdeProjectFiles(project)
         ws.setOnSendPrompt { prompt ->
-            ApplicationManager.getApplication().invokeLater { sendWebPrompt(prompt, projectFiles) }
+            tasks.invokeLater { sendWebPrompt(prompt, projectFiles) }
         }
         ws.setOnNudge { text ->
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 // As in the IDE's own input: text typed while a question is open answers it.
                 if (!consolePanel.resolvePendingAskUser(text) && isSending) submitNudge(text)
             }
         }
         ws.setOnStop {
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 if (isSending) {
                     stopAgent()
                 }
             }
         }
         ws.setOnCancelNudge { id ->
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 broadcastPanel.nativePanel.onCancelNudge?.invoke(id)
             }
         }
         ws.setOnPermissionResponse { data ->
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 broadcastPanel.handleWebPermissionResponse(data)
             }
         }
         ws.setOnSelectModel { modelId ->
-            ApplicationManager.getApplication().invokeLater { modelSelector.selectModelById(modelId) }
+            tasks.invokeLater { modelSelector.selectModelById(modelId) }
         }
         ws.setOnQueue { text ->
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 // Queueing only makes sense while a turn runs; otherwise the message goes now.
                 if (isSending) queueMessage(text) else sendPromptDirectly(text)
             }
         }
         ws.setOnCancelQueued { id ->
-            ApplicationManager.getApplication().invokeLater { cancelQueued(id) }
+            tasks.invokeLater { cancelQueued(id) }
         }
         ws.setOnQuestionAction { reqId, index ->
             broadcastPanel.pressQuestionAction(reqId, index)
@@ -3195,7 +3197,7 @@ class ChatToolWindowContent(
             )
             .exceptionally { error ->
                 LOG.warn("Failed to persist prompt before dispatch", error)
-                ApplicationManager.getApplication().invokeLater {
+                tasks.invokeLater {
                     consolePanel.removePromptEntry(promptEntryId)
                     promptTextArea.text = rawText
                     setSendingState(false)
@@ -3226,7 +3228,7 @@ class ChatToolWindowContent(
             val entryId = consolePanel.addPromptEntry(trimmed, null)
             dispatchAfterPromptPersisted(trimmed, entryId) {
                 client.executeSlashCommand(trimmed) { _ ->
-                    ApplicationManager.getApplication().invokeLater {
+                    tasks.invokeLater {
                         setSendingState(false)
                     }
                 }
@@ -3284,7 +3286,7 @@ class ChatToolWindowContent(
         // This is separate from archive() because archive() must NOT delete the ID during
         // agent switches — doExport still needs the session ID for subsequent export steps.
         persistenceManager.resetCurrentSessionId()
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             if (::planRoot.isInitialized) {
                 planRoot.removeAllChildren()
                 planTreeModel.reload()
@@ -3324,7 +3326,7 @@ class ChatToolWindowContent(
     }
 
     private fun notifyIfUnfocused(toolCallCount: Int) {
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             val frame = com.intellij.openapi.wm.WindowManager.getInstance().getFrame(project) ?: return@invokeLater
             if (frame.isActive) return@invokeLater
             val agentName = agentManager.activeProfile.displayName

@@ -8,10 +8,10 @@ import com.github.catatafishen.agentbridge.session.db.ConversationService
 import com.github.catatafishen.agentbridge.ui.BroadcastChatPanel
 import com.github.catatafishen.agentbridge.ui.LineDiffBar
 import com.github.catatafishen.agentbridge.ui.TimerDisplayFormatter
+import com.github.catatafishen.agentbridge.ui.UiTaskScope
 import com.github.catatafishen.agentbridge.ui.side.PromptsPanel.Companion.MAX_CHARS
 import com.github.catatafishen.agentbridge.ui.side.PromptsPanel.Companion.MAX_ROWS
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.DocumentAdapter
@@ -101,13 +101,15 @@ internal class PromptsPanel(
     private val listModel = DefaultListModel<PromptItem>()
     private val promptList = JBList(listModel)
     private val sessionStore = ConversationService.getInstance(project)
+    private val promptDb = PromptDbService.getInstance(project)
+    private val tasks = UiTaskScope(this)
     private val historyLoadSerial = AtomicInteger()
     private val entriesListener = Runnable {
-        ApplicationManager.getApplication().invokeLater(::onEntriesChanged)
+        tasks.invokeLater(::onEntriesChanged)
     }
     private val hierarchyListener = java.awt.event.HierarchyListener { e ->
         if ((e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong()) != 0L && isShowing) {
-            ApplicationManager.getApplication().invokeLater { scrollToBottom() }
+            tasks.invokeLater { scrollToBottom() }
         }
     }
 
@@ -262,7 +264,7 @@ internal class PromptsPanel(
 
         chatConsole.addEntriesChangeListener(entriesListener)
         addHierarchyListener(hierarchyListener)
-        PromptDbService.getInstance(project).registerNavigateCallback(::applySearchParams)
+        promptDb.registerNavigateCallback(::applySearchParams)
         populateFilterCombos()
         refresh()
     }
@@ -364,17 +366,17 @@ internal class PromptsPanel(
         // completes its async DB write. Chain the refresh onto the pending save so it always
         // reads from SQLite after the write has landed.
         sessionStore.runAfterPendingSave {
-            ApplicationManager.getApplication().invokeLater { refresh() }
+            tasks.invokeLater { refresh() }
         }
     }
 
     /** Populates Branch (from DB ordered by recency), Agent, and Tool (from ToolRegistry) dropdowns. */
     private fun populateFilterCombos() {
-        ApplicationManager.getApplication().executeOnPooledThread {
+        tasks.executeOnPooledThread {
             val branches = sessionStore.listDistinctBranches().toList()
             val agents = sessionStore.listDistinctAgents().toList()
             val tools = ToolRegistry.getInstance(project).allTools.map { it.id() }
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 allBranches = branches
                 updateBranchPopup("")
 
@@ -444,7 +446,7 @@ internal class PromptsPanel(
 
         val serial = historyLoadSerial.incrementAndGet()
         val limit = displayedCount + 1
-        ApplicationManager.getApplication().executeOnPooledThread {
+        tasks.executeOnPooledThread {
             val params = ConversationQuery.QueryParams(
                 null, null, limit, null,
                 null, null, tool, file, branch, agent,
@@ -477,14 +479,14 @@ internal class PromptsPanel(
                     } else null
                 PromptItem(prompt, stats, turn.sessionId(), turn.turnId(), turn.agentName())
             }
-            ApplicationManager.getApplication().invokeLater {
+            tasks.invokeLater {
                 if (serial != historyLoadSerial.get()) return@invokeLater
                 loadedOnce = true
                 loadMorePanel.isVisible = hasMore
                 listModel.clear()
                 items.forEach { listModel.addElement(it) }
                 if (scrollToBottom && listModel.size() > 0) {
-                    ApplicationManager.getApplication().invokeLater {
+                    tasks.invokeLater {
                         promptList.ensureIndexIsVisible(listModel.size() - 1)
                     }
                 }
@@ -555,7 +557,7 @@ internal class PromptsPanel(
     override fun dispose() {
         chatConsole.removeEntriesChangeListener(entriesListener)
         removeHierarchyListener(hierarchyListener)
-        PromptDbService.getInstance(project).registerNavigateCallback(null)
+        promptDb.registerNavigateCallback(null)
     }
 
     private class BubbleRenderer : ListCellRenderer<PromptItem> {

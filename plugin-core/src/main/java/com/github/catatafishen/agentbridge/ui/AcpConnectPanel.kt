@@ -21,7 +21,7 @@ import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.components.*
-import com.intellij.util.concurrency.AppExecutorUtil
+import com.intellij.util.Alarm
 import com.intellij.util.ui.AsyncProcessIcon
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -29,7 +29,6 @@ import java.awt.*
 import java.awt.datatransfer.StringSelection
 import java.text.SimpleDateFormat
 import java.util.*
-import java.util.concurrent.TimeUnit
 import javax.swing.*
 
 /**
@@ -47,6 +46,7 @@ class AcpConnectPanel(
         private const val START_SERVER = "Start server"
         private const val STOP_SERVER = "Stop server"
         private const val INLINE_SESSION_LIMIT = 5
+        private const val AUTO_START_TIMEOUT_MS = 5_000
         private val SESSION_DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
     }
 
@@ -86,6 +86,7 @@ class AcpConnectPanel(
         }
     }
 
+    private val tasks = UiTaskScope(parentDisposable)
     private val agentManager = ActiveAgentManager.getInstance(project)
     private val authService = AuthLoginService(project)
     private var inlineAuthProcess: Process? = null
@@ -513,14 +514,13 @@ class AcpConnectPanel(
         connection.subscribe(
             McpHttpServer.STATUS_TOPIC,
             McpHttpServer.StatusListener {
-                ApplicationManager.getApplication().invokeLater { refreshMcpState() }
+                tasks.invokeLater { refreshMcpState() }
             })
 
         connection.subscribe(
             PsiBridgeService.TOOL_CALL_TOPIC,
             PsiBridgeService.ToolCallListener { event ->
-                ApplicationManager.getApplication()
-                    .invokeLater { addToolCallEntry(event.toolName(), event.durationMs(), event.success()) }
+                tasks.invokeLater { addToolCallEntry(event.toolName(), event.durationMs(), event.success()) }
             })
     }
 
@@ -611,9 +611,9 @@ class AcpConnectPanel(
                     mcpServer.start(port)
                 }
             } catch (e: Exception) {
-                ApplicationManager.getApplication().invokeLater { showError("MCP server error: ${e.message}") }
+                tasks.invokeLater { showError("MCP server error: ${e.message}") }
             } finally {
-                ApplicationManager.getApplication().invokeLater {
+                tasks.invokeLater {
                     refreshMcpState()
                 }
             }
@@ -630,13 +630,11 @@ class AcpConnectPanel(
         mcpStartButton.icon = null
         mcpSpinner.isVisible = true
         mcpSpinner.resume()
-        AppExecutorUtil.getAppScheduledExecutorService().schedule({
-            ApplicationManager.getApplication().invokeLater {
-                if (mcpSpinner.isVisible) {
-                    refreshMcpState()
-                }
+        Alarm(parentDisposable).addRequest({
+            if (mcpSpinner.isVisible) {
+                refreshMcpState()
             }
-        }, 5, TimeUnit.SECONDS)
+        }, AUTO_START_TIMEOUT_MS)
     }
 
     private fun addToolCallEntry(toolName: String, durationMs: Long, success: Boolean) {
@@ -716,7 +714,7 @@ class AcpConnectPanel(
         // Defer the actual work to the next EDT cycle so the button state paints first.
         // applySessionChoice reads and writes the small current-session-id file and may export
         // the session, which should not block the current event handler.
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             val freshSession = applySessionChoice(profileId)
             onConnect(profileId, freshSession)
         }
@@ -752,7 +750,7 @@ class AcpConnectPanel(
     // ── Public API for AgenticCopilotToolWindowContent ──
 
     fun showError(message: String) {
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             connectButton.isEnabled = true
             connectButton.text = "Connect"
             connectSpinner.isVisible = false
@@ -809,7 +807,7 @@ class AcpConnectPanel(
     }
 
     fun resetConnectButton() {
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             connectButton.isEnabled = true
             connectButton.text = "Connect"
             connectSpinner.isVisible = false
@@ -821,7 +819,7 @@ class AcpConnectPanel(
 
     /** Shows "Connecting…" state for auto-connect scenarios. */
     fun showConnecting() {
-        ApplicationManager.getApplication().invokeLater {
+        tasks.invokeLater {
             statusBanner.dismissCurrent()
             connectButton.isEnabled = false
             connectButton.text = "Connecting\u2026"
