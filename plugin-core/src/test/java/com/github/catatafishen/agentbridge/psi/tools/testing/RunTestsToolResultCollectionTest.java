@@ -1,8 +1,12 @@
 package com.github.catatafishen.agentbridge.psi.tools.testing;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,6 +61,22 @@ class RunTestsToolResultCollectionTest {
     void tabTextIsKeptWhenNothingWasCaptured() {
         assertEquals("tab text", RunTestsTool.selectTestOutput("tab text", ""));
         assertEquals("", RunTestsTool.selectTestOutput("", ""));
+    }
+
+    /**
+     * The second call used to replace the baseline of the first one, which then ignored its own reports.
+     */
+    @Test
+    void aCallKeepsItsOwnBaselineWhenAnotherOneStarts(@TempDir Path project) throws IOException {
+        RunTestsTool.TestRun first = RunTestsTool.TestRun.starting(60, project.toString());
+        Path reports = Files.createDirectories(project.resolve("core/build/test-results/test"));
+        Files.writeString(reports.resolve("TEST-first.xml"), "<testsuite tests='3' failures='0' errors='0' skipped='0'/>");
+
+        RunTestsTool.TestRun second = RunTestsTool.TestRun.starting(10, project.toString());
+
+        assertTrue(first.xmlResults("core").startsWith("Test Results: 3 tests, 3 passed"), first.xmlResults("core"));
+        assertEquals("", second.xmlResults("core"), "the report was there before the second run started");
+        assertEquals(60, first.timeoutSec());
     }
 
     private record Tab(String name, Object handler) {

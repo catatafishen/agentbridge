@@ -94,7 +94,7 @@ public final class RunTestsTool extends TestingTool {
      *                       earlier run. Comparing against this is exact, unlike a time cutoff, which the file
      *                       system's timestamp granularity and clock skew can blur
      */
-    private record TestRun(int timeoutSec, @NotNull String basePath, @NotNull Map<Path, Long> reportBaseline) {
+    record TestRun(int timeoutSec, @NotNull String basePath, @NotNull Map<Path, Long> reportBaseline) {
 
         static TestRun starting(int timeoutSec, @NotNull String basePath) {
             return new TestRun(timeoutSec, basePath, JunitXmlParser.snapshotReportTimes(basePath));
