@@ -9,8 +9,8 @@ package com.github.catatafishen.agentbridge.client.koog
  * there are no built-in tools and every schema is sent in full. So, unless the user has replaced the
  * shared instructions, the default text is swapped for a Koog-specific variant.
  *
- * The MCP `initialize` instructions are the shared text followed, when enabled, by a memory section.
- * That tail is kept.
+ * The MCP `initialize` instructions are the shared text followed by the explanation of tool output
+ * annotations and, when enabled, a memory section. That tail is kept, so the variant must not repeat it.
  */
 object KoogGuidance {
 

@@ -15,7 +15,8 @@
     var lines = content.split('\n').length;
     if (lines < 100) return;
 
-    Hook.append('\n\n⚠️ **Stale naming check**: this file now has ' + lines + ' lines. '
+    // The label is spelled out here, not shared through _lib.js: a user's customised _lib.js is kept on update.
+    Hook.append('\n\n[System notice] **Stale naming check**: this file now has ' + lines + ' lines. '
         + 'Verify that the file name, class names, function names, and comments still accurately '
         + 'reflect the current behavior — large rewrites often introduce stale terminology.');
 })();

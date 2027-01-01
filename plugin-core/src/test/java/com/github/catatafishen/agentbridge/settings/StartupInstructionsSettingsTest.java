@@ -34,11 +34,9 @@ class StartupInstructionsSettingsTest {
     }
 
     @Test
-    @DisplayName("getInstructions returns non-empty string by default (template or fallback)")
-    void defaultInstructionsNonEmpty() {
-        String instructions = settings.getInstructions();
-        assertNotNull(instructions);
-        assertFalse(instructions.isBlank());
+    @DisplayName("getInstructions returns the bundled instructions by default")
+    void defaultInstructionsAreBundled() {
+        assertEquals(StartupInstructions.bundled(), settings.getInstructions());
     }
 
     // ── Custom instructions ───────────────────────────────────────────────────
@@ -52,10 +50,15 @@ class StartupInstructionsSettingsTest {
     }
 
     @Test
-    @DisplayName("getInstructions returns custom instructions when set")
-    void getInstructionsReturnsCustom() {
+    @DisplayName("custom instructions replace the template but keep the explanation of annotations")
+    void customInstructionsKeepAnnotations() {
         settings.setCustomInstructions("Custom prompt.");
-        assertEquals("Custom prompt.", settings.getInstructions());
+
+        String instructions = settings.getInstructions();
+
+        assertEquals(StartupInstructions.withAnnotations("Custom prompt."), instructions);
+        assertTrue(instructions.contains("[User nudge]"), instructions);
+        assertFalse(instructions.contains("BEST PRACTICES"), instructions);
     }
 
     @Test
@@ -92,7 +95,7 @@ class StartupInstructionsSettingsTest {
         state.setCustomInstructions("Loaded custom");
         settings.loadState(state);
         assertTrue(settings.isUsingCustomInstructions());
-        assertEquals("Loaded custom", settings.getInstructions());
+        assertTrue(settings.getInstructions().startsWith("Loaded custom"));
     }
 
     @Test

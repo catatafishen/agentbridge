@@ -25,6 +25,22 @@ reverted an agent edit and the plugin wants to tell the agent what happened.
 
 ---
 
+## How agents know what the labels mean
+
+Agents are trained to distrust instructions that show up inside tool output, so the startup instructions explain the
+two labels the plugin uses:
+
+| Label                 | Written by                                                                                      |
+|-----------------------|-------------------------------------------------------------------------------------------------|
+| `[User nudge]: …`     | `AgentNudgeService.appendNudgeToResult`, for nudges                                             |
+| `[System notice] …`   | The bundled hooks `command-reprimand.js` (texts in `_lib.js`) and `check-stale-naming.js`       |
+
+The explanation lives in `tool-output-annotations.md`, not in the editable `default-startup-instructions.md`.
+`StartupInstructions` appends it to whichever template is in use, so custom startup instructions cannot drop it. A new
+automatic message that is appended to a tool result should use `[System notice]`.
+
+---
+
 ## Data model
 
 ```

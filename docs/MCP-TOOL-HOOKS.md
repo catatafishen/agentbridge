@@ -561,6 +561,9 @@ hook are configured and chained identically.
 The script records at most one outcome; the last recording call wins. Recording nothing means
 "allow / no change".
 
+Start appended guidance with a blank line and `[System notice] `, as the bundled hooks do. Agents are told at startup
+that this label marks a message from the plugin; unlabelled text looks like part of the tool's own output.
+
 ### Source-aware decisions, in-process
 
 Unlike shell hooks — which read source roots from environment variables or call the

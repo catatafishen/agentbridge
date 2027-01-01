@@ -1,5 +1,6 @@
 package com.github.catatafishen.agentbridge.client.koog
 
+import com.github.catatafishen.agentbridge.settings.StartupInstructions
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -52,15 +53,29 @@ class KoogGuidanceTest {
         private fun resource(name: String) =
             KoogGuidance::class.java.getResourceAsStream(name)?.use { it.readBytes().decodeToString() }
 
-        @Test
-        fun `the Koog variant does not talk about native tools or other harnesses`() {
-            val text = resource("/koog/tool-guidance.md")
+        /** What Koog receives when the user has not customised the shared instructions. */
+        private fun composedFromBundled() = KoogGuidance.compose(
+            StartupInstructions.bundled(), StartupInstructions.defaultTemplate(),
+            userCustomized = false, koogVariant = resource("/koog/tool-guidance.md")!!
+        )
 
-            assertNotNull(text)
+        @Test
+        fun `the Koog guidance does not talk about native tools or other harnesses`() {
+            val text = composedFromBundled()
+
             // The point of the variant: no built-in tools exist here and schemas are never deferred.
             for (word in listOf("native", "built-in", "harness", "defer", "deferred", "MCP")) {
                 val whole = Regex("\\b${Regex.escape(word)}\\b", RegexOption.IGNORE_CASE)
-                assertFalse(whole.containsMatchIn(text!!), "must not mention '$word'")
+                assertFalse(whole.containsMatchIn(text), "must not mention '$word'")
+            }
+        }
+
+        @Test
+        fun `the Koog guidance explains tool output annotations exactly once`() {
+            val text = composedFromBundled()
+
+            for (label in listOf("`[User nudge]: ...`", "`[System notice] ...`")) {
+                assertEquals(1, text.windowed(label.length).count { it == label }, "explanations of $label")
             }
         }
 
@@ -70,7 +85,7 @@ class KoogGuidanceTest {
 
             for (needle in listOf(
                 "run_command", "git_*", "create_scratch_file", "auto_format_and_optimize_imports",
-                "get_compilation_errors", "[User nudge]", "prompt_user", "wait=false"
+                "get_compilation_errors", "prompt_user", "wait=false"
             )) {
                 assertTrue(text.contains(needle), "missing '$needle'")
             }

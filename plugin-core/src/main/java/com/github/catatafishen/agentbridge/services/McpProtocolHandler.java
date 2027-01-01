@@ -24,9 +24,9 @@ import com.github.catatafishen.agentbridge.services.hooks.ToolHookConfig;
 import com.github.catatafishen.agentbridge.session.db.ConversationService;
 import com.github.catatafishen.agentbridge.session.db.ToolCallStatsEnrichment;
 import com.github.catatafishen.agentbridge.settings.ChatInputSettings;
-import com.github.catatafishen.agentbridge.settings.InstructionBuilder;
 import com.github.catatafishen.agentbridge.settings.McpServerSettings;
 import com.github.catatafishen.agentbridge.settings.McpToolFilter;
+import com.github.catatafishen.agentbridge.settings.StartupInstructions;
 import com.github.catatafishen.agentbridge.settings.StartupInstructionsSettings;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -110,7 +110,7 @@ public final class McpProtocolHandler {
     private static final String META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
     private static final int ERROR_UNSUPPORTED_PROTOCOL_VERSION = -32022;
     private static final String STARTUP_INSTRUCTIONS_URI = "resource://default-startup-instructions.md";
-    private static final String STARTUP_INSTRUCTIONS = loadInstructions();
+    private static final String STARTUP_INSTRUCTIONS = StartupInstructions.bundled();
     private static final String RESOURCES_CURSOR_PREFIX = "resources:";
     private static final String RESOURCE_TEMPLATES_CURSOR_PREFIX = "resourceTemplates:";
 
@@ -403,18 +403,6 @@ public final class McpProtocolHandler {
         }
         var settings = application.getService(StartupInstructionsSettings.class);
         return settings == null ? STARTUP_INSTRUCTIONS : settings.getInstructions();
-    }
-
-    private static String loadInstructions() {
-        try (java.io.InputStream is = McpProtocolHandler.class.getResourceAsStream("/default-startup-instructions.md")) {
-            if (is != null) {
-                return InstructionBuilder.build(new String(is.readAllBytes(), StandardCharsets.UTF_8));
-            }
-            LOG.warn("Resource /default-startup-instructions.md not found in classpath for MCP initialize");
-        } catch (IOException e) {
-            LOG.error("Failed to read /default-startup-instructions.md from classpath for MCP initialize", e);
-        }
-        return InstructionBuilder.buildDefault();
     }
 
     private JsonObject handleToolsList(JsonObject msg, @NotNull String sessionKey) {
