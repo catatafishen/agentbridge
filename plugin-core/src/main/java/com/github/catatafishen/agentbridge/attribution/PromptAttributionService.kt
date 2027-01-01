@@ -18,6 +18,7 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -59,16 +60,30 @@ class PromptAttributionService(private val project: Project) : Disposable {
 
     private val flushTask = Runnable { flushDirty() }
 
+    /**
+     * The scheduled flushes. The application's scheduler outlives both the project and the plugin, so a
+     * flush that is not cancelled on [dispose] keeps the closed project in memory and the plugin loaded.
+     */
+    private var periodicFlush: ScheduledFuture<*>? = null
+    private var turnEndFlush: ScheduledFuture<*>? = null
+    private var disposed = false
+
+    /**
+     * Kept after the first use, because [dispose] still writes pending attribution: when the plugin is
+     * unloaded its services are already unregistered by then, and looking one up again would fail.
+     */
+    private val database by lazy { ConversationDatabase.getInstance(project) }
+
     fun ensureStarted() {
         if (started || project.isDisposed) return
         synchronized(this) {
-            if (started) return
+            if (started || disposed) return
             started = true
             EditorFactory.getInstance().eventMulticaster.addDocumentListener(DocListener(), this)
             AppExecutorUtil.getAppExecutorService().execute {
                 store()?.pathsWithAttribution()?.let { attributedPaths.addAll(it) }
             }
-            AppExecutorUtil.getAppScheduledExecutorService()
+            periodicFlush = AppExecutorUtil.getAppScheduledExecutorService()
                 .scheduleWithFixedDelay(flushTask, FLUSH_INTERVAL_SEC, FLUSH_INTERVAL_SEC, TimeUnit.SECONDS)
         }
     }
@@ -87,7 +102,11 @@ class PromptAttributionService(private val project: Project) : Disposable {
         val scheduler = AppExecutorUtil.getAppScheduledExecutorService()
         scheduler.execute(flushTask)
         // The turn row may be saved slightly after the turn ends; retry once so nothing waits for the periodic flush.
-        scheduler.schedule(flushTask, TURN_END_RETRY_SEC, TimeUnit.SECONDS)
+        synchronized(this) {
+            if (disposed) return
+            turnEndFlush?.cancel(false)
+            turnEndFlush = scheduler.schedule(flushTask, TURN_END_RETRY_SEC, TimeUnit.SECONDS)
+        }
     }
 
     val currentTurnId: String? get() = activeTurn.get()?.turnId
@@ -191,7 +210,7 @@ class PromptAttributionService(private val project: Project) : Disposable {
     // ── Persistence ──────────────────────────────────────────────────────────
 
     private fun store(): LineAttributionStore? =
-        ConversationDatabase.getInstance(project).takeIf { it.isReady }?.let { LineAttributionStore(it) }
+        database.takeIf { it.isReady }?.let { LineAttributionStore(it) }
 
     /**
      * Rebuilds the stored ownership of [path] against [text]. Queries the database and hashes the
@@ -354,6 +373,11 @@ class PromptAttributionService(private val project: Project) : Disposable {
     }
 
     override fun dispose() {
+        synchronized(this) {
+            disposed = true
+            periodicFlush?.cancel(false)
+            turnEndFlush?.cancel(false)
+        }
         flushDirty()
         models.clear()
         pendingRestores.clear()

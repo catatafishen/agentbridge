@@ -3,10 +3,13 @@ package com.github.catatafishen.agentbridge.attribution;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -156,5 +159,27 @@ public class PromptAttributionServiceTest extends BasePlatformTestCase {
         }
 
         assertTrue(calls[0] > 0);
+    }
+
+    /**
+     * The application's scheduler outlives the project and the plugin. A flush left in its queue would keep the
+     * service, its project and the plugin's class loader in memory, and the plugin could not be updated in place.
+     */
+    public void testDisposedServiceIsNotKeptInMemoryByItsScheduledFlushes() {
+        WeakReference<PromptAttributionService> disposed = useAndDisposeAService();
+
+        PlatformTestUtil.waitWithEventsDispatching("The disposed service is still referenced", () -> {
+            System.gc();
+            return disposed.get() == null;
+        }, 20);
+    }
+
+    /** In a method of its own, so that no local variable of the test keeps the service reachable. */
+    private WeakReference<PromptAttributionService> useAndDisposeAService() {
+        PromptAttributionService temporary = new PromptAttributionService(getProject());
+        temporary.beginTurn("turn-1");
+        temporary.endTurn();
+        Disposer.dispose(temporary);
+        return new WeakReference<>(temporary);
     }
 }
