@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 private data class PathLineRange(val path: String, val startLine: Int, val endLine: Int?)
 
 /** Handles file and git-commit link navigation from the chat JCEF panel. */
-class FileNavigator(private val project: Project) {
+class FileNavigator(internal val project: Project) {
 
     private val log = Logger.getInstance(FileNavigator::class.java)
 
@@ -81,9 +81,14 @@ class FileNavigator(private val project: Project) {
         editor.selectionModel.setSelection(doc.getLineStartOffset(startLine - 1), doc.getLineEndOffset(lastLine))
     }
 
-    /** @param canShowImage see [MarkdownRenderer.markdownToHtml] */
-    fun markdownToHtml(text: String, canShowImage: (String) -> Boolean): String =
-        MarkdownRenderer.markdownToHtml(text, ::resolveFileReference, ::resolveFilePath, ::isGitCommit, canShowImage)
+    /** For [canShowImage] and [highlightCode] see [MarkdownRenderer.markdownToHtml]. */
+    fun markdownToHtml(
+        text: String,
+        canShowImage: (String) -> Boolean,
+        highlightCode: (code: String, language: String) -> String?
+    ): String = MarkdownRenderer.markdownToHtml(
+        text, ::resolveFileReference, ::resolveFilePath, ::isGitCommit, canShowImage, highlightCode
+    )
 
     companion object {
         /**

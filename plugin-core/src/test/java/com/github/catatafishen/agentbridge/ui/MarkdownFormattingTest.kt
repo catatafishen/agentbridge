@@ -173,6 +173,26 @@ class MarkdownFormattingTest {
     }
 
     @Test
+    fun `only a complete code block in a language other than diff is highlighted`() {
+        fun highlight(markdown: String) =
+            MarkdownRenderer.markdownToHtml(markdown, highlightCode = { code, language -> "$language($code)" })
+
+        assertEquals("<pre><code data-lang=\"java\">java(a\n b)\n</code></pre>", highlight("```Java\na\n b\n```"))
+        assertEquals("<pre><code data-lang=\"java\">a\n</code></pre>", highlight("```java\na"))
+        assertEquals("<pre><code data-lang=\"java\"></code></pre>", highlight("```java\n```"))
+        assertEquals("<pre><code>a\n</code></pre>", highlight("```\na\n```"))
+        assertEquals("<pre><code data-lang=\"diff\"> a\n</code></pre>", highlight("```diff\n a\n```"))
+    }
+
+    @Test
+    fun `a code block that ends with a styled line has no empty line after it`() {
+        assertEquals(
+            "<pre><code data-lang=\"diff\"><span class=\"diff-add\">+b</span></code></pre>",
+            render("```diff\n+b\n```"),
+        )
+    }
+
+    @Test
     fun `changed lines of a diff have classes`() {
         assertEquals(
             "<pre><code data-lang=\"diff\"><span class=\"diff-del\">-a</span>\n" +

@@ -34,8 +34,6 @@ import java.awt.*
 import java.awt.datatransfer.StringSelection
 import java.awt.event.*
 import javax.swing.*
-import javax.swing.text.SimpleAttributeSet
-import javax.swing.text.StyleConstants
 import kotlin.math.max
 import kotlin.math.min
 
@@ -413,7 +411,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         // Scroll down (rotation >= 0): no-op — auto-scroll remains active.
     }
 
-    private val schemeDisposable = Disposer.newDisposable("NativeChatPanel")
+    private val lifetime = Disposer.newDisposable("NativeChatPanel")
 
     /**
      * Updates chip icons from outline→filled when MCP correlation arrives after chip creation.
@@ -563,10 +561,10 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
                 if (autoScrollEnabled) scrollToBottom()
             }
         })
-        PlatformApiCompat.subscribeEditorColorSchemeChanges(schemeDisposable) {
+        PlatformApiCompat.subscribeEditorColorSchemeChanges(lifetime) {
             SwingUtilities.invokeLater { updateAllChatFonts() }
         }
-        PlatformApiCompat.subscribeLafChanges(schemeDisposable) {
+        PlatformApiCompat.subscribeLafChanges(lifetime) {
             SwingUtilities.invokeLater {
                 val bg = UIUtil.getPanelBackground()
                 contentPanel.background = bg
@@ -1954,17 +1952,16 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
     /**
      * Collapsible card for the unified diff of a proposed edit: a header bar showing the
      * target file name (with its file-type icon, full path on hover) and colored +/-
-     * change statistics with a show/hide toggle, over the bounded scrollable monospace
-     * diff block ({@link #createDiffBlock}). When {@code oldText}/{@code newText} are
-     * supplied, the header also offers an "Open in editor" link that shows the diff view
-     * (Current vs Proposed by agent) in the editor area — with syntax highlighting and
-     * line numbers — while the decision buttons stay in the chat.
+     * change statistics with a show/hide toggle, over the scrollable diff
+     * ({@link EditDiffPane}). When {@code oldText}/{@code newText} are supplied, the
+     * header also offers an "Open in editor" link that shows the whole file (Current vs
+     * Proposed by agent) in the editor area, while the decision buttons stay in the chat.
      */
     private fun createDiffCard(
         diff: String, path: String?, added: Int, removed: Int,
         oldText: String?, newText: String?, reqId: String
     ): JComponent {
-        val diffBlock = createDiffBlock(diff)
+        val diffBlock = createDiffBlock(EditDiffPane(project, lifetime, path, diff, oldText, newText))
         var toggleDiff: () -> Unit = {}
         val toggleButton = InplaceButton("Hide diff", AllIcons.General.ChevronDown) { toggleDiff() }
         val header = JPanel(BorderLayout(6, 0)).apply {
@@ -2051,49 +2048,8 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         return card
     }
 
-    /**
-     * Horizontally scrollable monospace block for the unified diff of a proposed edit.
-     * A JTextPane (never soft-wraps long lines) inside a JBScrollPane that does not track
-     * the viewport width, so a horizontal scrollbar appears when the diff is wider than
-     * the card. +/- lines colored with the theme-aware success/fail colors the tool
-     * renderers use; escape character is irrelevant (styled text, not HTML).
-     */
-    private fun createDiffBlock(diff: String): JComponent {
-        val addAttr = SimpleAttributeSet().apply {
-            StyleConstants.setForeground(this, ToolRenderers.SUCCESS_COLOR)
-            StyleConstants.setFontFamily(this, "JetBrains Mono")
-            StyleConstants.setFontSize(this, UIUtil.getLabelFont().size)
-        }
-        val delAttr = SimpleAttributeSet().apply {
-            StyleConstants.setForeground(this, ToolRenderers.FAIL_COLOR)
-            StyleConstants.setFontFamily(this, "JetBrains Mono")
-            StyleConstants.setFontSize(this, UIUtil.getLabelFont().size)
-        }
-        val ctxAttr = SimpleAttributeSet().apply {
-            StyleConstants.setForeground(this, UIUtil.getContextHelpForeground())
-            StyleConstants.setFontFamily(this, "JetBrains Mono")
-            StyleConstants.setFontSize(this, UIUtil.getLabelFont().size)
-        }
-        val textPane = object : JTextPane() {
-            override fun getScrollableTracksViewportWidth(): Boolean = false
-            override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
-        }.apply {
-            isEditable = false
-            background = NativeChatColors.CODE_BG
-            border = JBUI.Borders.empty(6, 8)
-            val doc = styledDocument
-            // Drop trailing empty artifacts: the diff text ends with a newline and the
-            // loop appends one per line, which would otherwise render blank rows.
-            for (line in diff.lines().dropLastWhile { it.isEmpty() }) {
-                val attr = when {
-                    line.startsWith("+") -> addAttr
-                    line.startsWith("-") -> delAttr
-                    else -> ctxAttr
-                }
-                doc.insertString(doc.length, line + "\n", attr)
-            }
-            caretPosition = 0
-        }
+    /** The diff, scrollable both ways once it is wider than the card or taller than the height limit. */
+    private fun createDiffBlock(textPane: EditDiffPane): JComponent {
         val maxViewportHeight = JBUI.scale(320)
         val scroll = object : JBScrollPane(textPane) {
             override fun getPreferredSize(): Dimension {
@@ -2673,7 +2629,7 @@ class NativeChatPanel(private val project: Project) : ChatPanelApi {
         if (spinTimer.isRunning) spinTimer.stop()
         if (autoScrollSafetyTimer.isRunning) autoScrollSafetyTimer.stop()
         workingTimer.stop()
-        Disposer.dispose(schemeDisposable)
+        Disposer.dispose(lifetime)
     }
 
     private fun copyToClipboard(text: String) {
